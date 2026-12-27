@@ -193,7 +193,7 @@ function Health() {
   const said = [...(system && !system.ffmpeg ? ["ffmpeg isn't installed (brew install ffmpeg)"] : []), ...left];
   if (!said.length) return null;
   return (
-    <div role="status" className="flex shrink-0 flex-col gap-1 border-b border-ink bg-panel px-4 py-1.5 text-xs">
+    <div role="status" className="flex shrink-0 flex-col gap-1 border-b border-ink bg-panel px-4 py-2 text-xs">
       {said.map((line) => (
         <Warn key={line} small>{line}</Warn>
       ))}
@@ -220,7 +220,7 @@ function OfflineBanner() {
 
 // --- the sidebar ---------------------------------------------------------------------------------------
 
-const ITEM = "flex h-[31px] shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-sm transition-colors";
+const ITEM = "flex h-control shrink-0 items-center justify-between gap-2 border-b border-line px-3 text-sm transition-colors";
 const itemLook = (on: boolean) => cx(ITEM, on ? "bg-ink text-paper" : "hover:bg-hover");
 
 function Count({ n }: { n: number | undefined }) {
@@ -241,14 +241,14 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
       <a href={`#/rip/${rip.id}`} {...(reduced ? help(ripName(rip)) : {})} aria-current={current ? "page" : undefined}
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
-        className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
+        className={cx("flex items-center gap-3 border-b border-line px-3 py-2 transition-colors",
           current ? "bg-chosen" : "hover:bg-hover")}>
         <Cover url={rip.art_url} className="size-9" turning={turning} />
         {/* (A finished rip has no label: most are, and the ones that need something stand out for it.) */}
         <span className="flex min-w-0 flex-1 flex-col items-start">
           <Ticker text={name} running={pointed || focused} className="w-full text-sm font-bold" />
           {under && <Ticker text={under} running={pointed || focused} className="w-full text-xs text-mute" />}
-          {rip.status !== "done" && <span className="mt-1.5 flex"><StatusChip job={rip} saving={saving} /></span>}
+          {rip.status !== "done" && <span className="mt-2 flex"><StatusChip job={rip} saving={saving} /></span>}
         </span>
       </a>
     </li>
@@ -332,9 +332,9 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
           <RecentRip key={r.id} rip={r} saving={saving} current={route.page === "rip" && route.id === r.id} />
         ))}
       </ul>
-      <a href="#/settings/recording" className="block shrink-0 border-t border-line px-3 pt-3 pb-2.5 hover:bg-hover"
+      <a href="#/settings/recording" className="block shrink-0 border-t border-line px-3 py-3 hover:bg-hover"
         {...help("The interface used to record from. Change it in Settings or on a “New rip”.", true)}>
-        <Label className="mb-1.5">Interface</Label>
+        <Label className="mb-1">Interface</Label>
         {/* (Two lines, as an interface's name and detail are, so the rips above don't move as it's found.) */}
         {iface === null ? <><LoadingInterfaces /><span aria-hidden className="block text-xs">&nbsp;</span></> : iface.name === null ? (
           <span className="flex items-center gap-2 text-sm"><Icon name="alert" className="size-3.5 shrink-0 text-accent-ink" />None found</span>
@@ -353,7 +353,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
   );
 }
 
-const CELL = "relative flex h-[31px] shrink-0 items-center justify-center border-b border-line transition-colors";
+const CELL = "relative flex h-control shrink-0 items-center justify-center border-b border-line transition-colors";
 const cellLook = (on: boolean) => cx(CELL, on ? "bg-ink text-paper" : "hover:bg-hover");
 
 /** The sidebar collapsed: each of its links a square of an icon, the recent rips their covers. The interface
@@ -364,7 +364,7 @@ function Rail({ route }: { route: Route }) {
   const toReview = activity?.to_review ?? 0;
   return (
     <nav id="sidebar" aria-label="Sidebar" data-state="collapsed"
-      className="flex w-[31px] shrink-0 flex-col border-r border-ink bg-panel">
+      className="flex w-control shrink-0 flex-col border-r border-ink bg-panel">
       <a href="#/" className={cellLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}
         aria-label="New rip" {...help("New rip")}>
         <Icon name="plus" className="size-3.5" />
@@ -429,7 +429,7 @@ export function Shell({ route, children }: { route: Route & { key: string }; chi
       <OfflineBanner />
       <div className="relative flex min-h-0 flex-1">
         {/* Full over the page, the strip's room is kept, so the page doesn't move under it. */}
-        {sidebar.overlay && <div aria-hidden className="w-[31px] shrink-0 border-r border-ink bg-panel" />}
+        {sidebar.overlay && <div aria-hidden className="w-control shrink-0 border-r border-ink bg-panel" />}
         {sidebar.full ? <Sidebar route={route} overlay={sidebar.overlay} /> : <Rail route={route} />}
         {/* Over the page, a click beside it closes it. */}
         {sidebar.overlay && <div aria-hidden className="absolute inset-0 z-20" onClick={closeOverlay} />}

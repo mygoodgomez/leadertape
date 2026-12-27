@@ -16,7 +16,7 @@ export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boo
   return (
     <Modal open={open} onClose={onClose} title="Report" width="wide" footer={
       <>
-        <a href={api.reportUrl(jobId)} download className={BRACKETED} {...help("The report as a Markdown file, as it is in the output folder")}>
+        <a href={api.reportUrl(jobId)} download className={cx(BRACKETED, "text-sm")} {...help("The report as a Markdown file, as it is in the output folder")}>
           <Brackets>Save as Markdown</Brackets>
         </a>
         <Button onClick={onClose}>Close</Button>
@@ -43,9 +43,9 @@ function ReportBody({ jobId }: { jobId: string }) {
 function ReportView({ report: r }: { report: Report }) {
   const first = r.releases[0], one = r.releases.length === 1;
   return (
-    <div className="space-y-7 text-sm">
+    <div className="space-y-6 text-sm">
       <header className="flex items-center gap-4">
-        <Cover url={first?.art_url ?? null} className="size-[52px]" />
+        <Cover url={first?.art_url ?? null} className="size-[58px]" />
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-baseline gap-3">
             <span className="truncate text-base font-bold">{reportTitle(r)}</span>
@@ -92,9 +92,9 @@ function ReportView({ report: r }: { report: Report }) {
 
 function List({ items }: { items: string[] }) {
   return (
-    <ul className="space-y-1.5">
+    <ul className="space-y-2">
       {items.map((text, i) => (
-        <li key={i} className="flex gap-2.5">
+        <li key={i} className="flex gap-2">
           <span aria-hidden className="text-faint">–</span><span className="min-w-0 break-words">{text}</span>
         </li>
       ))}

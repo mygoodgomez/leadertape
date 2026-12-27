@@ -106,7 +106,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
     api.settings().then((s) => setStart({ target_lufs: s.loud_target, max_gr_db: s.loud_max_gr_db })).catch(() => {});
   }, []);
 
-  const row = "grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3";
+  const row = "grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-3";
   const line = "flex min-h-control items-center justify-between gap-3";
   return (
     <Group legend="Cleanup" id="cleanup">
@@ -144,7 +144,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
           <Switch label="Mono bass" checked={!!current.mono_bass} onChange={(v) => set({ mono_bass: v ? 100 : null })} />
         </label>
         {/* A switch for what was found to correct; with nothing to, a line that says so, ticked when it's good news. */}
-        <div className="my-3! space-y-1.5 border-y border-line py-2.5">
+        <div className="my-2! space-y-1 border-y border-line py-2">
           {fixes.map((f) => (
             <label key={f.kind} className={line}>
               <Tip tip={FIX_TIPS[f.kind]}>{f.name}</Tip>
@@ -177,13 +177,13 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
         {/* Loudness's target and limit, together on a line under the choice. The line keeps its room when
             they're hidden, so choosing Loudness doesn't move what's under the box. */}
         {loud ? (
-          <div className="flex items-center gap-3 pt-1.5">
+          <div className="flex items-center gap-3 pt-2">
             <NumberField label="LUFS" value={loud.target_lufs} step={0.5} min={-20} max={-5}
               onCommit={(v) => onEdit({ loud: { target_lufs: v, max_gr_db: loud.max_gr_db } })} />
             <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
               onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
           </div>
-        ) : <div aria-hidden className="h-control pt-1.5 box-content" />}
+        ) : <div aria-hidden className="h-control pt-2 box-content" />}
       </div>
     </Group>
   );

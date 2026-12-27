@@ -55,7 +55,7 @@ export function OutputFoot({ plan, onChange, onError }: {
   return (
     <div id="output" className="border-t border-ink bg-panel">
       {open && (
-        <div id="output-fields" className="max-h-[calc(100vh-180px)] overflow-y-auto border-b border-line px-4 pt-3.5 pb-3">
+        <div id="output-fields" className="max-h-[calc(100vh-180px)] overflow-y-auto border-b border-line px-4 pt-3 pb-3">
           <OutputLines value={out} onChange={onChange} />
           <div className="mt-3 text-sm">
             <button type="button" className={cx(BRACKETED, "-ml-1.5 px-1.5")} aria-expanded={names} onClick={() => setNames(!names)}>
@@ -84,7 +84,7 @@ export function OutputFoot({ plan, onChange, onError }: {
         </div>
       )}
       <button type="button" aria-expanded={open} aria-controls={open ? "output-fields" : undefined} onClick={() => setOpen(!open)}
-        className="flex min-h-[52px] w-full items-center gap-2.5 px-4 text-left hover:bg-hover">
+        className="flex min-h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-hover">
         <span className="caps mr-auto text-mute">Output</span>
         <span className="min-w-0 truncate text-sm font-medium" {...help(out.archive || out.formats.length > 1 ? text : undefined)}>{text}</span>
         {changed && <span role="img" aria-label="Changed for this rip" {...help("Changed for this rip", true)} aria-description={undefined}
@@ -117,7 +117,7 @@ const RATES: { value: OutputSettings["rate"]; label: string }[] = [
 ];
 const ARCHIVE_TIP = "Also writes a cue sheet of the tracks next to the recording, for players and editors that open one, and a file with exactly where each track starts and ends. The recording itself isn't copied or changed.";
 // A line of the inspector: its name, and a pop-up list as wide as the cleanup's.
-const LINE = "grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-3";
+const LINE = "grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-3";
 
 const lossless = (value: OutputSettings) => FORMATS.some((f) => f.lossless && value.formats.includes(f.value));
 
@@ -159,12 +159,12 @@ function OutputLines({ value, onChange }: { value: OutputSettings; onChange: (ne
 
 /** The same for new rips, in Settings: a row each, with buttons to choose from. `labels` sizes the column of row names,
  * as the page around it does. */
-export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1fr]" }: {
+export function OutputFields({ value, onChange, labels = "gap-y-4 sm:grid-cols-[6.5rem_1fr]" }: {
   value: OutputSettings; onChange: (next: OutputSettings) => void; labels?: string;
 }) {
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
   return (
-    <div className={cx("grid gap-y-4 sm:items-center sm:gap-x-2", labels)}>
+    <div className={cx("grid sm:items-center sm:gap-x-2", labels)}>
       {/* One format here (the CLI's --format can make several, each in its own folder). */}
       <Row label="Format" tip={FORMAT_TIP}>
         <Segmented label="Format" value={value.formats[0]} options={FORMATS} onChange={(f) => set({ formats: [f] })} />
@@ -178,7 +178,7 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
             <Segmented label="Bit depth" value={String(value.bits) as "16" | "24"} options={BITS} onChange={(v) => set({ bits: Number(v) as 16 | 24 })} />
             <Segmented label="Sample rate" value={value.rate} options={RATES} onChange={(v) => set({ rate: v })} />
           </div>
-          {value.formats.includes("wav") && <p className="mt-1.5 max-w-xl text-xs text-mute">{WAV_WARNING}</p>}
+          {value.formats.includes("wav") && <p className="mt-2 max-w-xl text-xs text-mute">{WAV_WARNING}</p>}
         </Row>
       )}
       <Row label="Cue sheet" tip={ARCHIVE_TIP}>

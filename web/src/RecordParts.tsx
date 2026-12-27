@@ -55,7 +55,7 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
   return (
     <div className="flex items-center gap-2">
       <span className="w-3 text-xs text-mute">{label}</span>
-      <div className="relative h-4 flex-1 border border-ink bg-paper">
+      <div className="relative h-3 flex-1 border border-ink bg-paper">
         <div aria-hidden className="absolute inset-y-0 border-x border-dashed border-accent bg-accent-soft"
           style={{ left: `${pos(TARGET[0]) * 100}%`, width: `${(pos(TARGET[1]) - pos(TARGET[0])) * 100}%` }} />
         <div className="absolute inset-y-px left-px transition-[width] duration-100 ease-linear"
@@ -65,7 +65,7 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
       <span className="tabular w-12 text-right text-xs">{ch && Number.isFinite(ch.hold) && ch.hold > FLOOR_DB ? num(ch.hold) : "−∞"}</span>
       <button type="button" onClick={onResetClip} {...help(ch?.clip ? "It reached the top: clipped. Click to reset." : "Clipping indicator: Lights up when the audio is too loud")}
         aria-label={`${label} clip light${ch?.clip ? ": clipped" : ""}`}
-        className={cx("size-4 shrink-0 border", ch?.clip ? "border-clip bg-clip" : "border-line-strong bg-panel")} />
+        className={cx("size-3.5 shrink-0 border", ch?.clip ? "border-clip bg-clip" : "border-line-strong bg-panel")} />
     </div>
   );
 }
@@ -81,7 +81,7 @@ function Scale() {
             style={{ left: `${pos(m) * 100}%` }}>{m === 0 ? "0" : num(m, 0)}</span>
         ))}
       </div>
-      <span className="w-12 text-scale text-mute">dBFS</span><span className="size-4" />
+      <span className="w-12 text-scale text-mute">dBFS</span><span className="size-3.5" />
     </div>
   );
 }
@@ -92,14 +92,14 @@ export function Meters({ channels, meters, onResetClips, aim = false }: {
 }) {
   const labels = channels === 1 ? ["M"] : ["L", "R"];
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-0.5">
       {aim && (
         <div className="flex items-center gap-2 text-xs font-bold">
           <span className="w-3" />
           <span className="relative h-4 flex-1">
             <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${50 * (pos(TARGET[0]) + pos(TARGET[1]))}%` }}>aim here</span>
           </span>
-          <span className="w-12" /><span className="size-4" />
+          <span className="w-12" /><span className="size-3.5" />
         </div>
       )}
       {labels.map((l, i) => <Meter key={l} label={l} ch={meters[i]} onResetClip={onResetClips} />)}
@@ -130,9 +130,9 @@ function CheckLine({ status, live, onMeasureAgain }: {
   const advice = status.gain_advice;
   const right = advice?.startsWith("The level's right");
   return (
-    <p className="flex items-baseline gap-2 pt-1 text-sm" aria-live="polite">
+    <p className="flex items-baseline gap-2 pt-1.5 text-sm" aria-live="polite">
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
-      <span className="min-w-0 flex-1 leading-6">
+      <span className="min-w-0 flex-1">
         {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
         <Tip tip={advice && !right ? "Leadertape can't change the interface's gain: turn its knob by about that much." : undefined}
           className="font-bold">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
@@ -210,7 +210,7 @@ export function LiveLevel({ status, setStatus, meters, resetClips, live, dev, ai
       <Meters aim={aim} channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
         onResetClips={resetClips} />
       <div className="@container mt-3">
-        <div className="flex min-h-[3.25rem] items-start gap-3 @max-[510px]:min-h-[4.75rem]">
+        <div className="flex min-h-12 items-start gap-3 @max-[510px]:min-h-17">
           {status && (
             <>
               <div className="min-w-0 flex-1"><CheckLine status={status} live={live} onMeasureAgain={measureAgain} /></div>

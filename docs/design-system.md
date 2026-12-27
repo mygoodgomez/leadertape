@@ -54,7 +54,7 @@ Bold is for the name of what a row or a notice is about. Figures use equal width
 
 ## Space
 
-Everything is a multiple of 4px. `space-3` between buttons, `space-5` inside a window, `space-6` around a page. The dots on the paper are 16px apart.
+Everything is a multiple of 4px, set in px and not by the size of the text, so a gap is whole pixels. `space-3` between buttons, `space-5` at a window’s sides and between two windows, `space-6` around a page. The dots on the paper are 16px apart.
 
 No rounded corners. No gradients, no blur, no shadow except the hard `menu` one under a menu or a balloon.
 
@@ -360,9 +360,9 @@ JetBrains Mono.
 | `space-1` | 4px | The step everything is a multiple of. Between an icon and a figure beside it. |
 | `space-2` | 8px | Between an icon and its word, and inside labels and small buttons. |
 | `space-3` | 12px | Inside a button, a notice or a sidebar row. Between buttons. |
-| `space-4` | 16px | Between the things in a bar, and from one row of controls to the next. Also the pitch of the dots. |
-| `space-5` | 20px | Inside a window and at the ends of a bar. |
-| `space-6` | 24px | Around a page’s content. |
+| `space-4` | 16px | Between the things in a bar, and from one row of controls to the next. Over and under what’s in a window, and between the windows on Review, where there’s most to fit. Also the pitch of the dots. |
+| `space-5` | 20px | At a window’s sides, between one window and the next, and at the ends of a bar. Around Review. |
+| `space-6` | 24px | Around a page’s content. Over and under the rows of a window in Settings. |
 
 ## Sizes
 

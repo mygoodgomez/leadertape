@@ -63,7 +63,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
 
   if (job.status === "new") {
     return (
-      <div className="mt-6 space-y-5 [&>section]:mt-0">
+      <div className="mt-5 space-y-5 [&>section]:mt-0">
         {job.take_problem && <Callout title={job.take_problem} />}
         <RecordBox title="Record" job={job.id} onRecording={() => { tracklist.flush(); onChanged(); }} />
         <Section title="Release info" aside="now, while it records, or after">{field()}</Section>

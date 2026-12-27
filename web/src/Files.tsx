@@ -157,9 +157,9 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
   const started = lastRun(events).length < events.length ? events.filter((e) => e.kind === "stage").at(-1)!.at : null;
   const left = running && started ? timeLeft(job.overall, doneBefore(plan.tracks, events), Date.now() / 1000 - started) : null;
   return (
-    <Section title={stopped ? "Files" : "Making files"} aside={aside} className="mt-5" bodyClassName="">
+    <Section title={stopped ? "Files" : "Making files"} aside={aside} bodyClassName="">
       {!stopped && (
-        <div className="border-b border-line px-[18px] pt-[14px] pb-2.5">
+        <div className="border-b border-line px-5 pt-4 pb-3">
           <ProgressBar label="Files made" stopped={!running && !queued}
             fraction={running ? (job.overall ?? 0) : (job.overall ?? count / n)} />
           {running && (
@@ -170,7 +170,7 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
           )}
         </div>
       )}
-      <ol className="px-[18px] py-1">
+      <ol className="px-5 py-1">
         {rows.map((r) => {
           const t = r.track;
           const detail = r.state === "made" ? madeLine(t.length_text, r.made)
@@ -280,7 +280,7 @@ function Made({ plan, onReveal }: { plan: Plan; onReveal: (file?: string) => voi
   const length = made.reduce((sum, t) => sum + t.length, 0);
   const bytes = made.reduce((sum, t) => sum + t.size, 0);
   return (
-    <div className="mt-6 flex min-w-0 items-center gap-4">
+    <div className="mt-5 flex min-w-0 items-center gap-4">
       <span ref={check} className="grid size-[42px] shrink-0 place-items-center bg-ink text-paper">
         <Icon name="check" className="size-6" />
       </span>
@@ -336,7 +336,7 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
   return (
     <>
       <Made plan={plan} onReveal={onReveal} />
-      <Section title="Files" className="mt-[18px]" bodyClassName="px-[18px] py-1">
+      <Section title="Files" bodyClassName="px-5 py-1">
         <ol>
           {tracks.map((t) => {
             const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
@@ -349,7 +349,7 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
                   <span className="tabular w-6 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 truncate font-medium" {...help(names)}>{names}</span>
                   <span className="tabular shrink-0 text-right">{t.length_text}</span>
-                  <span className="tabular min-w-[5.5rem] shrink-0 text-right text-mute">
+                  <span className="tabular min-w-22 shrink-0 text-right text-mute">
                     {!t.file ? <span className="text-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}
                   </span>
                 </>}
@@ -361,16 +361,16 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
           })}
         </ol>
         {plan.settings.output.archive && job.recording && (
-          <p className="flex min-w-0 items-baseline border-t border-line py-2.5 text-sm" {...help(folderOf(job.recording))}>
+          <p className="flex min-w-0 items-baseline border-t border-line py-3 text-sm" {...help(folderOf(job.recording))}>
             <span className="shrink-0 whitespace-pre text-mute">Cue sheet in </span><PathLine path={folderOf(job.recording)} />
           </p>
         )}
         {player.element}
       </Section>
       {things.length > 0 && (
-        <div className="mt-[18px]">
+        <div className="mt-5">
           <Callout kind="plain" title={`${things.length} ${things.length === 1 ? "thing" : "things"} went through unchecked.`}
-            actions={<Button variant="quiet" onClick={onReview}>Back to review</Button>}>{uncheckedText(things)}</Callout>
+            actions={<Button variant="quiet" className="-mr-1.5" onClick={onReview}>Back to review</Button>}>{uncheckedText(things)}</Callout>
         </div>
       )}
     </>

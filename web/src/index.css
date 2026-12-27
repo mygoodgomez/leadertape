@@ -130,7 +130,10 @@
   --text-readout--font-weight: 700;
   --text-readout--letter-spacing: -0.03em;
 
-  /* How tall a control is (h-control, size-small): exact, not in the root's rem. */
+  /* The step every gap and size is a multiple of (gap-3 is 12px, size-4 is 16px), in px as the text is: a rem of this
+   * page's root is 15px, which would put a gap of 12 at 11.25, between two pixels. docs/design-system.md, "Space". */
+  --spacing: 4px;
+  /* How tall a control is (h-control, size-small). */
   --spacing-small: 24px;                  /* a button in a row or a box's title, a label */
   --spacing-control: 32px;                /* a button, a field, a menu, a box's title bar */
   --spacing-record: 40px;                 /* Record */

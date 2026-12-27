@@ -70,7 +70,7 @@ function App() {
     <>
       <Paper characters={route.page === "rips"} />
       <Shell route={route}>
-        <div key={reconnects} className="px-5 pt-4 pb-8 [&>:first-child]:mt-0">
+        <div key={reconnects} className="px-6 pt-6 pb-8 has-[>[data-review]]:px-5 has-[>[data-review]]:pt-4 [&>:first-child]:mt-0">
           {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
             : route.page === "rips" ? <RipsPage tab={route.tab} />
             : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}

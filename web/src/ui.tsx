@@ -128,8 +128,7 @@ export function Icon({ name, className = "size-4" }: { name: keyof typeof paths;
 }
 
 /** Leadertape's mark: half a record, in pixels, turning into level bars; the one orange for its label.
- *  On a 16-unit grid, so its size is a multiple of 16px (not `size-4`, which is 15px here): between pixels, Safari fills
- *  every one a square touches. index.html's favicon is the same drawing. */
+ *  On a 16-unit grid, so its size is a multiple of 16px: between pixels, Safari fills every one a square touches. index.html's favicon is the same drawing. */
 export function Mark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={className} aria-hidden shapeRendering="crispEdges">
@@ -448,7 +447,7 @@ export function Checkbox({ checked, onChange, label, onInk = false, ...rest }: {
 } & Record<`data-${string}`, string> & { "aria-description"?: string }) {
   return (
     <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} {...rest}
-      className={cx("grid size-[15px] shrink-0 place-items-center border transition-colors",
+      className={cx("grid size-4 shrink-0 place-items-center border transition-colors",
         onInk ? "border-paper text-paper" : cx("border-ink", checked ? "bg-ink text-paper" : "bg-panel hover:bg-hover"))}>
       {checked && <Icon name="check" className="size-3" />}
     </button>
@@ -499,13 +498,13 @@ export function TitleBar({ title, aside, className, squeeze = false, live = fals
   title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean; live?: boolean; onClose?: () => void;
 }) {
   return (
-    <div className={cx("flex h-control items-center gap-2 border-b border-ink px-2", className)}>
+    <div className={cx("flex h-control items-center gap-2 border-b border-ink pr-2 pl-3", className)}>
       {onClose ? (
         <button type="button" onClick={onClose} aria-label="Close" {...help("Close (Esc)")}
-          className="-ml-1 grid size-small shrink-0 place-items-center border border-ink transition-colors hover:bg-ink hover:text-paper">
+          className="-ml-2 grid size-small shrink-0 place-items-center border border-ink transition-colors hover:bg-ink hover:text-paper">
           <Icon name="close" className="size-3.5" />
         </button>
-      ) : <span aria-hidden className={cx("mx-0.5 size-[9px] shrink-0", live ? "bg-accent" : "bg-ink")} />}
+      ) : <span aria-hidden className={cx("mr-1 size-2 shrink-0", live ? "bg-accent" : "bg-ink")} />}
       <Stripes className="max-w-24 sm:max-w-none" />
       <h2 className="caps-wide shrink-0 px-1">{title}</h2>
       <Stripes />
@@ -519,9 +518,9 @@ export function Section({ title, aside, children, className, bodyClassName, id, 
   title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; id?: string; live?: boolean;
 }) {
   return (
-    <section id={id} className={cx("mt-8 scroll-mt-14 scroll-mb-20 border border-ink bg-panel", className)}>
+    <section id={id} className={cx("mt-5 scroll-mt-14 scroll-mb-20 border border-ink bg-panel", className)}>
       {title && <TitleBar title={title} aside={aside} live={live} />}
-      <div className={bodyClassName ?? "p-4 sm:p-5"}>{children}</div>
+      <div className={bodyClassName ?? "px-5 py-4"}>{children}</div>
     </section>
   );
 }
@@ -532,8 +531,8 @@ export function Group({ legend, aside, children, className, id }: {
   legend: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; id?: string;
 }) {
   return (
-    <div id={id} className={cx("min-w-0 scroll-mt-14 scroll-mb-20 border-t border-ink px-4 pt-3.5 pb-5 first:border-t-0", className)}>
-      <div className="mb-3 flex min-h-small items-center justify-between gap-2">
+    <div id={id} className={cx("min-w-0 scroll-mt-14 scroll-mb-20 border-t border-ink px-4 pt-2 pb-5 first:border-t-0", className)}>
+      <div className="mb-1 flex min-h-small items-center justify-between gap-2">
         <span className="caps">{legend}</span>
         {aside && <span className="min-w-0 text-xs text-mute">{aside}</span>}
       </div>
@@ -603,7 +602,7 @@ export function Callout({ kind = "look", title, children, actions, onDismiss, sp
     );
   }
   return (
-    <div data-notice={kind} className={cx("flex border bg-panel text-sm", kind === "look" ? "border-ink" : "border-faint", !tall && "gap-3 p-3")}>
+    <div data-notice={kind} className={cx("flex border bg-panel text-sm", kind === "look" ? "border-ink" : "border-faint", !tall && (kind === "plain" ? "gap-3 px-5 py-3" : "gap-3 p-3"))}>
       {kind === "look" ? <Sign kind="look" className={tall ? "h-auto w-[40px] border-r border-ink" : undefined} />
         : spinner && <Spinner className="mt-0.5" />}
       <div className={cx("flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2", tall && "px-3 py-3")}>

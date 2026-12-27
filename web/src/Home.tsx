@@ -144,18 +144,18 @@ export function NewRipPage() {
 
       <div className="grid grid-cols-[minmax(0,1.75fr)_auto_minmax(0,1fr)] [&>section]:mt-0">
         <RecordBox title="Record it now" tracklistText={given ? text : null} tracklistProblem={tracklistProblem} makes={makes} onRecording={on} />
-        <span className="self-center px-[9px] text-xs text-mute">or</span>
-        <Section title="Use a file" className="flex flex-col" bodyClassName="flex flex-1 flex-col p-5">
+        <span className="w-8 self-center text-center text-xs text-mute">or</span>
+        <Section title="Use a file" className="flex flex-col" bodyClassName="flex flex-1 flex-col px-5 py-4">
           {error && <div className="mb-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
           {notice && <p className="mb-4 text-xs text-ink-2">{notice}</p>}
           <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-label="Choose a file"
             onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
           <div className="flex flex-1 flex-col items-center justify-center border border-dashed border-line-strong px-3 py-4 text-center">
             <Icon name="folder" className="size-5" />
-            <p className="mt-2.5 text-sm font-bold">Drop a recording here</p>
+            <p className="mt-2 text-sm font-bold">Drop a recording here</p>
             <p className="mt-1 text-sm text-mute">WAV, AIFF, FLAC or MP3, one at a time</p>
             {upload === null ? (
-              <Button variant="quiet" className="mt-1.5" onClick={chooseFile}>Choose a file</Button>
+              <Button variant="quiet" className="mt-1" onClick={chooseFile}>Choose a file</Button>
             ) : (
               <div className="mt-3 w-full max-w-xs text-left">
                 <div className="flex justify-between text-xs"><span>Adding the recording<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>
@@ -174,7 +174,7 @@ export function NewRipPage() {
         </Section>
       </div>
 
-      <Section title="Release info" aside={picked ? undefined : "now, while it records, or after"} className="mt-[18px]!">
+      <Section title="Release info" aside={picked ? undefined : "now, while it records, or after"}>
         <ReleaseInfoField text={text} onText={setText} check={check} backLabel="Change" />
       </Section>
 

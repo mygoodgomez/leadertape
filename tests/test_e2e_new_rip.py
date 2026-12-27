@@ -668,7 +668,8 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     shoot(page, "31-search-results")
 
     # A pick, by a click on the middle of its row: the pressing picked, where the box was, with its own pages at the
-    # catalogs, and how much there is on it, once it's been read.
+    # catalogs, and how much there is on it, once it's been read. (Where the row is now: the page has scrolled since.)
+    row = rows.nth(0).bounding_box()
     page.mouse.click(row["x"] + row["width"] / 2, row["y"] + row["height"] / 2)
     info = page.get_by_role("heading", name="Release info", exact=True).locator("xpath=ancestor::section[1]")
     expect(info.get_by_text("Ferric Records // FER004 // 2019 // Data provided by Discogs and MusicBrainz")).to_be_visible()

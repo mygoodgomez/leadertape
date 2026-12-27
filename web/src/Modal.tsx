@@ -60,9 +60,9 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
           : "w-[min(38rem,calc(100vw-3rem))]",
         "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
       <TitleBar title={title} className="shrink-0" onClose={onClose} />
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-5 sm:px-5">{children}</div>
       {footer && (
-        <div className="mx-4 flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line py-3 sm:mx-5">
+        <div className="mx-4 flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line py-4 sm:mx-5">
           {footer}
         </div>
       )}
@@ -74,7 +74,7 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
 export function Part({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return (
     <section className={className}>
-      <Label className="mb-2.5"><h3>{title}</h3></Label>
+      <Label className="mb-2"><h3>{title}</h3></Label>
       {children}
     </section>
   );

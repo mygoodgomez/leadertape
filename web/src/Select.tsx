@@ -87,7 +87,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
             show();
           }
         }}
-        className={cell ? cx("flex h-full w-full flex-col justify-center gap-0.5 py-2 pr-2.5 pl-3.5 text-left transition-colors",
+        className={cell ? cx("flex h-full w-full flex-col justify-center gap-0.5 py-2 pr-3 pl-4 text-left transition-colors",
           open ? "bg-ink text-paper" : "hover:bg-hover")
           : bare ? cx("grid h-small min-w-4 place-items-center px-1 text-sm transition-colors", open ? "bg-hover" : "hover:bg-hover")
           : cx("flex h-control w-full items-center justify-between gap-2 border bg-panel pr-2 pl-2.5 text-left text-sm transition-colors",
@@ -109,7 +109,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
             <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
               // (Only when it moves: a list opened or scrolled with the keys, under a pointer resting there, keeps its place.)
               onPointerMove={(e) => { if (`${e.clientX} ${e.clientY}` !== rested.current) setAt(i); }} onClick={() => pick(i)}
-              className={cx("flex items-start gap-1.5 pr-3 pl-2 text-sm", cell ? "py-2 [&+&]:border-t [&+&]:border-line" : "py-1.5",
+              className={cx("flex items-start gap-2 pr-3 pl-2 text-sm", cell ? "py-2 [&+&]:border-t [&+&]:border-line" : "py-1.5",
                 i === at && "bg-hover")}>
               <span className="w-4 shrink-0">{i === chosen && <Icon name="check" className="size-3.5 translate-y-0.5" />}</span>
               <span className={cx("min-w-0", i === chosen ? "font-bold" : cell && "font-medium")}>

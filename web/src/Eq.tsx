@@ -209,7 +209,7 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
       for (const f of narrow ? [20, 200, 2000, 20000] : [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
         const x = Math.round(xOf(f, width));
         const label = f === F_LO ? "20 Hz" : f >= 1000 ? `${f / 1000}k` : `${f}`;
-        if (f === F_LO) ctx.fillText(label, 0, plot + 6);
+        if (f === F_LO) ctx.fillText(label, 4, plot + 6);
         else if (f < F_HI) {
           ctx.fillRect(x, plot, 1, 4);
           ctx.fillText(label, x + 3, plot + 6);
@@ -349,7 +349,7 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
         save(v ? draft : null);
       }} />
     }>
-      <div ref={box} className="mt-2 border border-ink">
+      <div ref={box} className="mt-3 border border-ink">
         <canvas ref={canvas}
           className={cx("block touch-none", dragging ? "cursor-grabbing" : hover ? "cursor-grab" : "cursor-crosshair")}
           aria-label="EQ: drag a dot sideways for its frequency, up or down to boost or cut; scroll over the middle one to change the bell's width"

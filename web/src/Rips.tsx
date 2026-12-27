@@ -71,7 +71,7 @@ export function RipsPage({ tab }: { tab: RipsTab }) {
     <div>
       {confirmDelete.element}
       <h1 className="sr-only">{tab === "all" ? "Rips" : here.name}</h1>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <Segmented label="Which rips" value={tab} onChange={(to) => go(TABS.find((t) => t.tab === to)!.path)}
           options={TABS.map((t) => ({ value: t.tab, label: `${t.name} ${onTab(all, t.tab).length}` }))} />
         <label className="flex h-control w-[270px] items-center gap-3 border border-ink bg-panel px-3 focus-within:outline focus-within:outline-1 focus-within:outline-ink">
@@ -84,13 +84,13 @@ export function RipsPage({ tab }: { tab: RipsTab }) {
       </div>
       {error && <div className="mt-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
       {shown.length ? (
-        <ul aria-label={tab === "all" ? "Rips" : here.name} className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(165px,1fr))] gap-x-[22px] gap-y-6">
+        <ul aria-label={tab === "all" ? "Rips" : here.name} className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(165px,1fr))] gap-6">
           {shown.map((j) => (
             <RipTile key={j.id} job={j} listening={listen.playing === j.id} unheard={listen.errorOf(j.id)}
               onListen={() => listen.toggle(j)} onNext={(does) => next(j, does)} onDelete={() => remove(j)} />
           ))}
         </ul>
-      ) : <p className="mt-[72px] text-center text-sm text-mute">{jobs.length ? `Nothing here called “${text.trim()}”.` : here.none}</p>}
+      ) : <p className="mt-18 text-center text-sm text-mute">{jobs.length ? `Nothing here called “${text.trim()}”.` : here.none}</p>}
     </div>
   );
 }
@@ -178,10 +178,10 @@ function RipTile({ job: j, listening, unheard, onListen, onNext, onDelete }: {
 }
 
 /** Before the first rip: what Leadertape does, and where to start. The page's own height, less the title bar
- * (38px) and the page's padding (4rem), so it sits in the middle. */
+ * (38px) and the page's padding (24 over it, 32 under), so it sits in the middle. */
 function NoRips() {
   return (
-    <div className="flex min-h-[calc(100dvh-38px-4rem)] flex-col items-center justify-center text-center">
+    <div className="flex min-h-[calc(100dvh-38px-56px)] flex-col items-center justify-center text-center">
       <Mark className="size-[80px]" />
       <h1 className="mt-8 text-2xl font-bold tracking-tight">No rips yet</h1>
       <p className="mt-4 max-w-[31rem] text-sm text-mute">
