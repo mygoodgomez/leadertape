@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
 import { LEVEL_NAMES, atLevel, cleanupNow, levelNow, levelText } from "./levels";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Icon, Group, Segmented, Select, Spinner, Switch, Tip, cx, help } from "./ui";
+import { Icon, Group, NumberField, Segmented, Select, Spinner, Switch, Tip, cx, help } from "./ui";
 import { clock, trackNumber } from "./Waveform";
 
 type Level = "off" | "gentle" | "normal" | "strong";
@@ -180,23 +180,6 @@ function NothingToFix({ name, tip, said, why, fine }: { name: string; tip: strin
         <span {...help(why, true)}>{said}</span>
       </span>
     </p>
-  );
-}
-
-function NumberField({ label, value, step, min, max, onCommit }: {
-  label: string; value: number; step: number; min: number; max: number; onCommit: (v: number) => void;
-}) {
-  return (
-    <label className="flex items-center gap-2 text-xs">
-      <input type="number" defaultValue={value} key={value} step={step} min={min} max={max}
-        onBlur={(e) => {
-          const v = Number(e.target.value);
-          if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
-        }}
-        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-        className="tabular h-control w-[58px] border border-ink bg-panel px-2 text-sm focus:bg-paper focus:outline-none" />
-      <span className="text-mute">{label}</span>
-    </label>
   );
 }
 

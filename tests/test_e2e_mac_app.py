@@ -329,21 +329,21 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     host_told(page, "openAgain")
 
 
-def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page, tmp_path):
+def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page):
     """A menu that goes to another page (Settings…, New Rip, Rips) leaves the field being typed in first, as ⌘, does in
     a browser: a field that saves as it's left is saved, not taken away with what was typed."""
     from playwright.sync_api import expect
     server = fake_host_folders_server
     page.goto(server + "#/settings/files-and-output")
-    field = page.get_by_role("textbox", name="Recordings folder")
-    typed = tmp_path / "Typed recordings"
-    field.focus()
-    field.fill(str(typed))
+    page.get_by_role("button", name="Add Your own words").first.click()
+    field = page.get_by_role("textbox", name="Your own words in the file's name")
+    expect(field).to_be_focused()
+    field.fill("TEST words")
     with page.expect_response(lambda r: r.request.method != "GET" and r.url == server + "api/settings") as saved:
         host_send(page, "navigate", hash="#/rips")
     assert saved.value.ok, saved.value.text()
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
-    assert page.request.get(server + "api/settings").json()["recordings_folder"] == str(typed)
+    assert page.request.get(server + "api/settings").json()["output"]["name"] == "{artist} - {title} - TEST words"
 
 
 def test_choosing_a_recording_asks_the_app_in_the_browser(fake_host_rip_server, offline_rip, tmp_path, page):

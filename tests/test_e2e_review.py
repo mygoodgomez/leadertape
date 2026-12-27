@@ -199,11 +199,9 @@ def test_the_output_box_and_a_corrected_title_in_the_browser(server, page):
     assert making() == "MP3 (320 kbps)"
     expect(back).to_have_count(0)
     # The names are behind a button of their own.
-    expect(out.get_by_label("File name template")).to_have_count(0)
+    expect(out.get_by_role("group", name="File name")).to_have_count(0)
     out.get_by_role("button", name="Names and folder").click()
-    name = out.get_by_label("File name template")
-    name.fill("{title}")
-    name.press("Enter")
+    out.get_by_role("group", name="File name").get_by_role("button", name="Take out Artist").click()
     expect(out).to_contain_text(re.compile(r"First file: .+ › TEST Artist - TEST EP › First\.mp3"))
     # What a rip has can be what new rips get from now on, which ⌘Z doesn't take back.
     use = out.get_by_role("button", name="Use for new rips")

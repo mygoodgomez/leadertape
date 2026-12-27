@@ -168,6 +168,7 @@ def label_and_catno(label: str | None, catno: str = "") -> tuple[str, str]:
     return name.strip(), "" if number.strip().lower() == "none" else number.strip()
 
 
-EXAMPLE = {"artist": "Artist", "title": "Title (Original Mix)", "album": "Album EP", "album_artist": "Artist",
-           "label": "Label", "catno": "CAT001", "year": "1996", "genre": "Techno", "position": "A1", "number": "01",
+# A made-up track, for Settings to show what the names make of one.
+EXAMPLE = {"artist": "Halden Ross", "title": "Tannoy", "album": "Night Shift EP", "album_artist": "Halden Ross",
+           "label": "Tarn Records", "catno": "TARN 004", "year": "1996", "genre": "Techno", "position": "A1", "number": "01",
            "total": "4", "date": "2026-12-07"}

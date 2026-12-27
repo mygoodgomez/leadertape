@@ -1,7 +1,7 @@
 """The web app's macOS notifications, for when something happens and nobody's looking at the page.
 
 Which ones go out is up to Settings › Notifications, asked each time one would (so a change needs no restart):
-none with Show system notifications off, otherwise those switched on; and none at all when Leadertape was started
+none with All notifications off, otherwise those switched on; and none at all when Leadertape was started
 with --no-notify. The kinds, and what each is for:
 
 - review: ID'ing tracks finished, the rip is ready to review.

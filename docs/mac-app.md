@@ -367,7 +367,7 @@ macOS.
   where the page shows what happened. Only the test notification shows all the same; for it, the delegate's
   `willPresent` asks macOS to show it, as macOS doesn't otherwise for the app in front.
 - **macOS is asked** the first time a notification would be shown, or when the page asks (`notifications("ask")`, sent
-  as "Show system notifications" is switched on). Never at launch. One question at a time: notifications that come
+  as one, or all of them, is switched on). Never at launch. One question at a time: notifications that come
   while it's up wait for the answer, and are shown if it's yes. Refused, nothing is shown, the shell's log says why,
   and Settings › Notifications says "Notifications are switched off for Leadertape in System Settings." with “Open
   System Settings”.

@@ -1,12 +1,13 @@
 // What a rip makes: the formats, their bit depth and sample rate, the cue sheet, and what the files and folders
-// are called: for new rips in Settings (its Files & Output pane), and for each rip in its review's inspector.
+// are called (NameFields.tsx): for new rips in Settings (its Files & Output pane), and for each rip in its review's inspector.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
-import { api, problem, type Format, type NameExampleResult, type OutputSettings, type Plan } from "./api";
+import { api, problem, type Format, type OutputSettings, type Plan } from "./api";
 import { FORMAT_NAMES, outputText, sameOutput } from "./makes";
+import { Names } from "./NameFields";
 import {
-  BRACKETED, Brackets, cx, help, Icon, Label, pathText, Row, Segmented, Select, Switch, Tip, Warn,
+  BRACKETED, Brackets, cx, help, Icon, pathText, Row, Segmented, Select, Switch, Tip,
 } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
@@ -17,11 +18,6 @@ const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }
   { value: "alac", label: FORMAT_NAMES.alac, lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
   { value: "mp3", label: FORMAT_NAMES.mp3, lossless: false, hint: "Plays everywhere. At most 48 kHz." },
 ];
-const FIELDS = ["artist", "title", "album", "album_artist", "label", "catno", "year", "genre", "position", "number", "total", "date"];
-const FIELDS_TIP = "Fields: " + FIELDS.map((f) => `{${f}}`).join(" ")
-  + ". {position} is the side and track (A1), {number} the track number (01), {date} the recording's. A field with no value "
-  + "drops out with the separator next to it.";
-
 /** A format's name for people: "AIFF". */
 export function formatName(format: Format) {
   return FORMAT_NAMES[format];
@@ -31,7 +27,7 @@ export function formatName(format: Format) {
  * a small square when that isn't what new rips get. Pressed, its fields come up over the cleanup, and Escape or another
  * press folds them. It's folded each time a review opens. */
 export function OutputFoot({ plan, onChange, onError }: {
-  plan: Plan; onChange: (next: OutputSettings) => void; onError: (message: string) => void;
+  plan: Plan; onChange: (next: OutputSettings) => Promise<boolean>; onError: (message: string) => void;
 }) {
   const out = plan.settings.output;
   const [open, setOpen] = useState(false);
@@ -172,11 +168,10 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
 }) {
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
   return (
-    <div className={cx("grid gap-y-4 sm:items-center sm:gap-x-3", labels)}>
+    <div className={cx("grid gap-y-4 sm:items-center sm:gap-x-2", labels)}>
       {/* One format here (the CLI's --format can make several, each in its own folder). */}
       <Row label="Format" tip={FORMAT_TIP}>
         <Segmented label="Format" value={value.formats[0]} options={FORMATS} onChange={(f) => set({ formats: [f] })} />
-        {value.formats.includes("wav") && <Warn small className="mt-1.5">{WAV_WARNING}</Warn>}
       </Row>
       {value.formats.includes("mp3") && (
         <Row label="MP3" tip={MP3_TIP}><Segmented label="MP3 quality" value={value.mp3} options={MP3_OPTIONS} onChange={(v) => set({ mp3: v })} /></Row>
@@ -187,83 +182,16 @@ export function OutputFields({ value, onChange, labels = "sm:grid-cols-[6.5rem_1
             <Segmented label="Bit depth" value={String(value.bits) as "16" | "24"} options={BITS} onChange={(v) => set({ bits: Number(v) as 16 | 24 })} />
             <Segmented label="Sample rate" value={value.rate} options={RATES} onChange={(v) => set({ rate: v })} />
           </div>
+          {value.formats.includes("wav") && <p className="mt-1.5 max-w-xl text-xs text-mute">{WAV_WARNING}</p>}
         </Row>
       )}
       <Row label="Cue sheet" tip={ARCHIVE_TIP}>
         <label className="flex min-h-control items-center gap-2 text-sm">
           <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
-          Write a cue sheet beside the recording
+          Write one beside the recording
         </label>
       </Row>
     </div>
-  );
-}
-
-/** The file and folder name templates, saved when you leave the field, with an example as you type: the whole path,
- * from the folder the files go in. Rows of a grid in Settings; `stacked` in the review's inspector. */
-export function Names({ value, onChange, stacked = false, made, where }: {
-  value: OutputSettings; onChange: (next: OutputSettings) => void;
-  stacked?: boolean;          // labels over the fields, as in the review's inspector
-  made?: string | null;       // what the saved names make of the rip's first track
-  where?: string;             // the folder the files go in, so a change of it changes the example
-}) {
-  const [name, setName] = useState(value.name);
-  const [folder, setFolder] = useState(value.folder);
-  const [example, setExample] = useState<NameExampleResult | null>(null);
-  useEffect(() => setName(value.name), [value.name]);
-  useEffect(() => setFolder(value.folder), [value.folder]);
-  const formats = value.formats.join();
-  useEffect(() => {
-    const t = setTimeout(() => api.nameExample({ ...value, name, folder }).then(setExample).catch(() => {}), 150);
-    return () => clearTimeout(t);
-  }, [name, folder, formats, where]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Left empty, a name goes back to the default (the server fills it in).
-  const commit = () => {
-    if (example?.problem) return;
-    if (name.trim() !== value.name || folder.trim() !== value.folder) onChange({ ...value, name: name.trim(), folder: folder.trim() });
-  };
-  if (stacked) {
-    const typed = name.trim() !== value.name || folder.trim() !== value.folder;
-    return (
-      <div className="space-y-3">
-        <label className="block">
-          <Label className="mb-1.5"><Tip tip={FIELDS_TIP}>File name</Tip></Label>
-          <Template label="File name template" value={name} onChange={setName} onCommit={commit} />
-        </label>
-        <label className="block">
-          <Label className="mb-1.5"><Tip tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>Folder</Tip></Label>
-          <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
-        </label>
-        <p className={cx("text-xs break-words", example?.problem ? "text-ink" : "text-mute")} aria-live="polite">
-          {example?.problem || (typed || !made
-            ? example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>
-            : <>First file: <span {...help(made)}>{pathText(made)}</span></>)}
-        </p>
-      </div>
-    );
-  }
-  return (
-    <>
-      <Row label="File name" tip={FIELDS_TIP}>
-        <Template label="File name template" value={name} onChange={setName} onCommit={commit} />
-      </Row>
-      <Row label="Folder" tip={FIELDS_TIP + " A / makes subfolders, as in {album_artist}/{album} [{catno}]."}>
-        <Template label="Folder name template" value={folder} onChange={setFolder} onCommit={commit} />
-        <p className={cx("mt-1.5 text-xs break-words", example?.problem ? "text-ink" : "text-mute")} aria-live="polite">
-          {example?.problem || (example && <>For example: <span {...help(example.path)}>{pathText(example.path)}</span></>)}
-        </p>
-      </Row>
-    </>
-  );
-}
-
-function Template({ label, value, onChange, onCommit }: {
-  label: string; value: string; onChange: (v: string) => void; onCommit: () => void;
-}) {
-  return (
-    <input value={value} onChange={(e) => onChange(e.target.value)} onBlur={onCommit} aria-label={label} spellCheck={false}
-      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-      className="h-control w-full max-w-md border border-ink bg-panel px-2.5 font-mono text-xs focus:bg-paper focus:outline-none" />
   );
 }
 

@@ -628,17 +628,37 @@ export function Tabs({ label, tabs, current }: {
   );
 }
 
-/** On or off: a square that slides along a hairline box, the box filled in ink when on. */
-export function Switch({ checked, onChange, label, disabled }: {
-  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+/** A number typed, kept as the field is left if it's one it can be; its unit after it. */
+export function NumberField({ label, value, step, min, max, onCommit }: {
+  label: string; value: number; step: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
+    <label className="flex items-center gap-2 text-xs">
+      <input type="number" defaultValue={value} key={value} step={step} min={min} max={max}
+        onBlur={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v !== value && v >= min && v <= max) onCommit(v);
+        }}
+        onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        className="tabular h-control w-[58px] border border-ink bg-panel px-2 text-sm focus:bg-paper focus:outline-none" />
+      <span className="text-mute">{label}</span>
+    </label>
+  );
+}
+
+/** On or off: a square that slides along a hairline box, the box filled in ink when on. One that stands for several others
+ * has a third way to be, "some": its square halfway, in ink. Pressed there, it's on. */
+export function Switch({ checked, onChange, label, disabled }: {
+  checked: boolean | "some"; onChange: (v: boolean) => void; label: string; disabled?: boolean;
+}) {
+  const on = checked === true, some = checked === "some";
+  return (
+    <button type="button" role="switch" aria-checked={some ? "mixed" : on} aria-label={label} onClick={() => onChange(!on)}
       disabled={disabled}
       className={cx("relative h-[18px] w-[36px] shrink-0 border transition-colors disabled:cursor-not-allowed",
-        disabled ? "border-dashed border-faint bg-panel" : checked ? "border-ink bg-ink" : "border-ink bg-panel hover:bg-hover")}>
-      <span className={cx("absolute top-[2px] left-[2px] size-[12px] transition-transform",
-        checked && "translate-x-[18px]", disabled ? "border border-faint bg-panel" : checked ? "bg-paper" : "border border-ink bg-panel")} />
+        disabled ? "border-dashed border-faint bg-panel" : on ? "border-ink bg-ink" : "border-ink bg-panel hover:bg-hover")}>
+      <span className={cx("absolute top-[2px] left-[2px] size-[12px] transition-transform", on ? "translate-x-[18px]" : some && "translate-x-[9px]",
+        disabled ? "border border-faint bg-panel" : on ? "bg-paper" : some ? "bg-ink" : "border border-ink bg-panel")} />
     </button>
   );
 }
@@ -1019,9 +1039,9 @@ export interface Choice<T> {
  * `repick`: choosing the one shown says so too (for a value that's only shown, until it's chosen).
  * `cell`: a cell of a strip, its name over what's chosen, and the list opens over it, as the strip is at the page's foot. */
 export function Select<T extends string | number>({ label, value, options, onChange, placeholder = "", disabled, className,
-  repick = false, cell = false }: {
+  repick = false, cell = false, bare = false }: {
   label: string; value: T | null; options: Choice<T>[]; onChange: (v: T) => void; placeholder?: string;
-  disabled?: boolean; className?: string; repick?: boolean; cell?: boolean;
+  disabled?: boolean; className?: string; repick?: boolean; cell?: boolean; bare?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [atWas, setAt] = useState(0);                    // the option the keyboard (or the pointer) is on...
@@ -1092,12 +1112,13 @@ export function Select<T extends string | number>({ label, value, options, onCha
         }}
         className={cell ? cx("flex h-full w-full flex-col justify-center gap-0.5 py-2 pr-2.5 pl-3.5 text-left transition-colors",
           open ? "bg-ink text-paper" : "hover:bg-hover")
+          : bare ? cx("grid h-small min-w-4 place-items-center px-1 text-sm transition-colors", open ? "bg-hover" : "hover:bg-hover")
           : cx("flex h-control w-full items-center justify-between gap-2 border bg-panel pr-2 pl-2.5 text-left text-sm transition-colors",
           disabled ? "cursor-not-allowed border-dashed border-faint text-mute" : open ? "border-ink bg-hover" : "border-ink hover:bg-hover")}>
         {cell && <span className={cx("caps", open ? "text-mute-on-ink" : "text-mute")}>{label}</span>}
         <span className={cell ? "flex w-full items-center justify-between gap-2 text-sm font-medium" : "contents"}>
           <span className={cx("truncate", !current && "text-mute")}>{current ? current.short ?? current.label : placeholder}</span>
-          <Icon name="chevron" className={cx("size-3.5 shrink-0", cell && !open && "rotate-180")} />
+          {!bare && <Icon name="chevron" className={cx("size-3.5 shrink-0", cell && !open && "rotate-180")} />}
         </span>
       </button>
       {open && (

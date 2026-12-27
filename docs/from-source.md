@@ -207,6 +207,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `Tracklist.tsx`: the release info box, what's read from it, its explainer (**what Leadertape reads**), and keeping a rip's.
   - `Report.tsx`: **View report**: the report in a modal, from `GET /api/jobs/{id}/report/data`, the plan the files were made with (`plan-made.json`).
   - `Output.tsx`: what's made, in Settings and each rip's Output format box; the volume, set with the cleanup.
+  - `Settings.tsx`: Settings. `NameFields.tsx` and `nameBlocks.ts`: the files' and folders' names as blocks, read from the template that's saved and written back to it. `notifications.ts`: which notifications there are, and what each says.
   - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
   - `player.ts`: the single audio player every Play button shares.
   - `Record.tsx`: Record (the interface, the live meter and Record, in its box) and the recording as it's made.

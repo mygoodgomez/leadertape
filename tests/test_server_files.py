@@ -242,9 +242,9 @@ def test_output_settings_and_names(client):
     names = {**cdj, "name": "{catno} - {artist} - {title}", "folder": "{label}/{album}"}
     ex = client.post("/api/names/example", json=names).json()
     out = s["files_folder"]                      # the whole path, from the folder the files go in
-    assert ex == {"path": f"{out}/Label/Album EP/AIFF/CAT001 - Artist - Title (Original Mix).aiff", "problem": ""}
+    assert ex == {"path": f"{out}/Tarn Records/Night Shift EP/AIFF/TARN 004 - Halden Ross - Tannoy.aiff", "problem": ""}
     ex = client.post("/api/names/example", json={"formats": ["alac"]}).json()
-    assert ex["path"] == f"{out}/Artist - Album EP/Artist - Title (Original Mix).m4a"
+    assert ex["path"] == f"{out}/Halden Ross - Night Shift EP/Halden Ross - Tannoy.m4a"
     ex = client.post("/api/names/example", json={**names, "name": "{artist} - {titel}"}).json()
     assert "{titel}" in ex["problem"] and not ex["path"]
 

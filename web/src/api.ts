@@ -194,6 +194,7 @@ export const api = {
     call<AppSettings>("PUT", "/api/settings", body),
   /** Whether each of the two folders can be used now, and if not, why (Settings › Files & Output). */
   foldersNow: () => call<FoldersNow>("GET", "/api/settings/folders"),
+  showFolder: (name: "recordings_folder" | "files_folder") => call<Opened>("POST", `/api/settings/folders/${name}/show`),
   /** Send a notification now, to see that macOS shows them. */
   testNotification: () => call<NotifySent>("POST", "/api/notify/test"),
   edit: (id: string, body: PlanEdit) => call<Plan>("PATCH", `/api/jobs/${id}/plan`, body),

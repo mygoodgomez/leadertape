@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,6 +82,13 @@ def make_files(client, job_id):
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
 
 
+def in_settings(kind: str, name: str, at: str = "") -> str:
+    """The one Settings › Notifications shows as an example of `kind` (notifications.ts), about the rip `name`."""
+    ts = (Path(__file__).parents[1] / "web" / "src" / "notifications.ts").read_text()
+    says = re.search(rf'kind: "{kind}",.*?says: "([^"]+)"', ts, re.DOTALL)[1]
+    return re.sub(r"\b\d\d:\d\d\b", at, re.sub(r"Halden Ross – Night Shift EP|Pale Circuit – Chalk Lines", name, says))
+
+
 # --- rips -------------------------------------------------------------------------------------------
 
 @pytest.mark.cold_cache
@@ -90,6 +98,7 @@ def test_find_tracks_and_make_files_notify(client, sent):
     assert heard(sent) == [f"Ready to review: {TITLE}"]
     make_files(client, job_id)
     assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Files made: {TITLE}"]
+    assert sent == [in_settings("review", TITLE), in_settings("made", TITLE)]
 
 
 def test_a_switch_off_stops_only_its_kind(client, sent):
@@ -142,6 +151,7 @@ def test_making_the_files_failing_says_so(client, sent, monkeypatch):
     client.post(f"/api/jobs/{job_id}/render")
     wait(client, job_id, ("failed",))
     assert heard(sent, 2) == [f"Ready to review: {TITLE}", f"Making the files failed: {TITLE}"]
+    assert sent[1] == in_settings("failed", TITLE)
 
 
 def test_a_notification_that_cant_be_sent_doesnt_fail_the_rip(client, monkeypatch):
@@ -198,7 +208,7 @@ def test_show_system_notifications_off_sends_none_and_keeps_the_rest(client, sen
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     r = client.post("/api/notify/test")
-    assert r.status_code == 409 and "Show system notifications" in r.json()["detail"]
+    assert r.status_code == 409 and "all switched off" in r.json()["detail"]
     assert heard(sent, timeout=1) == []
     # Back on, each is as it was.
     s = client.put("/api/settings", json={"notify": {"on": True}}).json()
@@ -247,6 +257,7 @@ def test_a_take_whose_input_goes_away_notifies(client, sent, tmp_path):
     assert client.recorder.wait(60)["result"]["reason"] == "input_lost"
     name = client.get(f"/api/jobs/{rip}").json()
     assert heard(sent) == [f"Recording stopped at 0:20: the interface went away. {_name(name['created'])}"]
+    assert sent == [in_settings("take_stopped", _name(name["created"]), "0:20")]
 
 
 def test_a_take_stopped_by_the_mac_sleeping_says_so(client, sent, tmp_path):
@@ -275,6 +286,8 @@ def test_a_take_that_stops_at_the_end_of_the_record_notifies(client, sent, tmp_p
     assert result["reason"] == "end"
     assert result["seconds"] < len(take) / T.SR - 60                # a minute after the music, not the file's end
     assert len(heard(sent)) == 1 and sent[0].startswith("Needle's up: Today, ") and sent[0].endswith(" recorded")
+    name = _name(client.get(f"/api/jobs/{result['job']}").json()["created"])
+    assert sent == [in_settings("take_end", name, inputs.format_length(result["seconds"]))]
 
 
 def test_a_take_stopped_with_stop_doesnt_notify(client, sent, tmp_path):

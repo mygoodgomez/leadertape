@@ -401,6 +401,15 @@ def until(page, server, job: str, status: str, timeout: float) -> None:
         page.wait_for_timeout(100)
 
 
+def until_true(what, timeout: float = 15.0):
+    """Until `what()` is true; its value."""
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "not in time"
+        time.sleep(0.1)
+    return got
+
+
 def found(page, server, token=None, **edit) -> tuple[str, dict]:
     """A rip of the recording, with PAGE as its tracklist, started and taken as far as review by the API, its plan
     then changed by `edit` (the body of PATCH /plan) if given. Returns the rip's id and the headers a change needs.
