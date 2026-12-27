@@ -10,7 +10,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, serve, served, shoot, until_idle
+from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle
 
 TODAY = re.compile(r"^Today, \d{1,2}:\d\d [AP]M")       # what a rip with no release info is called: when it was started
 
@@ -86,7 +86,9 @@ def test_a_recording_makes_what_was_chosen_for_it_in_the_browser(record_server, 
     job = page.request.get(f"{record_server}api/jobs/{page.url.split('/')[-1]}").json()
     assert job["settings"]["output"]["formats"] == ["wav"]
     assert page.request.get(record_server + "api/settings").json()["output"]["formats"] == ["mp3"]
-    page.get_by_role("button", name="Start again").click()
+    page.get_by_role("button", name="Start again").click()          # (its own meter listens from then on)
+    expect(page.get_by_role("list", name="Stages").locator("[aria-current=step]")).to_have_text("Recording")
+    page.goto(record_server + "#/rips")
     until_idle(page, record_server, 10)
 
 
@@ -311,7 +313,8 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
 @pytest.mark.looks("Record.tsx", "Shell.tsx")
 def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server, page):
     """The Mac takes a moment to list its interfaces as the app opens: until then New rip's "Record it now" and the
-    sidebar's Interface are as tall as they'll be with one, so nothing under or over them moves as it's found."""
+    sidebar's Interface are as tall as they'll be with one, so nothing under or over them moves as it's found. Nor as
+    the advice under the meter changes with the level, the longest of it included."""
     from playwright.sync_api import expect
     held, listed = [], []
     page.route("**/api/record/inputs*", lambda route: route.continue_() if listed else held.append(route))
@@ -322,6 +325,9 @@ def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server
     expect(page.get_by_text("Loading interfaces")).to_have_count(2)
     expect(page.get_by_text("of disk space")).to_be_visible()
     places = lambda: (foot.bounding_box()["height"], record.bounding_box()["y"])  # noqa: E731
+    resize(page, 1100, 700)
+    narrow = places()
+    resize(page, 1320, 840)
     waiting = places()
     listed.append(True)
     for route in held:
@@ -331,6 +337,12 @@ def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server
     assert places() == pytest.approx(waiting, abs=0.5)
     expect(foot).to_have_attribute("aria-description",
                                    "The interface used to record from. Change it in Settings or on a “New rip”.")
+    expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
+    assert places() == pytest.approx(waiting, abs=0.5)
+    resize(page, 1100, 700)
+    assert places() == pytest.approx(narrow, abs=0.5)
+    page.mouse.move(*AWAY)
+    shoot(page, "2-new-rip-longest-advice")
 
 
 def test_the_monitor_button_in_the_browser(record_server, page):

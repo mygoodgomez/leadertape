@@ -737,34 +737,39 @@ export function RecordItNow({ tracklistText, tracklistProblem, makes, onRecordin
               <div className="h-1.5" />
               <Meters aim channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
-              {/* (As tall as the Monitor button, for while it isn't there.) */}
-              <div className="mt-3 flex min-h-control items-start gap-3">
-                {listed && (
-                  <>
-                    <div className="min-w-0 flex-1">
-                      <CheckLine status={status} live={live} onMeasureAgain={() => {
-                        resetClips();
-                        api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                      }} />
-                    </div>
-                    <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
-                  </>
-                )}
+              {/* (As tall as the longest advice, from before there's any: two lines, or three in a narrow box. It changes
+                  with the level, and Record under it mustn't move. What's beside Record takes two lines there too.) */}
+              <div className="@container mt-3">
+                <div className="flex min-h-[3.25rem] items-start gap-3 @max-[510px]:min-h-[4.75rem]">
+                  {listed && (
+                    <>
+                      <div className="min-w-0 flex-1">
+                        <CheckLine status={status} live={live} onMeasureAgain={() => {
+                          resetClips();
+                          api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                        }} />
+                      </div>
+                      <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
+                    </>
+                  )}
+                </div>
               </div>
             </>
           )}
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4">
-          <MicrophoneRefused />
-          <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
-            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-              : waitFor ?? "Press “Record”, then drop the needle."}
-          </p>
-          <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
-            <Button variant="record" onClick={record} busy={busy}
-              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
-            </Button>
-          </span>
+        <div className="@container mt-4">
+          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4 @max-[510px]:min-h-[64px]">
+            <MicrophoneRefused />
+            <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
+              {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+                : waitFor ?? "Press “Record”, then drop the needle."}
+            </p>
+            <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
+              <Button variant="record" onClick={record} busy={busy}
+                disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+                {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+              </Button>
+            </span>
+          </div>
         </div>
       </Section>
     </>
