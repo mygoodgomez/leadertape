@@ -151,6 +151,7 @@ class Recorder:
         self.stop_after_s = STOP_AFTER_S
         self.job: str | None = None          # the rip the take is for (None until it starts, for a new rip)
         self.text: str | None = None         # a new rip's tracklist
+        self.rip_settings: Settings | None = None    # what it makes, when it was given with Record
         self.name: str | None = None         # the take's file name, asked for
         self.wave = Wave()
         self.microphone = False              # the input listened to is a microphone
@@ -202,9 +203,9 @@ class Recorder:
 
     def start(self, mode: str, *, device: str | None, hostapi: str | None, first: int,
               stop_at_end: bool = False, stop_after_s: float = STOP_AFTER_S, tracklist_text: str | None = None,
-              job: str | None = None, name: str | None = None) -> dict:
+              job: str | None = None, name: str | None = None, settings: Settings | None = None) -> dict:
         """Check the level, or record a take: for the rip `job` (one waiting for its take), or a new rip with the
-        tracklist `tracklist_text`, if given.
+        tracklist `tracklist_text`, if given, and `settings`, what it makes (none: as new rips' are).
 
         Both are at the rate the interface is set to (see record_worker). A check asked for while one is starting or running joins it; one asked for while a take
         records, or Record waits to, doesn't start (the status says what's happening instead). Record while a
@@ -241,6 +242,7 @@ class Recorder:
                 self.phase, self.mode, self.stop_at_end = "starting", mode, stop_at_end
                 self.stop_after_s = stop_after_s
             self.job, self.text = (job, text) if mode == "record" else (None, None)
+            self.rip_settings = settings
             self.result, self.error = None, None
             self.ready.clear()
             self.name = name = name or f"Leadertape [{time.strftime('%Y-%m-%d %H%M%S')}].wav"
@@ -544,7 +546,8 @@ class Recorder:
                 self.microphone = self._microphone(self.device)
                 if self.mode == "record":
                     try:
-                        self.job = self.jobs.take_started(self.folder / self.file, self.settings(), self.text, self.job).id
+                        self.job = self.jobs.take_started(self.folder / self.file, self.rip_settings or self.settings(),
+                                                          self.text, self.job).id
                     except (LeadertapeError, KeyError, OSError) as e:      # no take without its rip: Record says why
                         self.job, self.error, self.phase = None, f"The rip couldn't be started: {e}", "stopping"
                         self._command("discard")

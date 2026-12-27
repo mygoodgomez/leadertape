@@ -174,20 +174,8 @@ class SettingsEdit(Defaults):
     discogs_token: str | None = None             # given: save it ("" removes it)
 
 
-class LocalRecording(BaseModel):
-    """A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"),
-    or to find a rip's recording where it was moved ("Locate…")."""
-    path: str
-    tracklist_text: str | None = Field(None, max_length=100_000)   # (a new rip's release info, as NewJob's)
-    # (A new rip's.) A file that's a rip already: that rip, rather than refused. A file opened from the Finder, the
-    # Dock or File › Open Recording… goes to its rip, as a document opened again goes to its window.
-    open_its_rip: bool = False
-
-
-class NewJob(BaseModel):
-    recording: str                               # its name in the Recordings folder, or its whole path
-    tracklist_text: str | None = Field(None, max_length=100_000)   # none: the rip waits for it
-    start: str = "0"
+class RipChoices(BaseModel):
+    """What a new rip makes, when it isn't as Settings says: only the fields given count (`Shared.rip_settings`)."""
     clean: Preset = "none"
     derumble: bool | None = None                 # the rumble filter, on or off; None: as the preset says
     mono_bass: float | None = None               # Hz, 40–300; None: off
@@ -197,7 +185,23 @@ class NewJob(BaseModel):
     output: OutputEdit = OutputEdit()
 
 
-class RecordStart(BaseModel):
+class LocalRecording(RipChoices):
+    """A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"),
+    or to find a rip's recording where it was moved ("Locate…")."""
+    path: str
+    tracklist_text: str | None = Field(None, max_length=100_000)   # (a new rip's release info, as NewJob's)
+    # (A new rip's.) A file that's a rip already: that rip, rather than refused. A file opened from the Finder, the
+    # Dock or File › Open Recording… goes to its rip, as a document opened again goes to its window.
+    open_its_rip: bool = False
+
+
+class NewJob(RipChoices):
+    recording: str                               # its name in the Recordings folder, or its whole path
+    tracklist_text: str | None = Field(None, max_length=100_000)   # none: the rip waits for it
+    start: str = "0"
+
+
+class RecordStart(RipChoices):
     mode: Literal["check", "record"] = "record"
     device: str | None = None
     hostapi: str | None = None
@@ -205,7 +209,8 @@ class RecordStart(BaseModel):
     stop_at_end: bool | None = None              # stop by itself when the record ends; None: as Settings says...
     stop_after_s: float | None = Field(None, ge=30, le=300)   # ...once the music's been over this long (s)
     job: str | None = None                       # the rip to record into (one waiting for its take); None: a new one
-    tracklist_text: str | None = Field(None, max_length=100_000)   # a new rip's: given, Find tracks starts at Stop
+    # A new rip's, as what it makes is (RipChoices): given, Find tracks starts at Stop.
+    tracklist_text: str | None = Field(None, max_length=100_000)
 
 
 # --- responses ------------------------------------------------------------------------------------
@@ -508,6 +513,16 @@ class Lookup(Out):
     found: Pressing | None           # None: none found, or the text isn't one release typed with its artist and album
     line: str                        # what to search for the others ("Not this one?"): "" when there's none
     problem: str                     # why it couldn't be looked up (a catalog that couldn't be reached), or ""
+
+
+class PickedLink(BaseModel):
+    link: str = Field(max_length=2000)
+
+
+class ReleaseLength(Out):
+    """How much there is on a release picked from what was found, once it's been read."""
+    tracks: int
+    seconds: float | None            # all of them together; None when it doesn't say one's length
 
 
 class FitCheck(Out):

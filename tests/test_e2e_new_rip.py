@@ -52,7 +52,7 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
                                                             (20, 0.3, 370), (2, 0.0005, 0)))
     in_words = " › ".join(recordings.parts[1:])                      # (not in the home folder: the whole path)
     page.goto(server)
-    expect(page.get_by_text(f"The file is copied into {in_words} and opens as a rip.")).to_be_visible()
+    expect(page.get_by_text(f"The file is copied into {in_words}.")).to_be_visible()
     shoot(page, "f2-1-new-rip")
     page.get_by_label("Release info").fill(PAGE)
     choose(page, dropped)
@@ -86,23 +86,28 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
 
 
 def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
-    """New rip's two steps: the recording (made now, or a file) and its release info, for either. What the box reads
-    from a .txt chosen, what it can't read, and its guide."""
+    """New rip: the recording (made now, or a file), its release info, for either, and what the rip will make. What the box
+    reads from a .txt chosen, what it can't read, and its guide."""
     from playwright.sync_api import expect
     page.goto(server)
 
-    # New rip: Record, or a file; then the release info. Empty, the box shows the three ways to give it.
-    expect(page.get_by_role("heading", name="Recording // make one now, or use one you already have")).to_be_visible()
+    # New rip: Record, or a file; then the release info. Empty, the box says what else it takes.
+    expect(page.get_by_role("heading", name="Record it now", exact=True)).to_be_visible()
+    expect(page.get_by_text("Press “Record”, then drop the needle.", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Use a file", exact=True)).to_be_visible()
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
-    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
-    expect(page.get_by_text("WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.")).to_be_visible()
-    expect(page.get_by_role("heading", name="Release info // Tell us what's in your recording")).to_be_visible()
-    expect(page.get_by_text("A search", exact=True)).to_be_visible()
-    expect(page.get_by_text("e.g. https://octoocta.bandcamp.com/album/resonant-body", exact=True)).to_be_visible()
-    expect(page.get_by_text(re.compile(r"^e\.g\.\s+DJ Koze – Pick Up\s+A\s+Pick Up \(12\" Extended Disco Version\)\s+10:01"))).to_be_visible()
-    expect(page.get_by_text(re.compile(
-        r"^By default, makes MP3 \(320 kbps\) with no cleanup applied and peaks at −1 dB, in .+ › out\."))).to_be_visible()
-    expect(page.get_by_text("At “Stop”, the rip asks for its release info.")).to_be_visible()
+    expect(page.get_by_text("Drop a recording here")).to_be_visible()
+    expect(page.get_by_text("WAV, AIFF, FLAC or MP3, one at a time")).to_be_visible()
+    expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
+    expect(page.get_by_text("now, while it records, or after", exact=True)).to_be_visible()
+    # (No Discogs here, as it can't be read without a key.)
+    other_ways = page.get_by_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.", exact=True)
+    expect(other_ways).to_be_visible()
+    makes = page.get_by_role("region", name="This rip will make")
+    for what, value in (("Audio Format", "MP3, 320 kbps"), ("Cleanup", "Off"), ("Volume", "Peak −1 dB")):
+        expect(makes.get_by_role("combobox", name=what)).to_have_text(what + value)
+    expect(makes.get_by_text(re.compile(r"^.+ › out$"))).to_be_visible()                          # the folder, to read
+    expect(makes.get_by_role("combobox")).to_have_count(3)
     shoot(page, "1-home-empty")
     # A .txt chosen (or dropped) goes in the box; filled, the box shows what it read and the tracks it lists.
     choose(page, tmp_path / "TEST tracklist.txt")
@@ -115,8 +120,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text(whole)).to_be_visible()
     expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(
         [re.compile(r"A1\s*First\s*0:35"), re.compile(r"A2\s*Longer One\s*2:40"), re.compile(r"B1\s*Second\s*0:20")])
-    expect(page.get_by_text("A search", exact=True)).to_be_hidden()
-    expect(page.get_by_text("When recording stops, the app will ID the tracks.")).to_be_visible()
+    expect(other_ways).to_be_hidden()
     shoot(page, "1-home")
     # What it can't read, it says what to add.
     box.fill("1. First\n2. Second")
@@ -134,16 +138,16 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_text("Read “Artsit” as Artist.")).to_be_visible()
     shoot(page, "1b-home-text")
 
-    # By "Typed out", the guide to what Leadertape reads, in a modal over the page.
+    # By "type the tracks", the guide to what Leadertape reads, in a modal over the page.
     box.fill("")
-    page.get_by_role("button", name="Format", exact=True).click()
+    page.get_by_role("button", name="How to type them").click()
     guide = page.get_by_role("dialog", name="Release Info input")
     expect(guide.get_by_role("heading", name="Lines you can add")).to_be_visible()
     expect(guide.get_by_text("Tracks: A1, B2")).to_be_visible()
     shoot(page, "1b2-home-tracklist-guide")
     page.keyboard.press("Escape")
     expect(guide).to_be_hidden()
-    expect(page.get_by_role("button", name="Format", exact=True)).to_be_focused()
+    expect(page.get_by_role("button", name="How to type them")).to_be_focused()
 
 
 @pytest.mark.cold_cache
@@ -369,8 +373,8 @@ def search_server(offline_rip, tmp_path):
 
 def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(server, page):
     """A catalog can list an album's pressings with the same label, catalogue number, year and country: each row
-    leaves out the format words every pressing of the album shares (12", Album) and those of nearly every LP (33 ⅓
-    RPM, Stereo), and puts first what's written beside them (Clear), so what tells them apart shows. Pressings that
+    leaves out the format words every pressing of the album shares (Album) and those of nearly every LP (33 ⅓ RPM,
+    Stereo), so what tells them apart (Clear) shows, in a column of its own beside the size (12"). Pressings that
     would still look the same (told apart only by their run-outs) are one row: the first, the one most people have."""
     import json
     from playwright.sync_api import expect
@@ -393,10 +397,12 @@ def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(
     album = page.get_by_role("region", name="Night Shift // Halden Ross")
     rows = album.get_by_role("listitem")
     expect(rows).to_have_count(3)
-    expect(album.get_by_text("Ferric, 2007 // 3 pressings")).to_be_visible()
-    assert [r.get_by_role("button").inner_text().split("\n")[-1] for r in rows.all()] == [
-        "Test Pressing", "Misprint, Repress", "Clear, Limited Edition, Numbered, Reissue, Repress"]
-    for words in ('12"', "Album", "33 ⅓ RPM", "Stereo"):
+    expect(album.get_by_text("Night Shift // Halden Ross // Ferric", exact=True)).to_be_visible()
+    assert [r.get_by_role("button").inner_text().split("\n") for r in rows.all()] == [
+        ["FER001", words, f"{year} · UK", 'Vinyl, 12"', "Select"]
+        for words, year in (("Test Pressing", "2007"), ("Misprint, Repress", "2007"),
+                            ("Clear, Limited Edition, Numbered, Reissue, Repress", "2020"))]
+    for words in ("Album", "33 ⅓ RPM", "Stereo"):
         expect(album.get_by_text(words, exact=False)).to_have_count(0)
     shoot(page, "31-pressings-alike")
 
@@ -423,10 +429,10 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
       new MutationObserver(() => { if (document.body.innerText.includes("No tracks or release link found")) window.said = true; })
         .observe(document.body, {subtree: true, childList: true, characterData: true}); }""")
     rows.nth(0).get_by_role("button").click()
-    expect(page.get_by_role("button", name="Back to the results")).to_be_visible(timeout=1000)
-    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible(timeout=1000)   # (no cover)
+    expect(page.get_by_role("button", name="Change")).to_be_visible(timeout=1000)
+    expect(page.get_by_text("Ferric Records // FER004 // 2019")).to_be_visible(timeout=1000)
     page.wait_for_timeout(2500)                  # (its link read meanwhile)
-    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()
+    expect(page.get_by_text("Ferric Records // FER004 // 2019")).to_be_visible()
     assert page.evaluate("window.said") is False
 
 
@@ -458,14 +464,13 @@ def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser
 
 def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page):
     """One line that isn't a link is a search, asked a second after typing stops: the pressings found, by album, both
-    catalogs' in one list; a pick puts its link in the box, and "Back to the results" brings them back, asking nothing.
-    A typed list shows the release ID tracks will look up, and another can be picked for it."""
+    catalogs' in one list; a pick takes the box's place, and "Change" brings the results back, asking nothing. A typed list shows the release ID tracks will look up, and another can be picked for it."""
     from playwright.sync_api import expect
     from test_search import EP, TEST_PRESSING
     server, ferric, brainz = search_server
     page.goto(server)
     box = page.get_by_label("Release info")
-    expect(page.get_by_text("Search for the release, or paste its link, or type its tracks")).to_be_visible()
+    expect(box).to_have_attribute("placeholder", "Artist and album, or the catalogue number")
     # A search box: one line at first, growing with what's typed to 6 lines at most, then scrolling.
     one = box.bounding_box()["height"]
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
@@ -489,48 +494,66 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     ep = page.get_by_role("region", name="Night Shift EP // Halden Ross")
     remixes = page.get_by_role("region", name="Night Shift (Remixes) // Halden Ross")
     expect(remixes).to_be_visible()
-    # An album found as one pressing is one row, with the album's title and artist.
+    # An album found as one pressing is one row, under the album's title, artist and label as the others are.
+    expect(remixes.get_by_text("Night Shift (Remixes) // Halden Ross // Ferric Records", exact=True)).to_be_visible()
     expect(remixes.get_by_role("listitem")).to_have_count(1)
-    expect(remixes.get_by_role("button")).to_contain_text(re.compile(r"Night Shift \(Remixes\) // Halden Ross\s*FER007 · Ferric Records"))
+    expect(remixes.get_by_role("button")).to_contain_text("FER007")
     # The same pressing in both catalogs is one row, credited to both, and first (on the same year, before one
     # catalog's alone); vinyl first, so the CD only MusicBrainz has is last.
     rows = ep.get_by_role("listitem")
     expect(rows).to_have_count(3)
     expect(rows.nth(0).get_by_text("FER004", exact=True)).to_be_visible()
     expect(rows.nth(1).get_by_text("FER004TP", exact=True)).to_be_visible()
-    expect(rows.nth(0).get_by_role("link", name="Discogs", exact=True)).to_have_attribute("href", EP)
-    expect(rows.nth(0).get_by_role("link", name="MusicBrainz")).to_have_attribute(
-        "href", "https://musicbrainz.org/release/00000000-0000-0000-0000-000000000004")
     expect(rows.nth(0)).to_contain_text("2 tracks")
     expect(rows.nth(2).get_by_text("FER004CD", exact=True)).to_be_visible()
-    expect(rows.nth(2).get_by_role("link", name="Discogs", exact=True)).to_have_count(0)
-    # Discogs's credit, "Data provided by Discogs", said once under what's found, not on each row.
-    expect(page.get_by_role("link", name="Data provided by Discogs")).to_have_count(1)
-    # A row is picked by a click anywhere on it: the pointing hand says so, over all of it.
+    # Where it's all from, "Data provided by Discogs and MusicBrainz", said once at its head, linked: not on each row,
+    # which is a button from end to end.
+    credit = page.get_by_text("Data provided by Discogs and MusicBrainz", exact=True)
+    expect(credit).to_have_count(1)
+    expect(credit.get_by_role("link")).to_have_text(["Data provided by Discogs", "MusicBrainz"])
+    assert credit.bounding_box()["y"] < ep.bounding_box()["y"]
+    expect(ep.get_by_role("link")).to_have_count(0)
+    row, button = rows.nth(0).bounding_box(), rows.nth(0).get_by_role("button").bounding_box()
+    assert button["width"] == row["width"]
+    # A row is picked by a click anywhere on it: the pointing hand says so, over all of it, and its Select turns over.
+    select = rows.nth(0).get_by_text("Select", exact=True)
+    page.mouse.move(*AWAY)
+    off = select.evaluate("(s) => getComputedStyle(s).backgroundColor")
+    page.mouse.move(row["x"] + row["width"] / 2, row["y"] + row["height"] / 2)
+    page.wait_for_function("([s, off]) => getComputedStyle(s).backgroundColor !== off", arg=[select.element_handle(), off])
     assert cursor(rows.nth(0).get_by_role("button")) == "pointer"
     assert cursor(remixes.get_by_role("button")) == "pointer"
     box.evaluate("(el) => el.scrollIntoView()")                 # (for the screenshots)
     shoot(page, "31-search-results")
 
-    # A pick: its link in the box, which lets go of the focus, and the pressing picked.
-    rows.nth(0).get_by_role("button").click()
-    expect(box).to_have_value(EP)
-    expect(box).not_to_be_focused()
-    expect(page.get_by_text("Its tracks come with it.", exact=True)).to_be_visible()      # (TEST releases have no cover)
-    expect(page.get_by_text("Ferric Records // FER004 // 2019")).to_be_visible()
-    expect(page.get_by_text("“ID tracks” will start by itself when the recording is in.")).to_be_visible()
-    box.evaluate("(el) => el.scrollIntoView()")                 # (for the screenshots)
+    # A pick, by a click on the middle of its row: the pressing picked, where the box was, with its own pages at the
+    # catalogs, and how much there is on it, once it's been read.
+    page.mouse.click(row["x"] + row["width"] / 2, row["y"] + row["height"] / 2)
+    info = page.get_by_role("heading", name="Release info", exact=True).locator("xpath=ancestor::section[1]")
+    expect(info.get_by_text("Ferric Records // FER004 // 2019 // Data provided by Discogs and MusicBrainz")).to_be_visible()
+    expect(box).to_have_count(0)
+    expect(info.get_by_role("link", name="Data provided by Discogs")).to_have_attribute("href", EP)
+    expect(info.get_by_role("link", name="MusicBrainz")).to_have_attribute(
+        "href", "https://musicbrainz.org/release/00000000-0000-0000-0000-000000000004")
+    expect(info.get_by_text("2 tracks, 0:55", exact=True)).to_be_visible()
+    expect(page.get_by_text("now, while it records, or after")).to_have_count(0)
     shoot(page, "31-search-picked")
-    page.get_by_role("button", name="Back to the results").click()
+    change = info.get_by_role("button", name="Change")
+    change.click()
     expect(box).to_have_value("halden ross night shift")
     expect(found).to_be_visible()
     page.wait_for_timeout(1500)                                  # (a search would have been asked by now)
     assert ferric.asked == ["halden ross night shift"]
-    # Editing the link takes the pick away: what's left is read like anything typed.
+    # With the keyboard: Return on the row, and it's read once, however often it's picked.
+    rows.nth(1).get_by_role("button").focus()
+    page.keyboard.press("Enter")
+    expect(info.get_by_text("Ferric Records // FER004TP // 2019")).to_be_visible()
+    expect(info.get_by_text("1 track, 0:56", exact=True)).to_be_visible()
+    change.click()
     rows.nth(1).get_by_role("button").click()
-    expect(box).to_have_value(TEST_PRESSING)
-    box.fill(TEST_PRESSING + "-x")
-    expect(page.get_by_role("button", name="Back to the results")).to_have_count(0)
+    expect(info.get_by_text("1 track, 0:56", exact=True)).to_be_visible()
+    assert ferric.read_links.count(TEST_PRESSING) == 1
+    change.click()
 
     # Nothing found says what to try instead.
     box.fill("delmar quist velvet static")
@@ -554,8 +577,8 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
 
 def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server, page):
     """The rip's release info is asked for again every 5 s (another window's change shows), and the server keeps it as
-    a file, ending in a newline: a pick stays one line in the box, not two a moment later, and a change from elsewhere
-    still shows."""
+    a file, ending in a newline: a pick stays the pick, not a box with a link in it a moment later, and a change from
+    elsewhere still shows."""
     from playwright.sync_api import expect
     server, ferric, brainz = search_server
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
@@ -569,11 +592,15 @@ def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server,
     expect(rows).to_have_count(3)
     rows.nth(0).get_by_role("button").click()
     link = "https://www.discogs.com/release/1-Halden-Ross-Night-Shift-EP"
-    expect(box).to_have_value(link)
-    height = box.bounding_box()["height"]
+    card = page.get_by_text("Ferric Records // FER004 // 2019")
+    expect(card).to_be_visible()
+    at = card.bounding_box()
+    kept = lambda: page.request.get(f"{server}api/jobs/{job}/tracklist").json()["text"]                    # noqa: E731
     page.wait_for_timeout(7_000)                                  # past the next time it's asked for
-    expect(box).to_have_value(link)
-    assert box.bounding_box()["height"] == height
+    assert kept().strip() == link
+    expect(card).to_be_visible()
+    expect(box).to_have_count(0)
+    assert card.bounding_box()["y"] == at["y"]
     # Changed elsewhere (another window): it shows here.
     r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers={"x-leadertape-token": token},
                          data={"text": "Halden Ross – Night Shift EP\nA1. First 1:00\nA2. Second 1:00"})
@@ -618,3 +645,38 @@ def test_a_pick_is_checked_against_the_recording_in_the_browser(search_server, p
     page.get_by_role("button", name="Keep it").click()
     expect(page.get_by_text("Kept, though it may not fit the recording.")).to_be_visible()
     expect(find).to_be_enabled()
+
+
+def test_what_a_new_rip_will_make_in_the_browser(server, tmp_path, page):
+    """The strip at New rip's foot: a choice is for this rip only. It goes with a file, Settings stays as it was, and the
+    next New rip starts from Settings again. A menu opens over the strip, says what each choice does, and is worked with
+    the keys as any list is."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 840)
+    page.goto(server)
+    makes = page.get_by_role("region", name="This rip will make")
+    cleanup, volume = makes.get_by_role("combobox", name="Cleanup"), makes.get_by_role("combobox", name="Volume")
+    cleanup.click()
+    levels = page.get_by_role("listbox", name="Cleanup")
+    expect(levels.get_by_role("option")).to_have_text([
+        "OffThe recording as it is.", "GentleLoud clicks and turntable rumble.", "NormalClicks and turntable rumble.",
+        "StrongClicks, rumble, and a little crackle and hiss."])
+    assert levels.bounding_box()["y"] + levels.bounding_box()["height"] <= cleanup.bounding_box()["y"] + 1
+    shoot(page, "2-new-rip-menu")
+    levels.get_by_role("option", name="Gentle").click()
+    expect(cleanup).to_have_text("CleanupGentle")
+    volume.focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    expect(volume).to_have_text("VolumeAs recorded")
+    was = page.request.get(server + "api/settings").json()
+    choose(page, tmp_path / "inbox" / RECORDING)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+    job = page.request.get(f"{server}api/jobs/{page.url.split('/')[-1]}").json()
+    assert (job["settings"]["clean"], job["settings"]["loud"], job["settings"]["output"]["level"]) == ("light", False, "as-recorded")
+    assert job["settings"]["output"]["formats"] == ["mp3"]
+    assert page.request.get(server + "api/settings").json() == was
+    page.goto(server + "#/")
+    expect(cleanup).to_have_text("CleanupOff")
+    expect(volume).to_have_text("VolumePeak −1 dB")

@@ -343,12 +343,12 @@ def test_dropouts_and_dismissing():
 
 def test_check_level_says_how_to_set_the_gain():
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.05)), check=True)
-    assert take.gain_advice() == "Turn the input gain up by about 15 dB."     # −26 dBFS to −11, the middle of the range
+    assert take.gain_advice() == "Too quiet. Turn the interface's gain up about 15 dB."     # −26 dBFS to −11, the middle of the range
     assert not take.messages
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.25)), check=True)
-    assert take.gain_advice() == "The level's right!"
+    assert take.gain_advice() == "The level's right."
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.75)), check=True)   # loud, but not clipped: fine
-    assert take.gain_advice() == "The level's right!"
+    assert take.gain_advice() == "The level's right."
     take, _, _ = record(T.take(T.up(1), T.clipped_music(5)), check=True)
     assert take.gain_advice() == "It clipped: turn the input gain down by about 11 dB, and play the loudest part again."
 
@@ -356,9 +356,9 @@ def test_check_level_says_how_to_set_the_gain():
 def test_check_level_says_turn_it_up_only_under_minus_16():
     """The ideal range is −16 to −6 dBFS: the gain wants turning up only below it."""
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.14)), check=True)       # −17 dBFS
-    assert take.gain_advice() == "Turn the input gain up by about 6 dB."
+    assert take.gain_advice() == "Too quiet. Turn the interface's gain up about 6 dB."
     take, _, _ = record(T.take(T.up(1), T.music(5, peak=0.18)), check=True)       # −15 dBFS: in the range
-    assert take.gain_advice() == "The level's right!"
+    assert take.gain_advice() == "The level's right."
 
 
 def test_measure_again_forgets_a_clip_before_it():
@@ -371,7 +371,7 @@ def test_measure_again_forgets_a_clip_before_it():
     take.add(T.take(T.up(2)))                                                     # nothing playing
     assert take.gain_advice() == "Nothing loud enough yet: play the loudest part of the record."
     take.add(T.music(3, peak=0.05))                                               # quietly
-    assert take.gain_advice() == "Turn the input gain up by about 15 dB."
+    assert take.gain_advice() == "Too quiet. Turn the interface's gain up about 15 dB."
     take.reset_hold()
     take.add(T.clipped_music(3))                                                  # a clip after it is said
     assert take.gain_advice().startswith("It clipped")

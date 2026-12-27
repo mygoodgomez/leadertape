@@ -59,7 +59,7 @@ def add(app: FastAPI, shared: Shared) -> None:
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the Recordings folder: a new rip's, or
         `job`'s, waiting for its take. Record remembers the input in Settings (a check doesn't: it only
-        listens); auto-stop, left out, is as Settings says."""
+        listens); auto-stop, left out, is as Settings says, and so is what a new rip makes."""
         if body.job:
             job_or_404(body.job)
         with settings_lock:
@@ -73,7 +73,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         stop_after_s = d["record_stop_after_s"] if body.stop_after_s is None else body.stop_after_s
         return recorder.start(body.mode, device=body.device, hostapi=body.hostapi, first=body.first,
                               stop_at_end=stop_at_end, stop_after_s=stop_after_s, tracklist_text=body.tracklist_text,
-                              job=body.job)
+                              job=body.job, settings=shared.rip_settings(body))
 
     @app.post("/api/record/stop")
     def record_stop() -> schemas.RecordStatus:

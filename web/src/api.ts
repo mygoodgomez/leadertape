@@ -7,7 +7,7 @@ import { host } from "./host";
 import type {
   Activity, AppSettings, Clicks, CoverKept, Deleted, FilesThere, FoldersNow, InputDevices, Saved, Job, JobSettings, LocalRecording, NameExampleResult, NewJob,
   NotifySent, Opened, OutputSettings, Plan, PlanEdit, RecordingInfo, RecordStart, RecordStatus, Report, RipTracklist,
-  AlbumFound, Lookup, SearchAnswer,
+  AlbumFound, Lookup, ReleaseLength, SearchAnswer,
   SettingsEdit, Status, SystemInfo,
   TracklistCheck, Variant,
 } from "./api.gen";
@@ -16,7 +16,7 @@ export type {
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanMark, PlanTrack, Preset, ProgressEvent, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
-  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, Lookup, Pressing, SearchAnswer,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, Lookup, Pressing, ReleaseLength, SearchAnswer,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -240,6 +240,8 @@ export const api = {
     { artist: album.artist, title: album.title, albums: album.albums }),
   /** For a typed list, the release ID tracks will look up. */
   lookup: (text: string) => call<Lookup>("POST", "/api/tracklist/lookup", { text }),
+  /** How many tracks the release picked lists, and how long they are together. */
+  releaseLength: (link: string) => call<ReleaseLength>("POST", "/api/search/length", { link }),
   /** "Keep it": the release picked stays, though it may not fit the recording. */
   keepFit: (id: string) => call<Job>("POST", `/api/jobs/${id}/fit/keep`),
   /** Recording from the audio interface: the inputs there are now, and the take. */

@@ -1,24 +1,21 @@
 // The release info (a release link, or the tracklist): the box it's typed or pasted into, what Leadertape makes of it
 // as it's typed, and, for a rip waiting for its tracks to be ID'd, keeping it on the rip (so “ID tracks” starts with it).
 
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, problem, type FitCheck, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
 import { useDiscogs } from "./discogs";
 import { FitLine, FitWarning, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useSearch } from "./ReleaseSearch";
 import {
-  Button, Callout, Cover, cx, Icon, Label, Modal, Part, Warn,
+  Button, Callout, Cover, cx, Icon, Modal, Part, Warn,
 } from "./ui";
 
-/** "Format": the release info's forms, in a modal, for anyone who'd rather read than guess. */
-function FormatHelp({ label = "Format" }: { label?: string }) {
+/** "How to type them": the release info's forms, in a modal, for anyone who'd rather read than guess. */
+function FormatHelp() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
-        className="underline decoration-line-strong decoration-dotted underline-offset-4 transition-colors hover:text-ink hover:decoration-ink">
-        {label}
-      </button>
+      <Button variant="quiet" small onClick={() => setOpen(true)} aria-haspopup="dialog">How to type them</Button>
       <Modal open={open} onClose={() => setOpen(false)} title="Release Info input" width="medium" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
         <FormatGuide />
       </Modal>
@@ -45,7 +42,7 @@ function FormatGuide() {
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A search">
-        <p>One line that isn't a link (the artist and album, the catalogue number on the spine, or the barcode) is searched for on {discogs ? "Discogs and MusicBrainz" : "MusicBrainz"} when you stop typing. Pick the pressing you have from what's found, and its link goes in the box. Press Return after the first line to type the tracks instead.</p>
+        <p>One line that isn't a link (the artist and album, the catalogue number on the spine, or the barcode) is searched for on {discogs ? "Discogs and MusicBrainz" : "MusicBrainz"} when you stop typing. Pick the pressing you have from what's found. Press Return after the first line to type the tracks instead.</p>
         <div className={code}>{`burial untrue
 HDBLP002`}</div>
       </Part>
@@ -112,28 +109,18 @@ export function sendable(text: string, check: TracklistCheck | null): boolean {
 
 export { isSearch };
 
-/** The three ways to give it, side by side under the empty box, searching first, each with an example. (A copied page
- * is in "Format", by "Typed out".) */
-const hints = (discogs: boolean): [string, string, string?][] => [
-  ["A search", "The artist and album, or the catalogue number on the spine: pick your pressing from what's found.",
-    "burial untrue"],
-  ["A link", `${discogs ? "Bandcamp, Discogs or MusicBrainz" : "Bandcamp or MusicBrainz"}: brings the tracks, lengths, year, label and cover.`,
-    "https://octoocta.bandcamp.com/album/resonant-body"],
-  ["Typed out", "Artist – Album, then one track a line.",
-    "DJ Koze – Pick Up\nA  Pick Up (12\" Extended Disco Version)  10:01\nB  The Love Truck  9:50"],
-];
-
 /** The release info box's search, its pick and the pick's check against the recording, given to ReleaseInfoField:
  * `memo` names the box (a rip's id, or "new"), so "Back to the results" outlives it being drawn anew; `fit` and
  * `onKeep`, on a rip whose recording is in. */
 type SearchProps = { memo?: string; fit?: FitCheck | null; onKeep?: () => Promise<void> };
 
-/** The release info box, the same on New rip, while recording, and on a rip before its tracks are ID'd: a label
- * (with the guide by it), the field at full width, a line for a link and growing with typed lines; under it, what
- * Leadertape made of it. Empty: the three ways to give it (or `empty`, instead). A question (is this line the
- * artist or the album?): the question at the left, with a button for each answer, and the tracks as read so far
- * at the right. Read: each release at the left (`cover`, if there's one yet, and what was read) and the tracks
- * at the right (with no tracks listed, as for a link on its own, the releases across the whole width), then `note`. Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
+/** The release info, the same on New rip, while recording, and on a rip before its tracks are ID'd: a field, a line for a
+ * link and growing with typed lines, and under it what Leadertape made of it. Empty: what else it takes, and the guide to
+ * typing it (or `empty`, instead). A search: what it found. One of those picked: its card, where the field was, with the
+ * way back to the results (`backLabel`). A question (is this line the artist or the album?): the question at the left,
+ * with a button for each answer, and the tracks as read so far at the right. Read: each release at the left (`cover`, if
+ * there's one yet, and what was read) and the tracks at the right (with no tracks listed, as for a link on its own, the
+ * releases across the whole width). Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
 const BOX_LINES = 6;      // the release info box grows to this many lines, at most, then scrolls
 
 /** The release info box as tall as its text, from one line to `BOX_LINES`; a height it was dragged to stays the least
@@ -152,15 +139,12 @@ function fitBox(el: HTMLTextAreaElement | null) {
   el.style.overflowY = wants > height + 1 ? "auto" : "hidden";
 }
 
-export function ReleaseInfoField({ text, onText, check, note, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep }: {
-  text: string; onText: (t: string) => void; check: Checked | null; note?: ReactNode; empty?: ReactNode;
-  cover?: string | null; disabled?: boolean;
-} & SearchProps) {
-  const discogs = useDiscogs();
-  const box = useRef<HTMLTextAreaElement>(null);
-  // A search box at first: one line, growing with what's in it (lines that wrap too), up to 6, then scrolling; or
-  // dragged taller.
-  useLayoutEffect(() => fitBox(box.current), [text]);
+/** The field: a search box at first, one line, growing with what's in it (lines that wrap too), up to 6, then scrolling;
+ * or dragged taller. */
+function InfoBox({ text, onText, disabled, box }: {
+  text: string; onText: (t: string) => void; disabled: boolean; box: RefObject<HTMLTextAreaElement | null>;
+}) {
+  useLayoutEffect(() => fitBox(box.current), [text, box]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -173,7 +157,29 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
     });
     seen.observe(el);
     return () => seen.disconnect();
-  }, []);
+  }, [box]);
+  return (
+    <div className="relative">
+      {/* (Centred on the first line: below the box's border and padding, as tall as a line of its text.) */}
+      <span className="pointer-events-none absolute top-[calc(1px+0.5rem)] left-3 flex h-[calc(13px*1.625)] items-center text-mute">
+        <Icon name="search" className="size-3.5" />
+      </span>
+      <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
+        aria-label="Release info" placeholder="Artist and album, or the catalogue number"
+        // (Dragged no shorter than one line: its borders, padding and a line of its text.)
+        className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-sm leading-relaxed",
+          "placeholder:text-mute focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute")} />
+    </div>
+  );
+}
+
+export function ReleaseInfoField({ text, onText, check, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep,
+  backLabel = "Back to the results" }: {
+  text: string; onText: (t: string) => void; check: Checked | null; empty?: ReactNode; cover?: string | null;
+  disabled?: boolean; backLabel?: string;
+} & SearchProps) {
+  const discogs = useDiscogs();
+  const box = useRef<HTMLTextAreaElement>(null);
   const searching = useSearch(text);
   const now = text.trim() && !searching ? check : null;
   const read = now?.readable ? now : null;
@@ -195,60 +201,32 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
   function picked(link: string, words: string) {
     pick.remember(words, link);
     onText(link);
-    box.current?.blur();                 // so the next key doesn't edit the link
   }
   /** Another release for a typed list: its link on a Link: line under the first line, the tracks as typed. */
   function linked(url: string) {
     const lines = text.split("\n").filter((l) => !/^\s*link\s*:/i.test(l));
     onText([lines[0], `Link: ${url}`, ...lines.slice(1)].join("\n"));
   }
+  if (pick.pressing && !problem) {
+    return (
+      <div className="@container text-xs" aria-live="polite">
+        <PickedCard pressing={pick.pressing} onBack={disabled ? null : back} backLabel={backLabel} />
+        {fitNow && fitNow.state !== "misfit" && <div className="mt-3"><FitLine fit={fitNow} /></div>}
+        {warning}
+      </div>
+    );
+  }
   return (
     <div className="@container">
-      <div className="mb-2">
-        <Label>Search for the release, or paste its link, or type its tracks</Label>
-      </div>
-      <div className="relative">
-        {/* (Centred on the first line: below the box's border and padding, as tall as a line of its text.) */}
-        <span className="pointer-events-none absolute top-[calc(1px+0.5rem)] left-3 flex h-[calc(13px*1.625)] items-center text-mute">
-          <Icon name="search" className="size-3.5" />
-        </span>
-        <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
-          aria-label="Release info" placeholder="Artist and album, or the catalogue number"
-          // (Dragged no shorter than one line: its borders, padding and a line of its text.)
-          className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-sm leading-relaxed",
-            "placeholder:text-mute focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute")} />
-      </div>
-      <div className="mt-4 text-xs" aria-live="polite">
+      <InfoBox text={text} onText={onText} disabled={disabled} box={box} />
+      <div className="mt-3 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
-          <div className="grid gap-4 @xl:grid-cols-3 @xl:gap-6">
-            {hints(discogs).map(([title, what, example]) => (
-              <div key={title}>
-                <div className="mb-1 flex items-baseline justify-between gap-4 caps">
-                  {title}
-                  {/* (The guide to typing it, by the way that's typed.) */}
-                  {example?.includes("\n") && <span className="shrink-0 font-normal text-mute [&>button]:uppercase"><FormatHelp /></span>}
-                </div>
-                <p className="leading-relaxed text-mute">{what}</p>
-                {example?.includes("\n") ? (
-                  // A typed list: "e.g." and then its lines as they'd be typed.
-                  <p className="mt-1 leading-relaxed whitespace-pre-wrap text-mute">e.g.{"\n"}{example}</p>
-                ) : example && (
-                  // "e.g." kept with the link, which may break after a slash (and only if it must, anywhere).
-                  <p className="mt-1 leading-relaxed text-mute [overflow-wrap:anywhere]">
-                    e.g.{"\u00a0"}{example.split(/(?<=\/)(?!\/)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}
-                  </p>
-                )}
-              </div>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+            <p className="text-mute">Or paste a {discogs ? "Discogs, MusicBrainz or Bandcamp" : "MusicBrainz or Bandcamp"} link, or type the tracks, one a line.</p>
+            <FormatHelp />
           </div>
         )) : searching ? (
           <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
-        ) : pick.pressing && !problem ? (
-          <>
-            <PickedCard pressing={pick.pressing} onBack={back}>{fitNow && <FitLine fit={fitNow} />}</PickedCard>
-            {warning}
-            {note && <p className="mt-4 text-mute">{note}</p>}
-          </>
         ) : question ? (
           <div className="grid grid-cols-2 gap-6">
             <Callout title={question.ask}>
@@ -275,7 +253,6 @@ export function ReleaseInfoField({ text, onText, check, note, empty, cover = nul
               <Tracks check={read} />
             </div>
             {warning}
-            {note && <p className="mt-4 text-mute">{note}</p>}
           </>
         ) : null}
       </div>

@@ -72,6 +72,24 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         until_idle(page, record_server, 4)
 
 
+def test_a_recording_makes_what_was_chosen_for_it_in_the_browser(record_server, page):
+    """WAV chosen on New rip, then Record: the rip makes WAVs, and Settings still says MP3."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    makes = page.get_by_role("region", name="This rip will make").get_by_role("combobox", name="Audio Format")
+    expect(makes).to_have_text("Audio FormatMP3, 320 kbps")
+    makes.click()
+    page.get_by_role("option", name="WAV, 24-bit").click()
+    expect(makes).to_have_text("Audio FormatWAV, 24-bit")
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    job = page.request.get(f"{record_server}api/jobs/{page.url.split('/')[-1]}").json()
+    assert job["settings"]["output"]["formats"] == ["wav"]
+    assert page.request.get(record_server + "api/settings").json()["output"]["formats"] == ["mp3"]
+    page.get_by_role("button", name="Start again").click()
+    until_idle(page, record_server, 10)
+
+
 def test_record_in_the_browser(record_server, page):
     """New rip's meter, record (on the rip's own page at once), see the meters, what's happening and the advice,
     stop: the rip asks what it was. Start again keeps the rip, waiting for another take, its meter listening."""

@@ -23,7 +23,7 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled()
     for clickable in (record, page.get_by_role("button", name="Choose a file"), page.get_by_role("link", name="Rips"),
-                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="Format", exact=True)):
+                      page.get_by_role("combobox", name="Interface"), page.get_by_role("button", name="How to type them")):
         assert cursor(clickable) == "pointer", clickable
     page.get_by_label("Release info").fill("1. First 1:00\n")                   # a list that can't be read
     expect(record).to_be_disabled()
@@ -432,7 +432,7 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
     # New rip starts afresh.
     sidebar.get_by_role("link", name="New rip").click()
-    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    expect(page.get_by_text("Drop a recording here")).to_be_visible()
     expect(page.get_by_label("Release info")).to_have_value("")
     # Recent opens the rip.
     recent.click()
@@ -446,7 +446,7 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     expect(cover).to_have_attribute("aria-current", "page")
     expect(cover.locator("img, svg").first).to_be_visible()         # its cover, or the record drawn for none
     sidebar.get_by_role("link", name="New rip").click()
-    expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
+    expect(page.get_by_text("Drop a recording here")).to_be_visible()
     cover.click()
     expect(page.get_by_text("Made", exact=True)).to_be_visible()
     expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()     # the bar over it
