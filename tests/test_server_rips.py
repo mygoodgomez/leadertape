@@ -40,6 +40,26 @@ def test_activity_counts_the_rips_and_lists_the_newest_eight(client):
     assert client.get("/api/activity").json()["to_review"] == 7
 
 
+def test_the_labels_of_a_rip_s_releases_are_listed_with_it(client, monkeypatch):
+    """/api/jobs says which labels a rip's releases are on, to find it by on Rips: from its plan, which is read again only
+    once it's changed; none for a rip whose tracks aren't ID'd, or whose plan can't be read."""
+    ids = []
+    for text in ("Artist: TEST Artist\nAlbum: TEST EP\nLabel: TEST Label\n\nA1  First   0:35\n\n"
+                 "Artist: TEST Artist\nAlbum: TEST LP\nLabel: TEST Other Label\n\nB1  Second  0:20\n", None):
+        r = client.post("/api/jobs", json={"recording": "TEST recording.aif", **({"tracklist_text": text} if text else {})})
+        ids.append(r.json()["id"])
+    wait(client, ids[0], ("review", "failed"))
+    listed = lambda: {j["id"]: j["labels"] for j in client.get("/api/jobs").json()}                 # noqa: E731
+    assert listed() == {ids[0]: "TEST Label, TEST Other Label", ids[1]: ""}
+    jobs = client.app.state.jobs
+    read = jobs.load_plan
+    monkeypatch.setattr(jobs, "load_plan", lambda path: pytest.fail("read again"))
+    assert listed()[ids[0]] == "TEST Label, TEST Other Label"
+    monkeypatch.setattr(jobs, "load_plan", read)
+    (jobs.folder(ids[0]) / "plan.json").write_text("")
+    assert listed()[ids[0]] == ""
+
+
 def test_how_many_rips_start_before_one_waiting(client, monkeypatch):
     """/api/activity says how many of the rips waiting start before the one asked after: not one cancelled meanwhile,
     nor for a rip that isn't waiting."""
@@ -69,6 +89,7 @@ def test_full_rip(client):
     assert job["status"] == "review", job["error"]
     assert job["title"] == "TEST Artist – TEST EP" and job["tracks"] == 2
     assert job["artist"] == "TEST Artist" and job["album"] == "TEST EP"            # apart, for the Rips page
+    assert [j["labels"] for j in client.get("/api/jobs").json() if j["id"] == job_id] == [""]        # (none in its tracklist)
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
     assert [t["title"] for t in plan["tracks"]] == ["First", "Second"]
     assert plan["tracks"][1]["starts_at"] == pytest.approx(38.8, abs=0.05)

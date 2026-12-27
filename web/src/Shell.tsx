@@ -312,12 +312,12 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
       <a href="#/" className={itemLook(route.page === "new")} aria-current={route.page === "new" ? "page" : undefined}>
         New rip <Icon name="plus" className="size-3.5" />
       </a>
-      <a href="#/rips" className={itemLook(route.page === "rips" && !route.only)}
-        aria-current={route.page === "rips" && !route.only ? "page" : undefined}>
+      <a href="#/rips" className={itemLook(route.page === "rips" && route.tab !== "review")}
+        aria-current={route.page === "rips" && route.tab !== "review" ? "page" : undefined}>
         Rips <Count n={activity?.rips} />
       </a>
-      <a href="#/rips/review" className={itemLook(route.page === "rips" && route.only === "review")}
-        aria-current={route.page === "rips" && route.only === "review" ? "page" : undefined}>
+      <a href="#/rips/review" className={itemLook(route.page === "rips" && route.tab === "review")}
+        aria-current={route.page === "rips" && route.tab === "review" ? "page" : undefined}>
         To review <Count n={activity?.to_review} />
       </a>
       <Label className="shrink-0 border-b border-line px-3 pt-4 pb-2">Recent</Label>
@@ -357,7 +357,7 @@ const cellLook = (on: boolean) => cx(CELL, on ? "bg-ink text-paper" : "hover:bg-
  * isn't shown (Settings has it). Each says what it is when pointed at, and to a screen reader by its name. */
 function Rail({ route }: { route: Route }) {
   const activity = useActivity();
-  const rips = route.page === "rips" && !route.only, review = route.page === "rips" && route.only === "review";
+  const rips = route.page === "rips" && route.tab !== "review", review = route.page === "rips" && route.tab === "review";
   const toReview = activity?.to_review ?? 0;
   return (
     <nav id="sidebar" aria-label="Sidebar" data-state="collapsed"

@@ -606,6 +606,7 @@ class Job(Out):
     title: str | None
     artist: str | None               # the first release's artist, once known...
     album: str | None                # ...and its title ("+ 1 more" with several releases), if it has one
+    labels: str                      # the labels its releases are on, for finding it by on Rips
     art_url: str | None
     tracks: int
     to_check: int

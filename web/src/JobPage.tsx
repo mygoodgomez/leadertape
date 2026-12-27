@@ -15,7 +15,7 @@ import { makesText } from "./makes";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
 import { goOnLabel, rowsOf, stopLabel } from "./progress";
-import { go } from "./nav";
+import { go, toTryAgain } from "./nav";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
 import {
@@ -168,6 +168,23 @@ export function JobPage({ id }: { id: string }) {
     }
   }
 
+  // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
+  // the person says so (asked now, on disk; not about those the stopped make wrote itself).
+  const start = (name: string, request: typeof api.render, replace = false) =>
+    act(name, () => request(id, replace).catch((e) => {
+      const there = filesThere(e);
+      if (!there) throw e;
+      setReplacing({ there, go: () => start(name, request, true) });
+      return null;
+    }), (started) => { if (started) reconnect(); });
+  const make = () => start("render", api.render);
+  const retry = () => start("retry", api.retry);
+  // Opened by “Try again” on Rips.
+  const here = !!job;
+  useEffect(() => {
+    if (here && toTryAgain(id)) retry();
+  }, [here]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (error) {
     return <p className="mt-10 text-sm text-mute">{error === "No such rip." ? "This rip has been deleted." : error}</p>;
   }
@@ -189,17 +206,6 @@ export function JobPage({ id }: { id: string }) {
     : rendering ? plan && job.status !== "failed" && makesText(plan.settings.output, plan.sample_rate)
     : job.status === "new" || job.status === "recording" ? !job.tracklist && "No release info yet"
     : job.length && `${duration(job.length)} recorded`;
-  // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
-  // the person says so (asked now, on disk; not about those the stopped make wrote itself).
-  const start = (name: string, request: typeof api.render, replace = false) =>
-    act(name, () => request(id, replace).catch((e) => {
-      const there = filesThere(e);
-      if (!there) throw e;
-      setReplacing({ there, go: () => start(name, request, true) });
-      return null;
-    }), (started) => { if (started) reconnect(); });
-  const make = () => start("render", api.render);
-  const retry = () => start("retry", api.retry);
   const reveal = (file?: string) => act("reveal", () => api.reveal(id, file), () => {});
   // “Show files”: the first of them, selected in its folder; with a folder for each release, the folder they're in.
   const showAll = () => act("reveal", () => api.revealAll(id), () => {});

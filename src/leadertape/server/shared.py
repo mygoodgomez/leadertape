@@ -122,7 +122,8 @@ class Shared:
         d = dataclasses.asdict(job)
         del d["recordings"], d["unread"]
         return {**d, "recording": job.recording, "checksum": job.checksum, "length": job.length,
-                "screenshot": job.unread, "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
+                "screenshot": job.unread, "labels": self.jobs.labels(job.id),
+                "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
 
     def native_only(self) -> None:
         if not self.native:
