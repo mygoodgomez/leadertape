@@ -19,7 +19,7 @@ from leadertape import inputs, paths, settings
 from leadertape.capture import record_worker
 from leadertape.server import notices
 from leadertape.server.app import create_app
-from leadertape.server.jobs import Settings
+from leadertape.server.job import Settings
 from leadertape.sound import audio, levels, wavfile
 
 import takes as T

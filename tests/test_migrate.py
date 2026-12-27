@@ -17,7 +17,7 @@ from leadertape import LeadertapeError, folders, paths
 from leadertape.rip import migrate
 from leadertape.rip.plan import Plan
 from leadertape.server.app import create_app
-from leadertape.server.jobs import Job
+from leadertape.server.job import Job
 
 from conftest import offline, stop_jobs
 
@@ -956,7 +956,7 @@ def test_where_a_rip_that_cant_be_read_has_its_recording_is_said_if_it_can_be_to
 
 def test_where_an_older_rip_that_cant_be_read_has_its_recording_is_told_too(tmp_path):
     """The same of one whose files are as 1.2.0 wrote them."""
-    from leadertape.server.jobs import recording_of
+    from leadertape.server.left_alone import recording_of
     text = json.dumps({**fixture("job-v7.json"), "recording": "/TEST/a “side”.wav"}, indent=1)
     folder = put_rip(tmp_path, "OLD-1", {}, {**fixture("plan-v8.json"), "recording": "/TEST/b.wav"})
     (folder / "job.json").write_text(text[:text.index("screenshot")])
@@ -969,7 +969,7 @@ def test_folders_that_arent_rips_are_passed_over_without_a_word(tmp_path, monkey
     """Not every folder in the rips' folder is a rip's: one of the person's, one with no job.json (a rip whose first
     save didn't finish: only job.json.tmp), a file, or a rip just put in the Trash, gone between being listed and
     read. Nothing's said of those."""
-    from leadertape.server import jobs
+    from leadertape.server.left_alone import recording_of
     home = tmp_path / "home"
     put_rip(home, "NOW-1", fixture(f"job-v{migrate.JOB_VERSION}.json"))
     (home / "jobs" / "TEST a folder of the person's" / "TEST inside").mkdir(parents=True)
@@ -983,7 +983,7 @@ def test_folders_that_arent_rips_are_passed_over_without_a_word(tmp_path, monkey
         now = c.get("/api/activity").json()
         assert now["rips"] == 1 and now["left_alone"] == []
         assert c.get("/api/jobs/TEST-2").status_code == 404
-    assert jobs.recording_of(home / "jobs" / "TEST-2") is None
+    assert recording_of(home / "jobs" / "TEST-2") is None
 
 
 TRACKS_UNREADABLE = {"empty": "", "cut short": None, "not JSON": "TEST", "not a plan": '{"TEST": 1}',

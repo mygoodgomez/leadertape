@@ -58,7 +58,7 @@ def playing(server) -> str | None:
 
 
 def monitor_running(server) -> bool:
-    proc = server.recorder.monitor_proc
+    proc = server.recorder.monitor.proc
     return proc is not None and proc.poll() is None
 
 
@@ -181,7 +181,7 @@ def test_the_take_is_the_same_with_the_monitor_toggled_or_killed(server, tmp_pat
             assert toggles >= 4
         else:
             until(lambda: playing(server))
-            os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
+            os.kill(server.recorder.monitor.proc.pid, signal.SIGKILL)
             status = until(lambda: (s := server.get("/api/record").json())["monitor_problem"] and s)
             assert status["phase"] == "recording" and status["monitor"] is False           # off, for this take
             assert status["monitor_problem"] == "Monitoring stopped unexpectedly."
@@ -196,7 +196,7 @@ def test_after_the_monitor_stopped_by_itself_the_next_take_starts_with_it_on(ser
         server.post("/api/record/monitor/on")
         server.post("/api/record", json={"mode": "record"})
         until(lambda: playing(server))
-        os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
+        os.kill(server.recorder.monitor.proc.pid, signal.SIGKILL)
         until(lambda: server.get("/api/record").json()["monitor_problem"])
         server.post("/api/record/discard")
         status = server.recorder.wait(30)
@@ -205,7 +205,7 @@ def test_after_the_monitor_stopped_by_itself_the_next_take_starts_with_it_on(ser
         assert until(lambda: playing(server)) == "Pretend output"
         assert server.get("/api/record").json()["monitor"] is True
         # Pressed on again, after it stopped by itself, it's tried again in the same take.
-        os.kill(server.recorder.monitor_proc.pid, signal.SIGKILL)
+        os.kill(server.recorder.monitor.proc.pid, signal.SIGKILL)
         until(lambda: server.get("/api/record").json()["monitor_problem"])
         status = server.post("/api/record/monitor/on").json()
         assert status["monitor"] is True and status["monitor_problem"] is None
@@ -221,7 +221,7 @@ def test_the_monitor_stops_with_the_take_and_when_the_input_goes_away(server, tm
         for end in ("stop", "discard"):
             server.post("/api/record", json={"mode": "record"})
             until(lambda: playing(server))
-            proc = server.recorder.monitor_proc
+            proc = server.recorder.monitor.proc
             server.post(f"/api/record/{end}")
             proc.wait(5)                                       # asked to stop, at once
             server.recorder.wait(30)
@@ -230,7 +230,7 @@ def test_the_monitor_stops_with_the_take_and_when_the_input_goes_away(server, tm
         server.fake.update(gone_at=8.0, speed=2)
         server.post("/api/record", json={"mode": "record"})
         until(lambda: playing(server))
-        proc = server.recorder.monitor_proc
+        proc = server.recorder.monitor.proc
         proc.wait(10)
         server.recorder.wait(30)
         assert not monitor_running(server)
@@ -278,7 +278,7 @@ def test_never_the_macs_microphone(server, tmp_path):
         status = server.post("/api/record", json={"mode": "check"}).json()
         assert status["microphone"] is True
         time.sleep(1.0)
-        assert server.recorder.monitor_proc is None
+        assert server.recorder.monitor.proc is None
         r = server.post("/api/record/monitor/on")
         assert r.status_code == 400 and "doesn't play a microphone" in r.json()["detail"]
         server.post("/api/record/stop-check")

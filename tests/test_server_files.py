@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from leadertape import LeadertapeError
+from leadertape.server.written import would_write
 from leadertape.sound import audio
 
 from api_client import TRACKLIST, start, wait
@@ -40,7 +41,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
-    (first, second), report = jobs.would_write(jobs.plan(job_id))
+    (first, second), report = would_write(jobs.plan(job_id))
     first, second = first[0], second[0]
 
     def stop_at(track: int):
@@ -132,7 +133,7 @@ def stopped_make(client, monkeypatch):
     assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
     go_on.set()
     encoded.clear()
-    return client, job_id, jobs.would_write(jobs.plan_to_make(job_id))[0], encoded
+    return client, job_id, would_write(jobs.plan_to_make(job_id))[0], encoded
 
 
 def made_as(client, job_id) -> dict:
@@ -144,7 +145,7 @@ def made_as(client, job_id) -> dict:
 def test_a_stopped_make_goes_on_with_the_tracks_left(stopped_make):
     """The rest: only the track that wasn't made is, the first's files are the ones that were there, and the report has
     both, as it does when they're made in one go."""
-    from leadertape.server.jobs import stamp
+    from leadertape.server.written import stamp
     client, job_id, (first, second), encoded = stopped_make
     jobs = client.app.state.jobs
     assert [f.exists() for f in (*first, *second)] == [True, True, False, False]       # what "Stop, keep 2 files" says
@@ -567,7 +568,7 @@ def test_a_file_making_would_replace_is_shown_in_the_finder(client, monkeypatch)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     jobs, render, reveal = client.app.state.jobs, f"/api/jobs/{job_id}/render", f"/api/jobs/{job_id}/reveal"
     plan = jobs.plan(job_id)
-    tracks, report = jobs.would_write(plan)
+    tracks, report = would_write(plan)
     theirs = [tracks[0][1], tracks[1][0]]                      # in two formats' folders
     for f in (*theirs, report):                                # (and the report beside them, which isn't asked about)
         f.parent.mkdir(parents=True, exist_ok=True)

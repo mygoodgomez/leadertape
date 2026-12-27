@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from ... import folders, macos
 from ...catalogs import discogs
 from .. import schemas
-from ..jobs import STEPS, YOUR_TURN
+from ..job import STEPS, YOUR_TURN
 from ..notices import rip_name
 from ..shared import Shared
 from ..shell import activity_now, busy as busy_words, progress as progress_of, quit_question

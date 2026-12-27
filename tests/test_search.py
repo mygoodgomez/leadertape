@@ -462,7 +462,7 @@ def test_a_pick_at_the_wrong_speed_holds_id_tracks_and_says_so(client, monkeypat
 def test_while_recording_nothing_is_checked_and_at_stop_the_pick_is(client, tmp_path):
     """A pick made while recording is kept, not checked; when the take is in, it's checked before ID tracks starts,
     and one that doesn't fit holds it."""
-    from leadertape.server.jobs import Settings
+    from leadertape.server.job import Settings
     jobs = client.app.state.jobs
     take = tmp_path / "inbox" / "TEST recording.aif"
     job = jobs.take_started(take, Settings())
