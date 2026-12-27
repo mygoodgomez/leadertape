@@ -87,6 +87,14 @@ def test_each_format_has_its_codec_depth_rate_and_tags(tmp_path, fmt, bits, rate
         assert (t["TIT2"].text, t["TPE1"].text, t["TPE2"].text, t["TALB"].text, t["TRCK"].text, t["TCON"].text) == (
             ["Title"], ["TEST Artist"], ["TEST Various"], ["TEST EP"], ["2/4"], ["Techno"])
         assert str(t["TDRC"].text[0]) == "1996" and t.version[:2] == (2, 3)
+        # The year is in the file twice, in 2.3's own frame and in 2.4's: mutagen reads either as TDRC, so the
+        # file's own bytes say which are there.
+        raw = dest.read_bytes()
+        for frame in (b"TYER", b"TDRC"):
+            i = raw.find(frame + b"\x00\x00\x00")            # the frame's name, then its size in four bytes
+            assert i > 0, frame
+            body = raw[i + 10:i + 10 + raw[i + 7]]
+            assert body[0] == 1 and body[1:].decode("utf-16").rstrip("\0") == "1996", frame     # 2.3's text is UTF-16
         assert t.getall("APIC")[0].data == tags.art.read_bytes()
     if fmt == "wav":
         head = dest.read_bytes()[:400]

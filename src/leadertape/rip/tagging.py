@@ -10,7 +10,7 @@ from pathlib import Path
 
 from mutagen.aiff import AIFF
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK
+from mutagen.id3 import APIC, ID3, TALB, TCON, TDRC, TIT2, TPE1, TPE2, TRCK, TYER
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.wave import WAVE
 
@@ -59,7 +59,13 @@ def id3_frames(t: Tags) -> list:
     if t.number:
         frames.append(TRCK(encoding=3, text=t.track))
     if t.year:
+        # The year twice. TYER is the frame ID3v2.3 has for it, and what keeps to 2.3 reads only that. TDRC is 2.4's,
+        # and some DJ software reads the year from it in a 2.3 tag all the same. (mutagen's `update_to_v23` would
+        # make the first from the second, and take the second out.)
         frames.append(TDRC(encoding=3, text=t.year))
+        four = re.search(r"\d{4}", t.year)
+        if four:
+            frames.append(TYER(encoding=3, text=four[0]))
     if t.genre:
         frames.append(TCON(encoding=3, text=t.genre))
     if t.art is not None:
