@@ -72,18 +72,42 @@ def test_buttons_turn_over_under_the_pointer_and_never_go_orange_in_the_browser(
     expect(delete).to_have_css("color", INK)
 
 
+# A rip's label: the shape it's given, its own fill and edge, and what's in the cell at its left (Recording's dot on
+# orange, Failed's hazard tape), if it has one.
+LABEL = """(c) => { const s = getComputedStyle(c), cell = c.children.length > 1 && getComputedStyle(c.firstElementChild);
+    return { look: c.dataset.look, fill: s.backgroundColor, edge: `${s.borderTopStyle} ${s.borderTopColor}`, words: s.color,
+             cell: cell ? (cell.backgroundImage === 'none' ? cell.backgroundColor : cell.backgroundImage) : null,
+             dot: cell ? c.firstElementChild.childElementCount : 0 }; }"""
+
+
 @pytest.mark.looks("ui.tsx", "index.css")
-def test_recording_and_failed_are_told_apart_without_colour_in_the_browser(server, page):
-    """Each label's shape says what it means. Recording has a dot on orange at its left, Failed has hazard tape: never
-    the same box in the same orange."""
+def test_each_status_label_has_a_shape_of_its_own_in_the_browser(server, page):
+    """Each label's shape says what it means, without reading it or seeing orange. Recording has a dot on orange at its
+    left and Failed has hazard tape, so neither can be taken for the other."""
+    from playwright.sync_api import expect
     analysed(page, server)
-    looks = page.evaluate("""() => {
-      const rules = [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.cssText).join(' ');
-      return { tape: rules.includes('.tape'), dark: getComputedStyle(document.documentElement).getPropertyValue('--tape') }; }""")
-    assert looks["tape"] and "repeating-linear-gradient" in looks["dark"]
-    chip = page.locator("nav [data-look], aside [data-look]").first
-    assert chip.get_attribute("data-look") == "turn"                       # Ready to review: solid ink
-    assert chip.evaluate("(c) => getComputedStyle(c).backgroundColor") == INK
+    statuses = ["review", "recording", "analysing", "done", "cancelled", "failed"]
+
+    def one_of_each(route):
+        said = route.fetch().json()
+        rip = said["recent"][0]
+        said["recent"] = [{**rip, "id": f"{rip['id']}-{s}", "status": s} for s in statuses]
+        route.fulfill(json=said)
+    page.route("**/api/activity*", one_of_each)
+    page.goto(f"{server}#/rips")
+    page.reload()
+    chips = page.get_by_role("list", name="Recent").locator("[data-look]")
+    expect(chips).to_have_count(len(statuses))
+    turn, live, working, done, waiting, failed = [c.evaluate(LABEL) for c in chips.all()]
+    assert [x["look"] for x in (turn, live, working, done, waiting, failed)] == [
+        "turn", "live", "working", "done", "waiting", "failed"]
+    assert turn["fill"] == INK
+    assert {x["fill"] for x in (live, working, done, waiting, failed)} == {PANEL}       # none of them a box of orange
+    assert (live["cell"], live["dot"]) == (ACCENT, 1)
+    assert "repeating-linear-gradient" in failed["cell"] and failed["dot"] == 0
+    assert working["edge"] == f"solid {ACCENT}" and done["edge"] == f"solid {INK}"
+    assert waiting["edge"] == f"dashed {FAINT}" and done["cell"] is waiting["cell"] is None
+    assert {x["words"] for x in (live, working, done, failed)} == {INK}
 
 
 # Every element filled with the accent that has words or an icon of its own in it, and their colour.
