@@ -4,11 +4,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Job, ProgressEvent } from "./api";
 import { useActivity } from "./activity";
+import { clock } from "./format";
 import { host } from "./host";
 import { URL_RE, foundTracks, idingLine, keepsGoing, landed, queueWords, steps, type StepState } from "./progress";
 import { RecordingBox } from "./RecordingBox";
-import { Button, Callout, Icon, Spinner, cx, help } from "./ui";
-import { clock } from "./Waveform";
+import { Button, Callout, cx, help, Icon, Spinner } from "./ui";
 
 // --- waiting ----------------------------------------------------------------------------------------
 

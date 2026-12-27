@@ -4,7 +4,7 @@
 import type { CheckKind, Fix, Plan, PlanCheck } from "./api";
 import { dismissWord, said } from "./checks";
 import { FIX_TIPS } from "./Cleanup";
-import { BRACKETED, Brackets, Icon, Tip, cx, help } from "./ui";
+import { BRACKETED, Brackets, cx, help, Icon, Tip } from "./ui";
 
 /** Each kind's name (short: the tip says what it means), and what it means. */
 export const KINDS: Record<CheckKind, [string, string?]> = {

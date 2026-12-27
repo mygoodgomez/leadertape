@@ -3,12 +3,12 @@
 // Markdown file beside them, so the two say the same thing; the Markdown can be downloaded from here.
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Cover } from "./Cover";
+import { num, signed } from "./format";
+import { Modal, Part } from "./Modal";
 import { reportMade, reportTitle } from "./reportHead";
 import { api, problem, type Report, type ReportCleanup, type ReportRelease, type ReportTrack } from "./api";
-import {
-  BRACKETED, Brackets, Button, Callout, Cover, cx, help, Icon, Modal, num, Part, PathLine, signed, Spinner, Tip,
-  VsRelease, Warn,
-} from "./ui";
+import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathLine, Spinner, Tip, VsRelease, Warn } from "./ui";
 
 /** The report, over the page. */
 export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boolean; onClose: () => void }) {

@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
+import { clock, duration, fileName } from "./format";
 import { RecordingChecks, destination } from "./ReviewChecks";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
 import { asItWas, cleanupNow, differs, fixing } from "./levels";
@@ -12,7 +13,9 @@ import { CloseUps, useCloseUpsOpen } from "./CloseUps";
 import { EqPanel } from "./Eq";
 import { edgeOf, placeChecks, toCheckText } from "./checks";
 import { extraMarks } from "./clicks";
-import { edgeAt, endingView, hearing, step } from "./edges";
+import {
+  edgeAt, edgeRange, endingView, hearing, pushed, step, type Edge, type EdgeAt, type EdgeRef, type View,
+} from "./edges";
 import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
@@ -21,13 +24,11 @@ import { OutputFoot } from "./Output";
 import { player, usePlayer } from "./player";
 import { usePlayhead } from "./playhead";
 import { Notes, TrackList, type TrackActions } from "./ReviewTracks";
-import { countsText } from "./tracks";
+import { countsText, trackNumber } from "./tracks";
 import {
-  BRACKETED, Brackets, Button, cx, duration, fileName, help, Icon, Segmented, showAndFlash, Spinner, Tag, TitleBar, Warn,
+  BRACKETED, Brackets, Button, cx, help, Icon, Segmented, showAndFlash, Spinner, Tag, TitleBar, Warn,
 } from "./ui";
-import {
-  Waveform, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type HandMark, type View,
-} from "./Waveform";
+import { Waveform, type HandMark } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
 const SAVING_AFTER_MS = 400;   // a save quicker than this isn't announced, so the title bar doesn't blink

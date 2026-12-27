@@ -5,8 +5,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
+import { CANVAS_FONT, colours } from "./canvas";
 import { FLAT, player } from "./player";
-import { BRACKETED, Brackets, CANVAS_FONT, Group, Switch, Tip, colours, cx, help } from "./ui";
+import { BRACKETED, Brackets, cx, Group, help, Switch, Tip } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
 const DB = [-6, 4] as const;            // how far each band can cut or boost (as the server allows)

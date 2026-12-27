@@ -210,9 +210,10 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `Report.tsx`: **View report**: the report in a modal, from `GET /api/jobs/{id}/report/data`, the plan the files were made with (`plan-made.json`).
   - `Output.tsx`: what's made, in Settings and each rip's Output format box; the volume, set with the cleanup.
   - `Settings.tsx`: Settings. `NameFields.tsx` and `nameBlocks.ts`: the files' and folders' names as blocks, read from the template that's saved and written back to it. `notifications.ts`: which notifications there are, and what each says.
-  - `Review.tsx`: the review, drawn on the waveform in `Waveform.tsx`, with the cleanup controls in `Cleanup.tsx` and the EQ in `Eq.tsx`.
+  - `Review.tsx`: the review, with its tracks in `ReviewTracks.tsx`, what's to check in `ReviewChecks.tsx`, the waveform in `Waveform.tsx`, each start and end close up in `CloseUps.tsx`, the cleanup in `Cleanup.tsx` and the EQ in `Eq.tsx`. The rules they go by are plain functions with tests beside them: `edges.ts` (a track's start and end: where each can be moved to, and what it pushes along), `tracks.ts` (the tracks: their numbers, how many), `checks.ts` (where each check is shown), `levels.ts` (the cleanup's levels).
   - `player.ts`: the single audio player every Play button shares.
-  - `Record.tsx`: Record (the interface, the live meter and Record, in its box) and the recording as it's made.
+  - `Record.tsx`: Record, set up and pressed: the interface, the live meter and Record, on New rip and on a rip waiting for its recording. `RecordingStage.tsx`: the recording as it's made, with its waveform in `TakeWave.tsx`; `sides.ts`: which side and track is playing, and what to say of it. `RecordParts.tsx`: what those and Settings share (the interface's picker, the meters, Monitor). `take.ts`: the recording, live from the server.
+  - `ui.tsx`: the page's own parts (buttons, controls, notices, windows); `Select.tsx`, `Menu.tsx`, `Modal.tsx`, `Balloons.tsx`, `Cover.tsx` and `StatusChip.tsx`: the bigger ones, a file each. What each is for is in [design-system.md](design-system.md). `format.ts`: how times, sizes, days, numbers and paths are written. `canvas.ts` and `wave.ts`: drawing on a canvas, and a waveform on one.
 
 ## Tests
 

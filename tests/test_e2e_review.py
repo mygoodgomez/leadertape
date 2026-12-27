@@ -396,7 +396,8 @@ def test_the_close_ups_in_the_browser(server, page):
     expect(ups).to_have_count(4)
 
 
-@pytest.mark.looks("Review.tsx", "ReviewTracks.tsx", "CloseUps.tsx", "Waveform.tsx", "main.tsx", "RipStages.tsx")
+@pytest.mark.looks("Review.tsx", "ReviewTracks.tsx", "CloseUps.tsx", "Waveform.tsx", "wave.ts", "main.tsx",
+                   "RipStages.tsx")
 def test_the_tracks_are_on_screen_as_review_opens_in_the_browser(server, page):
     """At 1320 by 840, with the close-ups showing, every track is above the action bar as the review opens, with nothing
     scrolled. And nothing on the page is wider than it is, at that width or in the smallest window."""

@@ -1,6 +1,6 @@
 // Covers as the page shows them: a low-resolution dither of each, in four colours picked from the cover itself,
 // so a list of them reads as one 1-bit screen and orange stays the colour of what's live. Display only: the
-// files are tagged with the real image, and pointing at a cover shows it (ui.tsx's Cover).
+// files are tagged with the real image, and pointing at a cover shows it (Cover.tsx).
 
 type RGB = [number, number, number];
 
@@ -24,7 +24,7 @@ function remember<T>(cache: Map<string, T>, key: string, value: T) {
   return value;
 }
 
-/** A cover's pixels to dither: the image, or a bitmap of it (see ui.tsx's DitheredCover). */
+/** A cover's pixels to dither: the image, or a bitmap of it (see Cover.tsx's DitheredCover). */
 export type CoverPixels = HTMLImageElement | ImageBitmap;
 
 /** The image, cropped to fill `w` by `h` as `object-fit: cover` crops it, scaled down to that many pixels. */

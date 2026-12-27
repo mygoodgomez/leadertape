@@ -29,7 +29,8 @@ import { createRoot } from "react-dom/client";
 import {
   APP_SWITCHES, HOST_EVENT, type HostMessage, type LeadertapeHost, type MicrophoneAllowed, type NotificationsAllowed,
 } from "./host";
-import { Button, Modal } from "./ui";
+import { Modal } from "./Modal";
+import { Button } from "./ui";
 
 declare global {
   interface Window { leadertapeHostCalls?: HostMessage[] }

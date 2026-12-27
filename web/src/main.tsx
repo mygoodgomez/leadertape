@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { Balloons } from "./Balloons";
 import "./index.css";
 import "./focus";   // a clicked button has the focus in Safari too
 import "./overscroll";   // a page that fits the window doesn't spring when scrolled
@@ -14,7 +15,6 @@ import { RipsPage } from "./Rips";
 import { SettingsPage } from "./Settings";
 import { Shell } from "./Shell";
 import { useTheme } from "./theme";
-import { Balloons } from "./ui";
 
 /** Counts reconnections, so the page loads afresh once the server is back. Edits are saved as they're
  * made, so nothing is lost but the zoom. */

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
+import { when } from "./format";
 import { ripLines, ripName } from "./names";
-import { when } from "./ui";
 
 const created = "2026-12-03T18:40:00";
 const rip = { title: null, album: null, artist: null, length: null, created, recorded: null };

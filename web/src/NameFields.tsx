@@ -3,8 +3,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { api, type NameExampleResult, type OutputSettings } from "./api";
+import { pathParts, pathText } from "./format";
 import { blockName, isField, marksFor, moved, offered, readName, withBlock, withMark, without, withText, writeName, type Block, type Name } from "./nameBlocks";
-import { cx, help, Icon, Label, pathParts, pathText, Row, Select, Tip } from "./ui";
+import { Select } from "./Select";
+import { cx, help, Icon, Label, Row, Tip } from "./ui";
 
 const TIP = "Side and number is A1; Track number, 01; Date recorded, the recording's. One with nothing to say, such as a "
   + "catalogue number the release hasn't got, drops out with the mark beside it.";

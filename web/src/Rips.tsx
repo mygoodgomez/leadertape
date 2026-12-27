@@ -6,11 +6,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { everyWhileShown, refreshActivity, useTurning } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
+import { Cover } from "./Cover";
+import { useConfirmDelete, whatGoes } from "./DeleteRip";
+import { when } from "./format";
 import { ripLines, ripName } from "./names";
 import { go, goAndTryAgain, type RipsTab } from "./nav";
 import { player, usePlayer } from "./player";
 import { facts, finding, onTab, step } from "./ripList";
-import { Button, Callout, Cover, Icon, Mark, Segmented, Spinner, StatusChip, cx, help, useConfirmDelete, when, whatGoes } from "./ui";
+import { StatusChip } from "./StatusChip";
+import { Button, Callout, cx, help, Icon, Mark, Segmented, Spinner } from "./ui";
 
 const TABS: { tab: RipsTab; name: string; path: string; none: string }[] = [
   { tab: "all", name: "All", path: "/rips", none: "" },

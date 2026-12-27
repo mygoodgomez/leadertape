@@ -3,16 +3,17 @@
 // recording. (Where one track's file ends and the next's may start is the server's business: dragging an
 // edge past it moves it along.)
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanMark, PlanTrack } from "./api";
+import { CANVAS_FONT, setup, useWidth } from "./canvas";
+import { changeAt, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
+import { clock } from "./format";
+import { useMenu, type MenuItem } from "./Menu";
 import { player } from "./player";
 import { useTheme } from "./theme";
-import { CANVAS_FONT, Icon, Spinner, colours, cx, help, useMenu, type MenuItem } from "./ui";
-
-export interface View {
-  t0: number;
-  t1: number;
-}
+import { trackNumber } from "./tracks";
+import { cx, help, Icon, Spinner } from "./ui";
+import { drawGaps, drawWave, palette } from "./wave";
 
 interface Props {
   peaks: Peaks;
@@ -40,44 +41,6 @@ interface Props {
  * answer yet), whose stretch is shaded. */
 export type HandMark = PlanMark & { pending?: boolean };
 
-export type Edge = "start" | "end";
-export interface EdgeRef { track: number; edge: Edge }
-export interface EdgeAt extends EdgeRef { t: number }
-
-/** As the release numbers it (A1, B2…), else its place in the recording. */
-export function trackNumber(t: PlanTrack) {
-  return t.position || t.number || t.index + 1;
-}
-
-/** Where one track ends and the next starts: halfway between the two, which is where the eye looks. */
-export function changeAt(tracks: PlanTrack[], i: number) {
-  return (tracks[i].ends_at + tracks[i + 1].starts_at) / 2;
-}
-
-/** Where a track's start or end can be dragged to: 1 s from its other edge, and up to the split beside it or
- * past it, pushing the split and the next track's start (or the one before's end) along, as far as they can go. */
-export function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, number] {
-  const t = tracks[i];
-  if (edge === "start") {
-    const prev = tracks[i - 1];
-    return [prev?.split_after ? Math.max(prev.music_start, prev.starts_at) + 1.05 : t.min_start, t.ends_at - 1];
-  }
-  const next = tracks[i + 1];
-  return [t.starts_at + 1, t.split_after && next ? Math.min(next.music_end, next.ends_at) - 1.05 : t.max_end];
-}
-
-/** A track's start or end put at t, past the split beside it: the split goes to t, and the track on the
- * other side starts (or ends) there too if it would otherwise overlap. Null when nothing is pushed. */
-export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
-  const tr = tracks[i];
-  if (edge === "end" && tr.split_after && tracks[i + 1] && t > tr.max_end)
-    return { split: tr.split_after.index, neighbour: i + 1, edge: "start" as Edge, moves: tracks[i + 1].starts_at < t };
-  const prev = tracks[i - 1];
-  if (edge === "start" && prev?.split_after && t < tr.min_start)
-    return { split: prev.split_after.index, neighbour: i - 1, edge: "end" as Edge, moves: prev.ends_at > t };
-  return null;
-}
-
 const HANDLE_PX = 9;
 // The flags on each track's start and end, "A2 starts" and "A1 ends", along the top of the zoomed view, each on its
 // track's side: as wide as their words (the canvas font is monospaced, 6px a letter).
@@ -94,168 +57,10 @@ const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
 const OVER_H = 43;
 
-/** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
-function palette() {
-  const c = colours();
-  return { edge: c.ink, selected: c.accent, excluded: c.faint, wave: c.ink, pad: c.mute, outside: c.lineStrong, flagged: c.accent,
-    play: c.accent, mark: c.accent, veil: c.panel, flagInk: c.paper, windowEdge: c.accent, text: c.mute, grid: c.lineStrong,
-    axis: c.ink, nothing: c.mute };
-}
-
-/** What no track keeps, between one's end and the next's start: hatched over, so the edges read as edges. */
-export function drawGaps(ctx: CanvasRenderingContext2D, tracks: PlanTrack[], duration: number, t0: number, t1: number,
-                         width: number, height: number) {
-  const tx = (t: number) => ((t - t0) / (t1 - t0)) * width;
-  const gaps: [number, number][] = [];
-  let from = Math.min(0, tx(0));             // (a close-up can show past the recording's own ends)
-  for (const tr of tracks) {
-    if (tx(tr.starts_at) > from) gaps.push([from, tx(tr.starts_at)]);
-    from = Math.max(from, tx(tr.ends_at));
-  }
-  const last = Math.max(width, tx(duration));
-  if (from < last) gaps.push([from, last]);
-  ctx.save();
-  ctx.strokeStyle = palette().excluded;
-  ctx.lineWidth = 1;
-  for (const [a, b] of gaps) {
-    const lo = Math.max(0, a), hi = Math.min(width, b);
-    if (hi <= lo) continue;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(lo, 0, hi - lo, height);
-    ctx.clip();
-    ctx.beginPath();
-    for (let x = Math.floor(lo / 6) * 6 - height; x < hi; x += 6) {
-      ctx.moveTo(x + 0.5, height);
-      ctx.lineTo(x + 0.5 + height, 0);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
-/** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
-export function hatch(ctx: CanvasRenderingContext2D, colour: string) {
-  const dpr = window.devicePixelRatio || 1;
-  const tile = document.createElement("canvas");
-  tile.width = 1;
-  tile.height = 3;
-  const t = tile.getContext("2d")!;
-  t.fillStyle = colour;
-  t.fillRect(0, 0, 1, 1);
-  const pattern = ctx.createPattern(tile, "repeat")!;
-  pattern.setTransform(new DOMMatrix().scale(1 / dpr));
-  return pattern;
-}
-
-export function useWidth(ref: React.RefObject<HTMLElement | null>) {
-  const [w, setW] = useState(0);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    setW(el.clientWidth);
-    return () => ro.disconnect();
-  }, [ref]);
-  return w;
-}
-
-export function setup(canvas: HTMLCanvasElement, width: number, height: number) {
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext("2d")!;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  return ctx;
-}
-
-/** Where each moment belongs: a track's music, the padding kept around it (or a track that's left out), or nothing
- * kept. */
-function regionAt(tracks: PlanTrack[], t: number): "music" | "pad" | "outside" {
-  for (const tr of tracks) {
-    if (!tr.make && t >= tr.starts_at && t <= tr.ends_at) return "pad";
-    if (t >= tr.music_start && t <= tr.music_end) return "music";
-    if (t >= tr.starts_at && t <= tr.ends_at) return "pad";
-  }
-  return "outside";
-}
-
-/** Each peak's height (−1 to 1), by its code (−127 to 127, at index code + 127), two ways. `linear`: in
- * proportion to the loudest peak, so the beat keeps its shape. `db`: on a dB scale from just above the
- * surface noise up to the loudest peak, so fades and quiet intros show (and the gaps stay nearly flat). */
-const heights = new WeakMap<Int8Array, { linear: Float32Array; db: Float32Array }>();
-function heightTables(p: Peaks) {
-  let tables = heights.get(p.data);
-  if (tables) return tables;
-  let loudest = 1;
-  for (let i = 0; i < p.data.length; i++) loudest = Math.max(loudest, Math.abs(p.data[i]));
-  const dbOf = (code: number) => (code / 127) * p.rangeDb - p.rangeDb;
-  const top = dbOf(loudest);
-  const bottom = Math.min(Math.max(p.noiseDb + 3, top - 72), top - 24);   // at least 24 dB of range, at most 72
-  tables = { linear: new Float32Array(255), db: new Float32Array(255) };
-  for (let code = -127; code <= 127; code++) {
-    const level = code === 0 ? -Infinity : dbOf(Math.abs(code));
-    tables.linear[code + 127] = Math.sign(code) * Math.min(1, 10 ** ((level - top) / 20));
-    tables.db[code + 127] = Math.sign(code) * Math.min(1, Math.max(0, (level - bottom) / (top - bottom)));
-  }
-  heights.set(p.data, tables);
-  return tables;
-}
-
-/** The waveform: in proportion to the peaks, solid, with the quiet detail (the dB scale) behind it in hairlines.
- * `tracks` null: all of it is music (a made file's, as Done plays it). `tone`: the music in another colour than
- * the ink (Done's files: grey, and darker where played). */
-export function drawWave(ctx: CanvasRenderingContext2D, p: Peaks, tracks: PlanTrack[] | null, t0: number, t1: number,
-                  width: number, top: number, height: number, tone?: string) {
-  const c = palette();
-  const n = p.data.length / 2;
-  const mid = top + height / 2;
-  const half = height / 2 - 1;
-  const { linear, db } = heightTables(p);
-  const perPx = (t1 - t0) / width;
-  const fills = {
-    music: [hatch(ctx, tone ?? c.wave), tone ?? c.wave], pad: [hatch(ctx, c.pad), c.pad], outside: [hatch(ctx, c.outside), c.outside],
-  } as const;
-  for (let x = 0; x < width; x++) {
-    const ta = t0 + x * perPx;
-    const tb = ta + perPx;
-    let a = Math.floor((ta - p.offset) * p.perSecond);
-    let b = Math.max(a + 1, Math.ceil((tb - p.offset) * p.perSecond));
-    if (b <= 0 || a >= n) continue;
-    a = Math.max(0, a);
-    b = Math.min(n, b);
-    let lo = 127, hi = -127;
-    for (let k = a; k < b; k++) {
-      const mn = p.data[2 * k], mx = p.data[2 * k + 1];
-      if (mn < lo) lo = mn;
-      if (mx > hi) hi = mx;
-    }
-    const region = tracks ? regionAt(tracks, ta + perPx / 2) : "music";
-    for (const [table, i] of [[db, 0], [linear, 1]] as const) {
-      ctx.fillStyle = fills[region][i];
-      const y0 = mid - Math.max(0, table[hi + 127]) * half;
-      const y1 = mid - Math.min(0, table[lo + 127]) * half;
-      ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
-    }
-  }
-}
-
 function niceStep(span: number, width: number) {
   const target = span / Math.max(1, width / 90);
   const steps = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
   return steps.find((s) => s >= target) ?? 3600;
-}
-
-export function clock(t: number, digits = 0) {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  const ss = digits ? s.toFixed(digits).padStart(3 + digits, "0") : String(Math.floor(s)).padStart(2, "0");
-  return `${m}:${ss}`;
 }
 
 export function Waveform(props: Props) {

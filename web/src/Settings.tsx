@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Preset } from "./api";
+import { homePath, pathText } from "./format";
 import { host, useHostEvent, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
 import { LEVEL_NAMES, takesOut } from "./levels";
@@ -12,13 +13,16 @@ import { useLiveCheck } from "./listening";
 import { Names } from "./NameFields";
 import { allOn, isOn, NOTICES, switchAll, switchOne } from "./notifications";
 import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
-import { CheckLine, InputPicker, Meters, MonitorButton, useInputs, useTake } from "./Record";
+import { useInputs } from "./Record";
+import { CheckLine, InputPicker, Meters, MonitorButton } from "./RecordParts";
+import { Select } from "./Select";
 import { useSystemSettings } from "./systemSettings";
 import { discogsUsable } from "./discogs";
+import { useTake } from "./take";
 import { setTheme, useTheme } from "./theme";
 import {
-  Button, Callout, cx, help, homePath, Icon, LoadingInterfaces, Mark, NumberField, PathButton, pathText, Section, Segmented,
-  Select, Spinner, Switch, Tabs, Warn,
+  Button, Callout, cx, help, Icon, LoadingInterfaces, Mark, NumberField, PathButton, Section, Segmented, Spinner,
+  Switch, Tabs, Warn,
 } from "./ui";
 
 const PANES = [

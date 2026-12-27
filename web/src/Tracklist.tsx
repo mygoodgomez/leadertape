@@ -4,11 +4,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { api, problem, type FitCheck, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
+import { Cover } from "./Cover";
 import { useDiscogs } from "./discogs";
+import { Modal, Part } from "./Modal";
 import { FitAnswer, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useReleases, useSearch } from "./ReleaseSearch";
-import {
-  Button, Cover, cx, help, Icon, Modal, Part, Spinner, Warn,
-} from "./ui";
+import { Button, cx, help, Icon, Spinner, Warn } from "./ui";
 
 /** "How to type them": the release info's forms, in a modal, for anyone who'd rather read than guess. */
 function FormatHelp() {

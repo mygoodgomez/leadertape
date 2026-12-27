@@ -78,4 +78,6 @@ def test_what_is_named_by_hand_is_there():
     looks = [arg.value for file in (ROOT / "tests").glob("test_e2e_*.py") for node in ast.walk(ast.parse(file.read_text()))
              if isinstance(node, ast.Call) and ast.unparse(node.func) == "pytest.mark.looks" for arg in node.args]
     assert [f for f, files in folders.items() if f not in script or not list((ROOT / f).glob(files))] == []
+    looks += next(ast.literal_eval(node.value) for node in ast.parse((ROOT / "tests/conftest.py").read_text()).body
+                  if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "EVERY_PAGE")
     assert looks and [f for f in looks if not (ROOT / "web/src" / f).is_file()] == []

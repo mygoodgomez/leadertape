@@ -1,7 +1,12 @@
-// What the review's table of tracks says about them all: which columns it needs, how many there are, and what the
-// main button makes.
+// What the review says of its tracks: each one's number; and about them all, which columns their table needs, how many
+// there are, and what the main button makes.
 
 import type { Plan, PlanTrack } from "./api";
+
+/** As the release numbers it (A1, B2…), else its place in the recording. */
+export function trackNumber(t: PlanTrack) {
+  return t.position || t.number || t.index + 1;
+}
 
 /** Whether some track's artist isn't its release's: only then is there anything for an Artist column to say. */
 export function artistsDiffer(plan: Pick<Plan, "tracks" | "releases">): boolean {

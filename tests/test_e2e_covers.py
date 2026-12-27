@@ -99,7 +99,7 @@ def two_colour_cover(path: Path) -> Path:
     return path
 
 
-# Every stage a cover (ui.tsx's Cover) shows, in the order shown, from the page's first moment.
+# Every stage a cover (Cover.tsx) shows, in the order shown, from the page's first moment.
 COVER_STAGES = """window.coverStages = [];
 new MutationObserver((records) => {
     for (const r of records) {

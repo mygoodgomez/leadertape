@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import type { PlanTrack } from "./api";
-import { closeUp, edgesOf, endingView, hearing, step } from "./edges";
-import type { EdgeRef } from "./Waveform";
+import { closeUp, edgesOf, endingView, hearing, step, type EdgeRef } from "./edges";
 
 const tracks = [0, 1, 2].map((index) => ({ index })) as PlanTrack[];
 

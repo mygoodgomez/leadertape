@@ -1,8 +1,8 @@
-// How ui.tsx writes lengths, sizes, days, numbers and paths. The words around a time or a day are the page's; the time
+// How format.ts writes lengths, sizes, days, numbers and paths. The words around a time or a day are the page's; the time
 // and the day themselves are written the way the Mac is set, so only what doesn't hang on that is looked for.
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { daysAgo, duration, fileName, homePath, num, pathParts, pathText, signed, size, when } from "./ui";
+import { daysAgo, duration, fileName, homePath, num, pathParts, pathText, signed, size, when } from "./format";
 
 test.each([
   [0, "0:00"],

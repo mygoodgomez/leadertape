@@ -4,11 +4,11 @@
 
 import { useEffect, useState } from "react";
 import { api, problem, type Format, type OutputSettings, type Plan } from "./api";
+import { pathText } from "./format";
 import { FORMAT_NAMES, outputText, sameOutput } from "./makes";
 import { Names } from "./NameFields";
-import {
-  BRACKETED, Brackets, cx, help, Icon, pathText, Row, Segmented, Select, Switch, Tip,
-} from "./ui";
+import { Select } from "./Select";
+import { BRACKETED, Brackets, cx, help, Icon, Row, Segmented, Switch, Tip } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [

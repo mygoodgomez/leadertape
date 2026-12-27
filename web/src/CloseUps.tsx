@@ -3,11 +3,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Peaks, PlanTrack } from "./api";
-import { CLOSE_UP_S, closeUp, edgeAt, edgesOf } from "./edges";
+import { colours, setup, useWidth } from "./canvas";
+import { CLOSE_UP_S, closeUp, edgeAt, edgesOf, type Edge, type EdgeAt, type EdgeRef } from "./edges";
+import { clock } from "./format";
 import { Key } from "./keys";
 import { useTheme } from "./theme";
-import { Icon, colours, cx, help } from "./ui";
-import { clock, drawGaps, drawWave, setup, trackNumber, useWidth, type Edge, type EdgeAt, type EdgeRef } from "./Waveform";
+import { trackNumber } from "./tracks";
+import { cx, help, Icon } from "./ui";
+import { drawGaps, drawWave } from "./wave";
 
 const KEY = "leadertape.close-ups";
 const HEIGHT = 54;

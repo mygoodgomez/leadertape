@@ -324,7 +324,7 @@
   content: attr(data-c);
 }
 
-/* Behind a modal (ui.tsx): the rest of the app, dimmed, so the modal stands out from it. More in the dark theme,
+/* Behind a modal (Modal.tsx): the rest of the app, dimmed, so the modal stands out from it. More in the dark theme,
  * whose page is near black already. Plain colours, as some browsers still in use don't give ::backdrop the
  * page's variables. */
 dialog::backdrop {
@@ -334,10 +334,10 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.7);
 }
 
-/* A cover (ui.tsx's Cover): a dither of itself on a canvas, a cell to each of the canvas's pixels, scaled up square.
+/* A cover (Cover.tsx): a dither of itself on a canvas, a cell to each of the canvas's pixels, scaled up square.
  * The image under it is hidden until the dither is there, so it doesn't show in colour while that's made. Pointed
  * at, or focused with the keyboard in the link or button around it, it steps up to the image itself and back down
- * on leaving (ui.tsx sets data-reveal), not faded. */
+ * on leaving (Cover.tsx sets data-reveal), not faded. */
 .cover-dither {
   image-rendering: pixelated;
 }

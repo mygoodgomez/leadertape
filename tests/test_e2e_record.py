@@ -348,7 +348,7 @@ WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimatio
     return [a.playState, a.currentTime, getComputedStyle(el).transform]; }))"""
 
 
-@pytest.mark.looks("ReleaseCover.tsx", "Record.tsx", "Rips.tsx", "Shell.tsx")
+@pytest.mark.looks("ReleaseCover.tsx", "RecordingStage.tsx", "Rips.tsx", "Shell.tsx")
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar
     and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
@@ -415,7 +415,7 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     other.close()
 
 
-@pytest.mark.looks("Record.tsx", "Shell.tsx")
+@pytest.mark.looks("Record.tsx", "RecordParts.tsx", "Shell.tsx")
 def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server, page):
     """The Mac takes a moment to list its interfaces as the app opens: until then New rip's "Record it now" and the
     sidebar's Interface are as tall as they'll be with one, so nothing under or over them moves as it's found. Nor as

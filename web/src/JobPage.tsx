@@ -5,7 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type ProgressEvent } from "./api";
 import { unchecked } from "./checks";
+import { useConfirmDelete } from "./DeleteRip";
 import { FilesBox, MakingBox, StoppedNote } from "./Files";
+import { duration, fileName, pathText } from "./format";
+import { Modal } from "./Modal";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
@@ -18,10 +21,7 @@ import { goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
 import { go, toTryAgain } from "./nav";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
-import {
-  BRACKETED, Brackets, Button, Callout, cx, duration, fileName, help, Icon, Modal, PathButton, pathText,
-  Section, Spinner, useConfirmDelete, Warn,
-} from "./ui";
+import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathButton, Section, Spinner, Warn } from "./ui";
 
 /** The job, its progress events (replayed, then live) and, once there is one, its plan. */
 function useJob(id: string) {

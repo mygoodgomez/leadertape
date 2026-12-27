@@ -4,15 +4,15 @@
 import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
 import { refreshActivity } from "./activity";
+import { useConfirmDelete, whatGoes } from "./DeleteRip";
 import { ActionBar, TopBar } from "./frame";
 import { ripName } from "./names";
 import { go } from "./nav";
-import { RecordPanel, RecordingStage } from "./Record";
+import { RecordPanel } from "./Record";
+import { RecordingStage } from "./RecordingStage";
 import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
-import {
-  Button, Callout, cx, help, Icon, Note, Section, useConfirmDelete, Warn, whatGoes,
-} from "./ui";
+import { Button, Callout, cx, help, Icon, Note, Section, Warn } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 

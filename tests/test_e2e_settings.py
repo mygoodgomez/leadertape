@@ -235,7 +235,7 @@ def test_theme_in_the_browser(server, new_context):
     assert page.evaluate("localStorage.getItem('leadertape-theme')") is None   # System is no choice kept
 
 
-@pytest.mark.looks("Settings.tsx", "Record.tsx")
+@pytest.mark.looks("Settings.tsx", "RecordParts.tsx")
 def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
     """Settings › Recording: the interface's fields, its meters and their words are as wide as the pane, up to a
     width that reads well (56 rem for the fields, 100 characters for a hint), not a narrow column with room beside

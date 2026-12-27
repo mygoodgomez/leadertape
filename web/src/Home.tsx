@@ -4,12 +4,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AppSettings } from "./api";
+import { fileName, pathText } from "./format";
 import { host } from "./host";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
 import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
 import { carryPick, usePick } from "./ReleaseSearch";
-import { Button, Callout, Icon, Section, Spinner, fileName, help, pathText } from "./ui";
+import { Button, Callout, help, Icon, Section, Spinner } from "./ui";
 import { WillMake } from "./WillMake";
 import { choices, type Chosen, type RipChoices } from "./choices";
 

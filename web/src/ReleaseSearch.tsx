@@ -5,10 +5,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AlbumFound, type FitCheck, type Pressing, type ReleaseLength, type SearchAnswer } from "./api";
+import { Cover } from "./Cover";
 import { MISFIT_TIP, fitSaid } from "./fit";
-import {
-  Brackets, Button, Cover, cx, duration, help, Label, Sign, Spinner, Warn,
-} from "./ui";
+import { duration } from "./format";
+import { Brackets, Button, cx, help, Label, Sign, Spinner, Warn } from "./ui";
 
 export const SEARCH_FROM = 4;              // characters: a shorter line isn't searched
 const WAIT = 1000;                         // (ms) after the last key
