@@ -884,21 +884,21 @@ class JobManager:
             if written:
                 written.drop_part_written(self.get(job.id).track)
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
+            sink(events.Event("log", "Stopped."))         # (in the log first: once it's stopped, or failed, its log is whole)
             self.update(job.id, status=self._stopped(job), error=None, **cleared)
-            sink(events.Event("log", "Stopped."))
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
             if written:
                 written.drop_part_written(self.get(job.id).track)
             why = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
             if folders.filled_up(e):                          # (what it was writing is in the log)
-                self.update(job.id, status="failed", error="the disk filled up")
                 sink(events.Event("error", str(e)))
+                self.update(job.id, status="failed", error="the disk filled up")
             elif why:
-                self.update(job.id, status="failed", error=str(why))
                 sink(events.Event("error", str(why)))
+                self.update(job.id, status="failed", error=str(why))
             else:
-                self.update(job.id, status="failed", error=f"Unexpected error: {e}")
                 sink(events.Event("error", "".join(traceback.format_exception(e))))
+                self.update(job.id, status="failed", error=f"Unexpected error: {e}")
             self._failed(job)
 
     def _id_tracks(self, job: Job) -> None:
