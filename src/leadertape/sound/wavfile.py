@@ -7,11 +7,14 @@ say it's longer than 4 GB (about an hour at 192 kHz in stereo), so past that the
 turns into its ds64 chunk, so the header is the same length either way and the audio never moves.
 """
 
+import hashlib
 import os
 import struct
 from pathlib import Path
 
 import numpy as np
+
+from .. import events
 
 BITS = 24
 FULL = 1 << (BITS - 1)              # 8388608: a sample of ±1.0
@@ -62,6 +65,18 @@ class Writer:
         if not self.f.closed:
             self.sync()
             self.f.close()
+
+
+def samples_checksum(path: Path) -> str:
+    """The MD5 of the samples in a file `Writer` has finished, read from the disk: the number a FLAC of them has in its
+    header (see audio.samples_checksum). Stops if the run is cancelled."""
+    md5 = hashlib.md5(usedforsecurity=False)
+    with path.open("rb") as f:
+        f.seek(HEADER)
+        while chunk := f.read(1 << 22):
+            events.checkpoint()
+            md5.update(chunk)
+    return md5.hexdigest()
 
 
 def repair(path: Path) -> tuple[int, int, int]:

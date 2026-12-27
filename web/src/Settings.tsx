@@ -331,6 +331,8 @@ function ForNewRips() {
 
 // --- Files & Output -----------------------------------------------------------------------------------
 
+const KEEP_AS: { value: AppSettings["keep_as"]; label: string }[] = [{ value: "flac", label: "FLAC" }, { value: "wav", label: "WAV" }];
+
 /** What new rips make, and where things go: the format, the two folders, and what the files and their folders are
  * called. */
 function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSaved: (now: AppSettings) => void }) {
@@ -349,6 +351,9 @@ function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSa
           <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
             <FolderField label="Recordings folder" name="recordings_folder" path={s.recordings_folder}
               flag={s.recordings_folder_by_flag} now={now?.recordings_folder ?? null} onSaved={saved} onAsk={askNow} />
+          </Row>
+          <Row label="Keep as" hint="The same sound either way. FLAC takes about 40% less space. WAV opens in more audio editors.">
+            <Segmented label="Keep recordings as" value={s.keep_as} options={KEEP_AS} onChange={(keep_as) => save({ keep_as })} />
           </Row>
           <Row label="Processed files" hint="The files made, in a folder for each release. Changing a folder moves nothing: what's there stays.">
             <FolderField label="Processed files folder" name="files_folder" path={s.files_folder}

@@ -146,6 +146,39 @@ def fixed_point(info: dict) -> bool:
     return info.get("bits") is not None and not info.get("codec", "").startswith("pcm_f")
 
 
+# The checksum of a recording's samples: the MD5 of them as whole numbers of the file's own bit depth, low byte first,
+# the channels side by side. It's the number a FLAC keeps of its samples in its header, so a recording converted from WAV or
+# AIFF to FLAC (or ALAC), or back, has the same one, though it's another file.
+
+def flac_checksum(path: Path) -> str | None:
+    """What a FLAC's header says its samples' checksum is, or None: it isn't a FLAC, or doesn't say (one whose encoder
+    was stopped)."""
+    with path.open("rb") as f:
+        head = f.read(42)                 # "fLaC", then its first block: 4 bytes of what it is, and 34 of it
+    if len(head) < 42 or head[:4] != b"fLaC" or head[4] & 0x7F != 0 or not any(head[26:]):
+        return None
+    return head[26:].hex()
+
+
+def decoded_checksum(path: Path, bits: int) -> str:
+    """The checksum of the samples `path` decodes to, `bits` each: all of it is read."""
+    said = run_ffmpeg(["-v", "error", "-i", str(path), "-map", "0:a:0", "-c:a",
+                       "pcm_s16le" if bits == 16 else "pcm_s32le" if bits == 32 else "pcm_s24le", "-f", "md5", "-"]).stdout
+    return said.strip().removeprefix("MD5=")
+
+
+def samples_checksum(path: Path) -> str | None:
+    """The checksum of a recording's samples: from its header, for a FLAC; else the whole file is read. None for one
+    with no whole-number samples to go by (an MP3, or floating point), or that can't be read."""
+    try:
+        info = probe(path)
+        if not fixed_point(info) or info["bits"] not in (16, 24, 32):
+            return None
+        return (flac_checksum(path) if info["codec"] == "flac" else None) or decoded_checksum(path, info["bits"])
+    except (KeyError, ValueError, LeadertapeError):
+        return None
+
+
 MP3_RATES = (32000, 44100, 48000)   # the sample rates of an MPEG-1 Layer III file: the only ones that take 320 kbps
 
 

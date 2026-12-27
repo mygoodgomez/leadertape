@@ -13,7 +13,8 @@
     "bits": null,
     "codec": "",
     "at": 0.0,
-    "named": "TEST recording.aif"
+    "named": "TEST recording.aif",
+    "samples": "00000000000000000000000000000000"
    }
   ],
   "releases": {

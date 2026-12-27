@@ -371,6 +371,23 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(hint()).to_have_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.")
 
 
+def test_what_recordings_are_kept_as_in_the_browser(own_folders, page):
+    """Files & Output, under the Recordings folder: FLAC, a new install's, or WAV, saved as it's pressed."""
+    from playwright.sync_api import expect
+    server, _ = own_folders
+    page.goto(server + "#/settings/files-and-output")
+    keep = page.get_by_role("main").get_by_role("radiogroup", name="Keep recordings as")
+    flac, wav = keep.get_by_role("radio", name="FLAC"), keep.get_by_role("radio", name="WAV")
+    expect(flac).to_be_checked()
+    expect(page.get_by_text("The same sound either way. FLAC takes about 40% less space. WAV opens in more audio editors.")).to_be_visible()
+    wav.click()
+    expect(wav).to_be_checked()
+    until_true(lambda: page.request.get(server + "api/settings").json()["keep_as"] == "wav")
+    page.reload()
+    expect(wav).to_be_checked()
+    expect(flac).not_to_be_checked()
+
+
 def test_the_files_pane_in_the_browser(own_folders, page, monkeypatch):
     """Where recordings and files go, and what they're called: a folder reads as the page writes one, is shown in the
     Finder when pressed, and with Change… is typed over as a path, checked as you leave it. The example follows the

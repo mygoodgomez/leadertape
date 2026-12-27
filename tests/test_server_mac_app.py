@@ -1,14 +1,17 @@
 """What the server answers, and to whom: the token, and the Mac app's recordings used where they are and found again."""
 
+import dataclasses
 import html
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from leadertape import inputs
 from leadertape.server.app import STATIC, create_app
 
 from conftest import make_recording, offline, stop_jobs
@@ -161,6 +164,15 @@ def theirs(tmp_path, name="TEST side A.aif", parts=None) -> Path:
     return make_recording(folder / name, *([parts] if parts else []))
 
 
+def until(what, timeout: float = 20.0):
+    """Until `what()` is true; its value."""
+    deadline = time.monotonic() + timeout
+    while not (got := what()):
+        assert time.monotonic() < deadline, "not in time"
+        time.sleep(0.02)
+    return got
+
+
 def checksum_read(client, rip, timeout=30):
     """The rip's recording's checksum, once read (in the background, as the rip is made)."""
     t0 = time.time()
@@ -266,6 +278,63 @@ def test_a_moved_recording_is_found_again(app_client, tmp_path):
 
     r = app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(moved)})
     assert r.status_code == 400 and r.json()["detail"] == "This rip's recording is where it was."
+
+
+@pytest.mark.parametrize("idd", [True, False])
+def test_a_converted_recording_is_found_again(app_client, tmp_path, idd):
+    """The same recording as a WAV, an AIFF or a FLAC (here the FLAC someone made of their AIFF, then a WAV of that) is taken
+    by its samples, ID'd or not, and the rip goes on from it: its files are made, with nothing said of the recording
+    having changed. Another recording isn't, nor the same one at half its rate, nor as an MP3."""
+    side = theirs(tmp_path)
+    rip = app_client.post("/api/inbox/local", json={"path": str(side), **({"tracklist_text": TRACKLIST} if idd else {})}).json()["id"]
+    if idd:
+        assert wait(app_client, rip, ("review", "failed"))["status"] == "review"
+    jobs = app_client.app.state.jobs
+    until(lambda: jobs.get(rip).recordings[0].samples)
+
+    def converted(of, name, *args):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(of), *args, str(tmp_path / name)], check=True)
+        return tmp_path / name
+
+    def locate(path):
+        return app_client.post(f"/api/jobs/{rip}/locate", json={"path": str(path)})
+    flac = converted(side, "TEST side A.flac")
+    slower = converted(side, "TEST slower.wav", "-c:a", "pcm_s24le", "-af", "asetrate=24000")
+    mp3 = converted(side, "TEST side A.mp3")
+    other = converted(theirs(tmp_path, "TEST side B.aif", ((2, 0.0005, 0), (20, 0.3, 300), (2, 0.0005, 0))), "TEST side B.flac")
+    side.unlink()
+    for wrong in (slower, mp3, other):
+        assert (locate(wrong).status_code, locate(wrong).json()["detail"]) == (400, "That's a different recording."), wrong
+    r = locate(flac)
+    assert r.status_code == 200, r.text
+    assert (r.json()["recording"], r.json()["checksum"]) == (str(flac), inputs.sha256(flac)) and not r.json()["missing"]
+    if not idd:
+        app_client.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
+        assert app_client.post(f"/api/jobs/{rip}/find").status_code == 200
+        assert wait(app_client, rip, ("review", "failed"))["status"] == "review"
+    wav = converted(flac, "TEST side A.wav", "-c:a", "pcm_s24le")
+    flac.unlink()
+    assert locate(wav).status_code == 200
+    plan = jobs.plan(rip)
+    assert plan.recording == wav and plan.checksum == inputs.sha256(wav) and plan.recordings[0].codec == "pcm_s24le"
+    assert {x.recording for x in (*plan.items, *plan.sides)} == {plan.checksum}
+    assert app_client.get(f"/api/jobs/{rip}/audio", params={"start": 1, "end": 2}).status_code == 200
+    assert app_client.post(f"/api/jobs/{rip}/render").status_code == 200
+    assert wait(app_client, rip, ("done", "failed"))["status"] == "done"
+    assert not [c for c in app_client.get(f"/api/jobs/{rip}/plan").json()["checks"] if "changed the recording" in c["text"]]
+
+
+def test_a_rip_from_before_has_its_samples_checksum_once_its_files_are_made(app_client, tmp_path):
+    """So that one converted after that can be found again too."""
+    side = theirs(tmp_path)
+    rip = app_client.post("/api/inbox/local", json={"path": str(side), "tracklist_text": TRACKLIST}).json()["id"]
+    assert wait(app_client, rip, ("review", "failed"))["status"] == "review"
+    jobs = app_client.app.state.jobs
+    was = until(lambda: jobs.get(rip).recordings[0].samples)
+    jobs.update(rip, recordings=[dataclasses.replace(jobs.get(rip).recordings[0], samples=None)])
+    assert app_client.post(f"/api/jobs/{rip}/render").status_code == 200
+    assert wait(app_client, rip, ("done", "failed"))["status"] == "done"
+    assert until(lambda: jobs.get(rip).recordings[0].samples) == was
 
 
 def test_a_moved_recording_is_found_before_its_tracks_are_IDd(app_client, tmp_path):

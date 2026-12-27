@@ -313,7 +313,8 @@ def test_version_9_keeps_what_was_set_by_hand_by_id():
 
 def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     """A plan saved before a track could be left out has every one ticked. A check on a track's length says how far off it
-    is in whole seconds, as its row has the two lengths; nothing else about it changes, its id least of all."""
+    is in whole seconds, as its row has the two lengths; nothing else about it changes, its id least of all. Its
+    recording's samples' checksum isn't known."""
     d = fixture("plan-v9.json")
     first, second = (t["id"] for t in d["measured"]["tracks"])
     segments = d["derived"]["segments"]
@@ -332,6 +333,7 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
         "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
     for c in was["derived"]["cut_off"]:
         del c["text"]
+    was["measured"]["recordings"][0]["samples"] = None
     assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
     plan = Plan.from_dict(fixture("plan-v9.json"))
     assert [it.make for it in plan.items] == [True, True]
@@ -432,6 +434,17 @@ def test_version_8_of_a_rip_is_of_a_list_of_recordings():
     assert job.recordings == [] and (job.recording, job.checksum, job.length, job.unread) == (None, None, None, "TEST.png")
 
 
+def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
+    """Not known for a rip from before it was kept, with nothing to say of its file; all else is as it was."""
+    d = fixture("job-v8.json")
+    new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
+    assert new == {**d, "version": 9, "recordings": [{**d["recordings"][0], "samples": None, "note": None}]}
+    job = Job.from_dict(d)
+    assert (job.recordings[0].samples, job.recording_note) == (None, None)
+    waiting = migrate.upgrade({**d, "recordings": []}, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
+    assert waiting["recordings"] == []
+
+
 def test_the_page_is_told_of_a_rip_what_it_was(tmp_path):
     """The API's rip has its recording, checksum, length and screenshot as version 7 kept them, and no list."""
     d = fixture("job-v7.json")
@@ -503,7 +516,7 @@ OLD_RIPS = {"OLD-0": ("job-v7.json", None, "recorded"), "OLD-3": ("job-v7.json",
             "OLD-33": ("job-v7.json", "plan-v3.json", "done"), "OLD-4": ("job-v7.json", "plan-v4.json", "review"),
             "OLD-5": ("job-v7.json", "plan-v5.json", "review"), "OLD-6": ("job-v7.json", "plan-v6.json", "done"),
             "OLD-7": ("job-v7.json", "plan-v7.json", "review"), "OLD-8": ("job-v7.json", "plan-v8.json", "review"),
-            "OLD-9": ("job-v8.json", "plan-v9.json", "review"), "OLD-10": ("job-v8.json", "plan-v10.json", "review")}
+            "OLD-9": ("job-v8.json", "plan-v9.json", "review"), "OLD-10": ("job-v9.json", "plan-v10.json", "review")}
 SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape to open it."
 
 
@@ -754,14 +767,15 @@ def in_tmp(tmp_path: Path, d: dict) -> dict:
 @pytest.mark.parametrize("name", [f.name for f in fixtures("settings")])
 def test_settings_from_before_they_had_a_version_read_as_they_did(tmp_path, name):
     """Every settings.json Leadertape wrote before settings had a version (the first, with Claude's model; the
-    last, with every setting) reads as it always did, and is saved again as this version, with all it had."""
+    last, with every setting) reads as it always did, and is saved again as this version, with all it had.
+    Recordings stay WAVs, as they were, until the person chooses."""
     from leadertape.server import schemas
     kept = in_tmp(tmp_path, fixture(name))
     assert "version" not in kept
     path = settings_file(tmp_path, kept)
     with server(tmp_path, chosen=True) as c:
         s = c.get("/api/settings").json()
-        read = schemas.Defaults(**kept).model_dump()                    # as it was read before it had a version
+        read = schemas.Defaults(**kept, keep_as="wav").model_dump()     # as it was read before it had a version
         mine = {"output", "recordings_folder", "files_folder"}         # (the page is told more of these)
         assert {k: s[k] for k in read if k not in mine} == {k: v for k, v in read.items() if k not in mine}
         assert s["output"] == {**s["output"], **read["output"]}
@@ -770,7 +784,7 @@ def test_settings_from_before_they_had_a_version_read_as_they_did(tmp_path, name
         assert c.get("/api/activity").json()["left_alone"] == []
         assert c.put("/api/settings", json={"loud_target": -12}).status_code == 200
     saved = json.loads(path.read_text())
-    assert saved == {**schemas.Defaults(**kept).model_dump(), "loud_target": -12, "version": migrate.SETTINGS_VERSION}
+    assert saved == {**schemas.Defaults(**kept, keep_as="wav").model_dump(), "loud_target": -12, "version": migrate.SETTINGS_VERSION}
 
 
 NEWER_SETTINGS = ("Settings were saved by a newer version of Leadertape, so this one goes by its defaults and leaves "

@@ -31,6 +31,7 @@ class Shared:
         self.native, self.notify = native, notify
         self.fake_input, self.show_in_finder = fake_input, show_in_finder
         self.defaults_file = home / "settings.json"
+        self._first_start(home / "jobs")
         # Held while the settings are read, changed and written back (Settings saved, Record remembering the input), so
         # two at once don't lose one's change. Reading alone needs no lock: each write replaces the file whole.
         self.settings_lock = threading.Lock()
@@ -45,12 +46,20 @@ class Shared:
         self.previews = PreviewCache()
         # (Settles a take left over, first.)
         self.recorder = Recorder(self.recordings_folder, self.jobs, self.rip_settings, fake=fake_input,
-                                 monitor=self.defaults().monitor, microphone=self.microphone)
+                                 keep_as=lambda: self.defaults().keep_as, monitor=self.defaults().monitor, microphone=self.microphone)
         # Set when the server's asked to stop (Ctrl-C): the event streams end, as the server waits for every
         # request to finish before it stops, and a page left open would otherwise keep it running.
         self.stopping = threading.Event()
 
     # --- the settings -----------------------------------------------------------------------------
+
+    def _first_start(self, rips: Path) -> None:
+        """With no settings kept yet, they're started, with what a new install keeps recordings as (FLAC), or what one
+        updated from before does (WAV, as it did, until the person chooses): that has rips already."""
+        with contextlib.suppress(LeadertapeError, OSError):      # (unreadable, or a newer Leadertape's: left alone)
+            if settings.read(self.defaults_file) is None:
+                before = rips.is_dir() and any(rips.iterdir())
+                settings.write(self.defaults_file, {"keep_as": "wav" if before else "flac"})
 
     def saved(self) -> tuple[schemas.Defaults, Literal["newer", "unreadable"] | None]:
         """The settings, and why they're the defaults rather than what's saved, if so: a newer Leadertape saved them,
@@ -64,6 +73,7 @@ class Shared:
             # now, rather than the file not being read and every setting going back to how it starts.
             if isinstance(after := kept.get("record_stop_after_s"), (int, float)) and after < 30:
                 kept["record_stop_after_s"] = 30
+            kept.setdefault("keep_as", "wav")        # from before there was a choice: as it was
             return schemas.Defaults(**kept), None
         except migrate.Newer:
             return schemas.Defaults(), "newer"
@@ -122,6 +132,7 @@ class Shared:
         d = dataclasses.asdict(job)
         del d["recordings"], d["unread"]
         return {**d, "recording": job.recording, "checksum": job.checksum, "length": job.length,
+                "recording_note": job.recording_note,
                 "screenshot": job.unread, "labels": self.jobs.labels(job.id),
                 "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
 

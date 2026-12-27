@@ -17,6 +17,10 @@ stuck: it's stopped if it hasn't started within READY_S or finished stopping wit
 stopped), it's made whole up to where it stopped and given to its rip (`_settle`): at once, or when Leadertape
 starts again.
 
+A take is recorded as a WAV, and kept as a FLAC if Settings says so (`keep_as`, as the take starts): made one once it's
+over, while it's still `saving` (capture/keeping.py), so its rip only has the FLAC, and Find tracks waits for it. Quitting
+doesn't: the take is left whole and hidden, and the next start makes it a FLAC, saying `saving` meanwhile.
+
 A check of the level (the meter on New rip, Settings › Recording and a rip waiting for its take, while the page is
 open) saves nothing. It has a lease: once no page is watching the event stream (a tab closed, a browser gone, a Mac
 gone to sleep), it stops within LEASE_S.
@@ -39,12 +43,12 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import LeadertapeError, inputs, paths
+from .. import LeadertapeError, events, inputs, paths
 from ..capture.take import STOP_AFTER_S, free_name, partial
 from ..catalogs import tracklist
 from ..folders import Folder, NotAllowed, free_bytes, refused, shown
 from ..inputs import format_length
-from .jobs import JobManager, Settings, given_text
+from .jobs import SAVING, JobManager, Settings, given_text
 
 LOG = 4000                 # events kept for pages to catch up with; one further behind gets the whole take again
 WAVE_POINTS = 3000         # the waveform's most points: past that, two become one
@@ -55,6 +59,7 @@ LET_GO_S = 15.0            # (s) the most Record waits for a check to stop
 QUIET_S = 3.0              # (s) at start, how long a take left behind must have been still: a recorder that outlived
                            # Leadertape may still be saving it
 MONITOR_STOP_S = 3.0       # (s) the most the monitor may take to stop when asked, before it's stopped
+LAST_WORDS_S = 5.0         # (s) the most Leadertape, stopping, waits to have heard all the recorder said
 
 # Why the monitor stopped by itself, as the Monitor button says it (`monitor_problem`).
 MICROPHONE = ("Leadertape doesn't play a microphone (the Mac's, a display's, a phone's or headphones'), so it can't "
@@ -107,13 +112,14 @@ class Wave:
 
 class Recorder:
     def __init__(self, recordings: Folder, jobs: JobManager, settings: Callable[[], Settings],
-                 fake: dict | None = None, *, monitor: bool = False,
+                 fake: dict | None = None, *, keep_as: Callable[[], str] = lambda: "wav", monitor: bool = False,
                  microphone: Callable[[str], bool] = lambda name: False) -> None:
         """`recordings`: the folder takes go in. `settings`: what a rip started by Record is started with. `fake`: a
         file to play in instead of the interface (the tests', and `leadertape serve --fake-input`'s), which the
-        monitor plays to a null output. `monitor`: the Monitor button, as it was left. `microphone`: whether the input
+        monitor plays to a null output. `keep_as`: what a take is kept as, "flac" or "wav". `monitor`: the Monitor button, as it was left. `microphone`: whether the input
         of that name is a microphone (`coreaudio.microphone`)."""
         self.recordings, self.jobs, self.settings, self.fake = recordings, jobs, settings, fake
+        self.keep_as = keep_as
         self.monitor_on = monitor
         self.is_microphone = microphone
         self.monitor_proc: subprocess.Popen | None = None
@@ -121,6 +127,9 @@ class Recorder:
         self.log: deque[tuple[int, str, dict]] = deque(maxlen=LOG)
         self.seq = 0
         self.proc: subprocess.Popen | None = None
+        self.listener: threading.Thread | None = None     # hears what `proc` says, to its end
+        self.settler: threading.Thread | None = None      # makes FLACs of the takes left from last time
+        self.closing = threading.Event()     # Leadertape is stopping: what isn't saved is left for the next start
         self.ready = threading.Event()
         self.result: dict | None = None
         self.error: str | None = None
@@ -254,7 +263,8 @@ class Recorder:
             self.ready.clear()
             self.name = name = name or f"Leadertape [{time.strftime('%Y-%m-%d %H%M%S')}].wav"
             order = {"mode": mode, "device": device, "hostapi": hostapi, "first": first, "channels": 2,
-                     "folder": str(folder), "name": name, "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
+                     "folder": str(folder), "name": name, "keep_as": self.keep_as(),
+                     "stop_at_end": stop_at_end, "stop_after_s": stop_after_s,
                      "fake": self.fake}
             self.order = order                    # (the last one given: the tests look)
             self.proc = subprocess.Popen([sys.executable, "-m", "leadertape.capture.record_worker"],
@@ -262,8 +272,9 @@ class Recorder:
                                          bufsize=1)
             self.proc.stdin.write(json.dumps(order) + "\n")
             self.proc.stdin.flush()
-            threading.Thread(target=self._listen, args=(self.proc, mode, folder, name), daemon=True,
-                             name="leadertape-recorder").start()
+            self.listener = threading.Thread(target=self._listen, args=(self.proc, mode, folder, name), daemon=True,
+                                             name="leadertape-recorder")
+            self.listener.start()
             threading.Thread(target=self._drain, args=(self.proc,), daemon=True).start()
             self._event("status", self.status())
             proc = self.proc
@@ -378,16 +389,21 @@ class Recorder:
             self._command("reset_hold")
 
     def close(self, wait: float = 30.0) -> None:
-        """Leadertape is stopping: stop the take, keeping what's recorded (and the monitor)."""
+        """Leadertape is stopping: stop the take, keeping what's recorded (and the monitor). One being made a FLAC is
+        left for the next start, rather than waited for."""
+        self.closing.set()
         with self.lock:
             self._monitor_stop()
         proc = self.proc
         if proc and proc.poll() is None:
-            self._command("stop")
+            self._command("stop", quitting=True)
             try:
                 proc.wait(wait)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        for thread in (self.listener, self.settler):
+            if thread and thread is not threading.current_thread():
+                thread.join(LAST_WORDS_S)
 
     def wait(self, timeout: float = 60.0) -> dict:
         """Until the take has finished (the tests')."""
@@ -516,19 +532,33 @@ class Recorder:
         err = self.stderr_tail
         with self.lock:
             current = self.proc is proc
-            unasked = current and self.phase == "recording"     # not after Stop: the page in front of you says
-            if current and self.phase != "idle":         # it stopped without saying so
-                self.error = "The recorder stopped unexpectedly." + (f" {err.strip()[-400:]}" if err.strip() else "")
+            take = folder / (self.file if current and self.file else name)
+            if self.closing.is_set():                    # what isn't saved is left for the next start
                 self.phase = "idle"
-                self._monitor_sync()
                 self.ready.set()
-            result = None
-            if mode == "record":                         # if the take didn't finish, its rip is told
-                result = self._settle(folder / (self.file if current and self.file else name),
-                                      "The recording stopped unexpectedly.")
-                if current and result:
-                    self.result = result
+                return
+            unasked = current and self.phase == "recording"     # not after Stop: the page in front of you says
+            unsaved = mode == "record" and self._unsaved(take)
             if current:
+                if self.phase != "idle":                 # it stopped without saying so
+                    self.error = "The recorder stopped unexpectedly." + (f" {err.strip()[-400:]}" if err.strip() else "")
+                    self.ready.set()
+                self.phase = "saving" if unsaved else "idle"
+                self._monitor_sync()
+                self._event("status", self.status())
+        if not unsaved:
+            return
+        # The take didn't finish: its rip is told. (Not holding the lock: it can take some seconds. With another take
+        # recording by now, it's left a WAV, as nothing heavy runs beside one.)
+        try:
+            result = self._settle(take, "The recording stopped unexpectedly.", current and self.keep_as() == "flac")
+        except events.Cancelled:
+            result = None
+        with self.lock:
+            if current:
+                self.phase = "idle"
+                if result:
+                    self.result = result
                 self._event("status", self.status())
         if unasked and result and result["job"]:
             at = format_length(result["seconds"])
@@ -576,7 +606,9 @@ class Recorder:
                 self.drops, self.locked = msg.get("drops", []), msg.get("locked", False)
                 self._event("messages", self._told())
             elif t == "saving":
-                self.phase, self.file, self.seconds = "saving", msg["file"], msg["seconds"]
+                self.phase, self.seconds = "saving", msg["seconds"]
+                if self.job:
+                    self._to_rip(lambda: self.jobs.take_saving(self.job, self._problem(msg)))
                 self._event("status", self.status())
             elif t == "done":
                 notice = self._done(msg)
@@ -608,23 +640,33 @@ class Recorder:
             self.error = (f"Couldn't move the recording to the Trash, so it's kept in {shown(dest.parent)} as "
                           f"{dest.name}.")
 
+    def _went_wrong(self, msg: dict) -> str | None:
+        """Why the check or take that `msg` is the end of stopped by itself, if something went wrong."""
+        at = format_length(msg.get("seconds", 0.0))
+        # (The Mac going to sleep often stops the interface before it's seen to sleep, so that's asked too: #40.)
+        return {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
+                              "switched off, or did the Mac go to sleep?",
+                "slept": f"The Mac went to sleep at {at}, so the recording stopped there. Keep it awake while "
+                         "a side records: on a laptop, leave the lid open.",
+                "rate_changed": f"Another app set “{self.device}” to {khz(msg.get('rate_now'))} at {at}, so "
+                                f"the recording stopped there: it was at {khz(msg.get('rate_was'))}.",
+                "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
+
+    def _problem(self, msg: dict) -> str | None:
+        """`_went_wrong`, as the take's rip says it."""
+        went_wrong = self._went_wrong(msg)
+        return f"{went_wrong} What was recorded is kept." if went_wrong else None
+
     def _done(self, msg: dict) -> tuple[str, str, Callable[[str], str]] | None:
         """The take is saved. Returns the notification to send if it stopped by itself, for `_notify`."""
         seconds = msg.get("seconds", 0.0)
         at = format_length(seconds)
-        # (The Mac going to sleep often stops the interface before it's seen to sleep, so that's asked too: #40.)
-        went_wrong = {"input_lost": f"The interface, “{self.device}”, stopped at {at}: was it unplugged or "
-                                    "switched off, or did the Mac go to sleep?",
-                      "slept": f"The Mac went to sleep at {at}, so the recording stopped there. Keep it awake while "
-                               "a side records: on a laptop, leave the lid open.",
-                      "rate_changed": f"Another app set “{self.device}” to {khz(msg.get('rate_now'))} at {at}, so "
-                                      f"the recording stopped there: it was at {khz(msg.get('rate_was'))}.",
-                      "disk": f"The disk is almost full, so it stopped at {at}."}.get(msg.get("reason"))
         if self.mode == "check":
-            self.error, self.result = went_wrong, None
+            self.error, self.result = self._went_wrong(msg), None
         else:
-            problem = f"{went_wrong} What was recorded is kept." if went_wrong else None
-            self._to_rip(lambda: self.jobs.take_done(self.job, self.folder / msg["file"], seconds, problem))
+            problem = self._problem(msg)
+            self.file = msg["file"]
+            self._to_rip(lambda: self.jobs.take_done(self.job, self.folder / msg["file"], seconds, problem, msg.get("note")))
             self.result = {"file": msg["file"], "job": self.job, "seconds": seconds, "reason": msg.get("reason"),
                            "problem": problem}
         self.seconds = msg.get("seconds", self.seconds)
@@ -672,20 +714,54 @@ class Recorder:
         time.sleep(min(QUIET_S, max(0.0, newest + QUIET_S - time.time())))
         takes = [p.with_name(p.name[1:-len(".recording")]) for p in left]
         takes += [p for p in recording if p not in takes]
-        for take in takes:
-            try:
-                self._settle(take, "Leadertape stopped while this was recording.")
-            except OSError as e:     # in a folder Leadertape isn't allowed to use now: left for when it is
-                if not refused(e):
-                    raise
+        if self.keep_as() != "flac":
+            for take in takes:
+                self._settle_left(take, as_flac=False)
+        elif takes:                  # some seconds each: Leadertape starts meanwhile, saying a recording is being saved
+            self.phase, self.mode = "saving", "record"
+            self.settler = threading.Thread(target=self._settle_all, args=(takes,), daemon=True, name="leadertape-settler")
+            self.settler.start()
 
-    def _settle(self, take: Path, why: str) -> dict | None:
-        """The take that was to be the file `take` stopped without finishing: made whole up to where it stopped (from
-        its hidden file), and given to the rip recording it, or a rip of its own; or, if nothing of it is left, its rip waits for
-        another. Returns how it ended, as `result`; None if it had finished after all."""
+    def _settle_all(self, takes: list[Path]) -> None:
+        """The takes left from last time, each made a FLAC and given to its rip, one after another."""
+        try:
+            for take in takes:
+                with self.lock:
+                    self.job, self.folder, self.file = self._rip_of(take), take.parent, take.name
+                    self._event("status", self.status())
+                self._settle_left(take, as_flac=True)
+        except events.Cancelled:                          # Leadertape is stopping: the next start does the rest
+            pass
+        finally:
+            with self.lock:
+                self._reset()
+                self._event("status", self.status())
+
+    def _settle_left(self, take: Path, as_flac: bool) -> None:
+        try:
+            self._settle(take, "Leadertape stopped while this was recording.", as_flac)
+        except OSError as e:         # in a folder Leadertape isn't allowed to use now: left for when it is
+            if not refused(e):
+                raise
+
+    def _rip_of(self, take: Path) -> str | None:
+        """The rip still recording the take that's to be the file `take`."""
+        return next((j.id for j in self.jobs.list() if j.status == "recording" and self.jobs.uses(j, take)), None)
+
+    def _unsaved(self, take: Path) -> bool:
+        """Whether the take that was to be the file `take` is still where it was recorded, or its rip still waits for it."""
+        return partial(take.parent, take.name).is_file() or self._rip_of(take) is not None
+
+    def _settle(self, take: Path, why: str, as_flac: bool) -> dict | None:
+        """The take that was to be the file `take` stopped without finishing (`why`), or without being saved (its rip's
+        step says so: then all of it was recorded, and nothing's wrong with it but what its rip was told). It's made whole up
+        to where it stopped (from its hidden file), and given to the rip recording it, or a rip of its own; or, if
+        nothing of it is left, its rip waits for another. With `as_flac`, it's made one first, which raises
+        events.Cancelled, with the take left as it was, once Leadertape is stopping. Returns how it ended, as `result`;
+        None if it had finished after all."""
         path = partial(take.parent, take.name)
-        rip = next((j.id for j in self.jobs.list() if j.status == "recording" and self.jobs.uses(j, take)), None)
-        dest, seconds = take, None
+        rip = self._rip_of(take)
+        dest, seconds, note = take, None, None
         if path.is_file():
             from ..sound import wavfile               # (it needs numpy, which nothing else does as the server starts)
             try:
@@ -695,16 +771,29 @@ class Recorder:
             if not frames:
                 path.unlink()
                 return self._lost(rip, f"{why} Nothing was recorded.")
-            dest, seconds = free_name(take.parent, take.name), frames / rate
-            path.replace(dest)
+            seconds = frames / rate
+            if as_flac:
+                from ..capture import keeping
+                try:
+                    with events.listening(lambda e: None, self.closing):
+                        dest = keeping.as_flac(path, take.name)
+                except keeping.CantKeep as e:
+                    note = str(e)
+            if path.is_file():
+                dest = free_name(take.parent, take.name)
+                path.replace(dest)
         elif rip is None:
             return None
         elif not dest.is_file():                 # (its recorder may have saved it when Leadertape went away)
-            return self._lost(rip, f"{why} Nothing of the recording was saved.")
+            dest = take.with_suffix(".flac")
+            if not dest.is_file():
+                return self._lost(rip, f"{why} Nothing of the recording was saved.")
         problem = f"{why} What was recorded is kept."
+        if rip and (saving := self.jobs.get(rip)).step == SAVING:
+            problem = saving.take_problem
         try:
             if rip:
-                seconds = self.jobs.take_done(rip, dest, seconds, problem).length
+                seconds = self.jobs.take_done(rip, dest, seconds, problem, note).length
             else:
                 rip = self.jobs.create(dest, self.settings(), ours=True, recorded_here=True, problem=problem).id
         except (LeadertapeError, OSError) as e:

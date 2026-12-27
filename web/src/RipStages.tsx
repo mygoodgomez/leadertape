@@ -11,7 +11,7 @@ import { RecordPanel, RecordingStage } from "./Record";
 import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
 import {
-  Button, Callout, cx, help, Icon, Section, useConfirmDelete, Warn, whatGoes,
+  Button, Callout, cx, help, Icon, Note, Section, useConfirmDelete, Warn, whatGoes,
 } from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
@@ -131,6 +131,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
       {/* (The "Recording" box above is JobPage's, so what it plays carries on as the rip goes on to ID'ing.) */}
       <div className="mt-5 space-y-5 [&>section]:mt-0">
         {job.take_problem && <Callout title={job.take_problem} />}
+        {job.recording_note && <Note>{job.recording_note}</Note>}
         {notice}
         {error && <Callout kind="failed" title={error} onDismiss={() => setError(null)} />}
         <Section title="Release info" aside={stopped ? "If it was wrong, change it, then try again" : undefined}>

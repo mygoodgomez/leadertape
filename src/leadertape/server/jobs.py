@@ -56,6 +56,7 @@ COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in t
 COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
+SAVING = "saving"           # a recording's step once it's over, until its file is ready (JobManager.take_saving)
 PROGRESS_EVERY = 0.5        # (s) how often how far a make is goes to job.json, at most
 STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
@@ -106,9 +107,13 @@ class JobRecording:
     checksum: str | None = None      # its sha256, once read (worked out in the background as it comes in): how
                                      # "Locate…" knows a moved recording. None: not read yet, or a rip from before it
                                      # was kept (the plan's, once the tracks are ID'd)
+    samples: str | None = None       # its samples' checksum (audio.samples_checksum), read after it: how "Locate…" knows
+                                     # one converted to another lossless file. None: not read, or none to go by (an MP3)
     length: float | None = None      # (s) once it's in
     sample_rate: int | None = None   # once it's been looked at: as it's brought in, or its tracks are ID'd
     at: float = 0.0                  # where it starts in the rip's timeline (s)
+    note: str | None = None          # what there is to say of the file it's kept as, for the rip's notes: why a take
+                                     # that was to be a FLAC is a WAV
 
 
 @dataclass
@@ -166,6 +171,10 @@ class Job:
     @property
     def length(self) -> float | None:
         return self.recordings[0].length if self.recordings else None
+
+    @property
+    def recording_note(self) -> str | None:
+        return self.recordings[0].note if self.recordings else None
 
     @staticmethod
     def from_dict(d: dict) -> "Job":
@@ -589,23 +598,29 @@ class JobManager:
             self._queue(job_id, "analyse")
 
     def _read_checksum(self, job_id: str, recording: Path) -> None:
-        """Read the recording's checksum, in a thread of its own (a recording can be gigabytes), and keep it on the
-        rip, if it still has that recording by then. ID'ing tracks needs it too, and waits for this read rather than
-        reading the file again (`recording_cache.recording_checksum`)."""
-        def read() -> None:
-            from ..rip.sound_code import recording_cache
-            try:
-                checksum = recording_cache.recording_checksum(recording)
-            except OSError:                 # gone already: the rip says so (`missing`)
-                return
+        """Read the recording's checksum, then its samples', in a thread of its own (a recording can be gigabytes),
+        and keep each on the rip as it's known, if it still has that recording by then. ID'ing tracks needs them too, and
+        waits for these reads rather than reading the file again (`recording_cache`)."""
+        def keep(name: str, checksum: str | None) -> bool:
             with self.lock:
                 try:
                     job = self.get(job_id)
                 except KeyError:            # deleted meanwhile
-                    return
-                if job.checksum is None and self.uses(job, recording):
-                    job.recordings[0].checksum = checksum
+                    return False
+                if not self.uses(job, recording):
+                    return False
+                if checksum and getattr(job.recordings[0], name) is None:
+                    setattr(job.recordings[0], name, checksum)
                     self.save(job)
+                return True
+
+        def read() -> None:
+            from ..rip.sound_code import recording_cache
+            try:
+                if keep("checksum", recording_cache.recording_checksum(recording)):
+                    keep("samples", recording_cache.samples_checksum(recording))
+            except OSError:                 # gone already: the rip says so (`missing`)
+                return
         threading.Thread(target=read, name=f"checksum-{job_id}", daemon=True).start()
 
     def _new(self, settings: Settings, **fields) -> Job:
@@ -659,12 +674,20 @@ class JobManager:
             self.save(job)
             return job
 
-    def take_done(self, job_id: str, take: Path, seconds: float | None = None, problem: str | None = None) -> Job:
+    def take_saving(self, job_id: str, problem: str | None = None) -> Job:
+        """The take is over, all of it recorded, and is being saved, which can take some seconds: the rip has it once it is
+        (`take_done`). Said now, with what went wrong with it if anything did, so that Leadertape quitting before then
+        doesn't lose that (`Recorder._settle`)."""
+        return self.update(job_id, step=SAVING, take_problem=problem)
+
+    def take_done(self, job_id: str, take: Path, seconds: float | None = None, problem: str | None = None,
+                  note: str | None = None) -> Job:
         """The take is in, as the file `take`. Find tracks starts, given a tracklist, unless something went wrong with the
-        take (`problem`): the user looks first."""
+        take (`problem`): the user looks first. `note`: what there is to say of the file."""
         with self.lock:
             recording = JobRecording(str(take), length=seconds) if seconds else self._recording(take)
-            job = self.update(job_id, status="recorded", recordings=[recording], take_problem=problem)
+            recording.note = note
+            job = self.update(job_id, status="recorded", step=None, recordings=[recording], take_problem=problem)
             self._read_checksum(job_id, take)
             if job.tracklist and not problem:
                 self._start(job_id, self.text(job))
@@ -853,8 +876,9 @@ class JobManager:
             raise LeadertapeError(cant_find(job))
 
     def locate(self, job_id: str, found: Path) -> Job:
-        """The rip's recording, moved: `found` is taken if it's the same recording (its checksum the rip's, or the
-        plan's), and the rip (and its plan) reads it there from now on."""
+        """The rip's recording, moved or converted: `found` is taken if it's the same recording, and the rip (and its
+        plan) reads it there from now on. The same is the same file (its checksum the rip's, or the plan's), or, in
+        another kind of file, the same samples at the same rate."""
         with self.lock:
             job = self.get(job_id)
             if not self.missing(job):
@@ -863,13 +887,23 @@ class JobManager:
             if job.status in ACTIVE:
                 raise LeadertapeError("Stop the rip before locating its recording.")
             plan = self.plan(job_id)
-            known = job.checksum or (plan.checksum if plan else None)
+            of = (job.recordings[0], *([plan.recordings[0]] if plan else []))
+            known, samples, rate = (next((v for r in of if (v := getattr(r, name))), None)
+                                    for name in ("checksum", "samples", "sample_rate"))
         with allowed(found.parent, self.files.app):
             if not found.is_file():
                 raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
             from ..rip.sound_code import recording_cache
             checksum = recording_cache.recording_checksum(found)     # (seconds, for a big one: not holding the lock)
-        if known and checksum != known:
+            try:
+                info = audio.probe(found)
+            except (KeyError, ValueError):                           # nothing that can be played: no recording
+                info = {}
+            if checksum != known and samples and rate in (None, info.get("sample_rate")):
+                converted = recording_cache.samples_checksum(found) == samples
+            else:
+                converted = False
+        if known and checksum != known and not converted:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
             # recording went before it was read: then it's taken as it is.
             raise LeadertapeError("That's a different recording.")
@@ -877,13 +911,16 @@ class JobManager:
             job = self.get(job_id)
             if not job.recordings:                       # (started again meanwhile)
                 raise LeadertapeError("This rip has no recording yet.")
-            job.recordings[0].path, job.recordings[0].checksum = str(found), checksum
+            recording = job.recordings[0]
+            recording.path, recording.checksum, recording.samples = str(found), checksum, recording.samples or samples
+            if converted:
+                recording.note = None                # (of the file it was)
             self.save(job)
             for name in ("plan.json", MADE):        # (the plan made from reads it too: the report names it)
                 path = self.folder(job_id) / name
                 with contextlib.suppress(Unreadable, migrate.OtherVersion):      # (one it can't read is left as is)
                     if p := self.load_plan(path):
-                        p.recordings[0].path = found
+                        p.recording_found(found, checksum, info.get("codec", p.recordings[0].codec))
                         p.save(path)
             return job
 
@@ -1151,7 +1188,7 @@ class JobManager:
                     opts = self.options(job)
                     plan = pipeline.analyse(opts, self.services(opts))
                     self.write_plan(plan, self.folder(job.id) / "plan.json")
-                    of = [dataclasses.replace(r, checksum=known.checksum, sample_rate=known.sample_rate)
+                    of = [dataclasses.replace(r, checksum=known.checksum, samples=known.samples, sample_rate=known.sample_rate)
                           for r, known in zip(self.get(job.id).recordings, plan.recordings, strict=True)]
                     self.update(job.id, status="review", step=None, fraction=None, recordings=of,
                                 **self.summary_fields(job.id, plan))
@@ -1173,6 +1210,8 @@ class JobManager:
                                 out_dir=str(out),
                                 **self.summary_fields(job.id, plan))
                     self.notify("made", f"Files made: {self.name(job.id)}", job.id)
+                    if self.get(job.id).recordings[0].samples is None:      # a rip from before it was kept
+                        self._read_checksum(job.id, plan.recording)
         except events.Cancelled:
             self._drop_part_written(job.id, tracks)
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place

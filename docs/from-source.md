@@ -137,7 +137,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `rip/`: a rip, from its recording to its files.
     - `pipeline.py`: running an ID (`analyse`) and a make (`render`): the order of the steps, what each is told, and how far a make has got. The steps themselves:
       - `release_info.py`: the release for a tracklist (`find_releases`): read from its link, or looked up in the catalogs, or made from the tracklist itself. It needs nothing of the recording.
-      - `recording_cache.py`: what's worked out from a recording once and kept: its checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
+      - `recording_cache.py`: what's worked out from a recording once and kept: its checksum and its samples' checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
       - `checking.py`: the checks of the recording (with `sound/levels.py` and `capture/rig.py`), and each side's wow and speed measured (with `sound/wow.py` and `sound/speed.py`).
       - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
     - `waveform.py`: the waveform as the page draws it, and a made file's peaks and its play button's meter.
@@ -177,6 +177,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
     - `record_worker.py`: the recording process: PortAudio (or a file, for tests), the WAV and `live.py`, talking to the server in JSON lines.
     - `live.py`: what a rip's page says while it records: the meters, what's happening at the turntable, and the advice, from the same scan as `levels.py` (`levels.Scanner`, fed as the audio comes in).
     - `rig.py`: problems with the turntable and what recorded it: hum, the wrong speed, channel faults and dropouts.
+    - `keeping.py`: a recording made a FLAC once it's over, checked against its WAV sample by sample before the WAV goes.
     - `take.py`: what the server and the recording process both go by for a take: its hidden file's name, and auto-stop's wait.
     - `monitor_worker.py`: the Monitor button's process: the input played through the Mac's output while it comes in.
     - `coreaudio.py`: whether an interface is still there, and at what rate, asked of Core Audio directly.
@@ -250,6 +251,7 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `rip/recorded.py` | `test_recorded.py` |
 | `sound/audio.py`, `sound/track_edges.py`, `inputs.py` | `sound/test_audio.py`, `test_misc.py` |
 | `sound/wavfile.py`, `capture/take.py`, `capture/record_worker.py`, `server/recorder.py` | `test_record.py` |
+| `capture/keeping.py`, the samples' checksum in `sound/audio.py` | `test_keeping.py`, `test_server_mac_app.py` |
 | `capture/coreaudio.py` | `sound/test_coreaudio.py` (macOS only) |
 | `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server_*.py`, `test_record.py`, `test_notifications.py` |
 | `server/views.py` | `test_views.py`, `test_server_*.py` |

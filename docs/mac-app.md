@@ -450,7 +450,8 @@ Processed Rips (`folders.py`). The environment variables still move everything, 
   the cache, still shows. The rip's page says it over everything else, with the folder it was in, and in the app
   "Locate…" (`chooseFile("locate")`, opened at that folder). In a browser the same, without the button.
 - **`POST /api/jobs/{id}/locate {"path"}`** reads the file's checksum (off the server's loop) and compares it with the
-  rip's or its plan's. The same: the rip and its plans (`plan.json`, `plan-made.json`) read it there, and everything
+  rip's or its plan's; if it's another file, it compares the checksum of its samples (`audio.samples_checksum`: the MD5
+  a FLAC keeps in its header), so a recording converted from WAV or AIFF to FLAC, or back, is known. The same: the rip and its plans (`plan.json`, `plan-made.json`) read it there, and everything
   that reads the recording starts afresh. Not: "That's a different recording." Refused for a rip whose recording is
   there, and while it's being ID'd or made. A rip from before checksums that wasn't ID'd has nothing to check against,
   and takes the file it's given. A rip of Leadertape's own recording stays `ours` wherever it's been moved.

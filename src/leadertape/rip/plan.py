@@ -150,7 +150,7 @@ class Item:
 class Recording:
     """A recording a rip is of, and its place in the rip's one timeline. (Every rip is of one, for now.)"""
     path: Path
-    checksum: str
+    checksum: str               # the file's sha256: what its tracks and sides point at, and its cache is named by
     length: float               # (s)
     sample_rate: int
     channels: int
@@ -158,12 +158,14 @@ class Recording:
     codec: str = ""
     at: float = 0.0             # where it starts in the rip's timeline (s)
     named: str = ""             # its file's name as its tracks were ID'd: the report's heading, wherever it's moved since
+    samples: str | None = None  # its samples' checksum (audio.samples_checksum), the same in another kind of file:
+                                # None for one with none to go by (an MP3), or a rip from before it was kept
 
     @staticmethod
-    def of(path: Path, checksum: str, info: dict) -> "Recording":
+    def of(path: Path, checksum: str, info: dict, samples: str | None = None) -> "Recording":
         """`info`: what audio.probe says of it."""
         return Recording(path, checksum, info["duration"], info["sample_rate"], info["channels"], info["bits"],
-                         info["codec"], named=path.name)
+                         info["codec"], named=path.name, samples=samples)
 
     @property
     def info(self) -> dict:
@@ -958,6 +960,15 @@ class Plan:
                 "report": self.result and {name: getattr(self.result, name) for name in MADE_REPORT},
             } if self.result or any(it.files for it in self.items) else None,
         })
+
+    def recording_found(self, path: Path, checksum: str, codec: str) -> None:
+        """The recording is at `path` now: the same file, or the same samples in another kind of file, whose checksum
+        and codec these are. All that point at it by its checksum do still."""
+        recording = self.recordings[0]
+        was, recording.path, recording.checksum, recording.codec = recording.checksum, path, checksum, codec
+        for it in (*self.items, *self.sides):
+            if it.recording == was:
+                it.recording = checksum
 
     def fingerprint(self) -> str:
         """What the files are made from, in a few letters: everything measured and decided, and which Leadertape makes

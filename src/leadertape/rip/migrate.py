@@ -164,7 +164,7 @@ def _plan_9(d: dict) -> dict:
 def _plan_10(d: dict) -> dict:
     """10: what's decided has which tracks are left out (`make`, by the track's id, false for one that is): none
     before. A check that a track is cut off or too long says by how much in whole seconds, and no longer repeats the two
-    lengths beside it."""
+    lengths beside it. A recording has its samples' checksum (`samples`): not known, for one from before."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
     for t in d["measured"]["tracks"]:
@@ -177,7 +177,8 @@ def _plan_10(d: dict) -> dict:
             abrupt = "stops abruptly, " if "it stops abruptly" in c["text"] else ""
             c = {**c, "text": f"{title[0]}: {abrupt}{abs(off)} s {'shorter' if off < 0 else 'longer'} than the release."}
         cut_off.append(c)
-    return {**d, "decided": {**decided, "make": {}}, "derived": {**derived, "cut_off": cut_off}}
+    measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]]}
+    return {**d, "measured": measured, "decided": {**decided, "make": {}}, "derived": {**derived, "cut_off": cut_off}}
 
 
 # What a track had from the last make of its files, in version 8.
@@ -326,13 +327,19 @@ def _job_8(d: dict) -> dict:
                             "at": 0.0}] if path else []}
 
 
+def _job_9(d: dict) -> dict:
+    """9: each recording has its samples' checksum (`samples`), not known for one from before, and a `note`, if there's
+    something to say of the file it's kept as."""
+    return {**d, "recordings": [{**r, "samples": None, "note": None} for r in d["recordings"]]}
+
+
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).
 PLAN_VERSION, PLAN_OLDEST = 10, 3
 PLAN: Migrations = {3: _plan_4, 4: _plan_5, 5: _plan_6, 6: _plan_7,
                     7: _plan_8, 8: _plan_9, 9: _plan_10}        # version n → a function from version n to n + 1
 
-JOB_VERSION, JOB_OLDEST = 8, 7
-JOB: Migrations = {7: _job_8}
+JOB_VERSION, JOB_OLDEST = 9, 7
+JOB: Migrations = {7: _job_8, 8: _job_9}
 
 # settings.json (settings.py). Version 1 is what was kept before settings had a version, with none written.
 SETTINGS_VERSION = 1

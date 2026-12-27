@@ -1,5 +1,5 @@
-"""What's worked out from a recording once and kept: its checksum, which names its cache's folder (kept in memory, for
-this process); and in that folder, its analysis copy, its waveform's peaks and its level scan. The checksum, and the
+"""What's worked out from a recording once and kept: its checksum, which names its cache's folder, and its samples'
+(both kept in memory, for this process); and in that folder, its analysis copy, its waveform's peaks and its level scan. The checksum, and the
 copy with its peaks, are made by one thread at a time (`one_at_a_time`): another that asks meanwhile waits, then finds
 them made.
 """
@@ -18,6 +18,7 @@ from ..sound import audio, levels
 PEAKS_PER_SECOND = 100
 
 _checksums: dict[tuple[Path, int, int], str] = {}     # (recording, size, mtime) → its checksum, in this process
+_samples: dict[str, str | None] = {}                  # a recording's checksum → its samples', in this process
 _busy: dict[Path, threading.Lock] = {}                 # a recording or analysis copy being read or made → its lock
 _busy_lock = threading.Lock()
 
@@ -41,6 +42,15 @@ def recording_checksum(src: Path) -> str:
         if key not in _checksums:
             _checksums[key] = inputs.sha256(src)
         return _checksums[key]
+
+
+def samples_checksum(src: Path) -> str | None:
+    """The checksum of the recording's samples (audio.samples_checksum), read once. None: it has none to go by."""
+    file = recording_checksum(src)
+    with one_at_a_time(src.resolve()):
+        if file not in _samples:
+            _samples[file] = audio.samples_checksum(src)
+        return _samples[file]
 
 
 def save_whole(path: Path, write) -> None:
