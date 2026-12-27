@@ -144,7 +144,7 @@ function Happening({ said, saving, seconds, children }: {
                 : sign && <Icon name={sign === "flip" ? "flip" : "check"} className="size-[28px] shrink-0" />}
               <span className="truncate">{words}</span>
             </p>
-            <p className={cx("tabular shrink-0", saving && "text-mute")}>{clock(seconds)}</p>
+            <p className={cx("tabular shrink-0", saving && "text-mute")}>{bigClock(seconds)}</p>
           </div>
           <p className="mt-2 flex h-[20px] text-sm whitespace-pre text-mute" aria-live="polite">
             {track && <strong className="truncate text-ink">{track}</strong>}
@@ -158,7 +158,7 @@ function Happening({ said, saving, seconds, children }: {
 }
 
 /** The big clock: "02:10", "1:02:10". */
-function clock(seconds: number) {
+function bigClock(seconds: number) {
   const t = duration(seconds);
   return t.length === 4 ? `0${t}` : t;
 }

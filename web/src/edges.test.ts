@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PlanTrack } from "./api";
-import { closeUp, edgesOf, endingView, hearing, step, type EdgeRef } from "./edges";
+import { changeAt, closeUp, edgeRange, edgesOf, endingView, hearing, pushed, step, type EdgeRef } from "./edges";
 
 const tracks = [0, 1, 2].map((index) => ({ index })) as PlanTrack[];
 
@@ -37,4 +37,42 @@ test("an ending is shown with where the release has it, whichever comes first", 
   expect(t1).toBeGreaterThan(1520);
   expect(t1).toBeLessThanOrEqual(1546);
   expect(endingView(1467, 1520, 1600)).toEqual(endingView(1520, 1467, 1600));
+});
+
+// Two tracks with music at 10–100 and 104–200 s, a little kept around each, and between them the split, at 102.
+const split = { index: 0 } as PlanTrack["split_after"];
+const pair = [
+  { index: 0, starts_at: 9.8, ends_at: 100.2, music_start: 10, music_end: 100, min_start: 0, max_end: 102, split_after: split },
+  { index: 1, starts_at: 103.8, ends_at: 200.2, music_start: 104, music_end: 200, min_start: 102, max_end: 210, split_after: null },
+] as PlanTrack[];
+
+test("one track changes to the next halfway between the two", () => {
+  expect(changeAt(pair, 0)).toBe(102);
+});
+
+test("a start or end stays a second from the track's other one, and inside the recording", () => {
+  expect(edgeRange(pair, 0, "start")).toEqual([0, 99.2]);
+  expect(edgeRange(pair, 1, "end")).toEqual([104.8, 210]);
+});
+
+test("a start or end can go past the split beside it, as far as leaves the other track a second", () => {
+  expect(edgeRange(pair, 0, "end")).toEqual([10.8, 200 - 1.05]);
+  expect(edgeRange(pair, 1, "start")).toEqual([10 + 1.05, 199.2]);
+});
+
+test("an end put past the split takes it along, and the next track's start too once it's reached", () => {
+  expect(pushed(pair, 0, "end", 101)).toBe(null);
+  expect(pushed(pair, 0, "end", 103)).toEqual({ split: 0, neighbour: 1, edge: "start", moves: false });
+  expect(pushed(pair, 0, "end", 110)).toEqual({ split: 0, neighbour: 1, edge: "start", moves: true });
+});
+
+test("a start put before the split takes it along, and the last track's end too once it's reached", () => {
+  expect(pushed(pair, 1, "start", 103)).toBe(null);
+  expect(pushed(pair, 1, "start", 101)).toEqual({ split: 0, neighbour: 0, edge: "end", moves: false });
+  expect(pushed(pair, 1, "start", 90)).toEqual({ split: 0, neighbour: 0, edge: "end", moves: true });
+});
+
+test("the first track's start and the last one's end push nothing", () => {
+  expect(pushed(pair, 0, "start", 1)).toBe(null);
+  expect(pushed(pair, 1, "end", 209)).toBe(null);
 });

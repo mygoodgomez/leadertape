@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { colours, setup, useWidth } from "./canvas";
 import { unchecked, uncheckedText } from "./checks";
-import { clock, duration, num, size } from "./format";
+import { clock, duration, folderOf, num, size } from "./format";
 import { useMenu } from "./Menu";
 import { failedWords, doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
 import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
@@ -245,9 +245,6 @@ export function StoppedNote({ job, rows = [], kept = 0 }: { job: Job; rows?: Row
 }
 
 // --- done ------------------------------------------------------------------------------------------
-
-/** The folder a file is in. */
-const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".wav", flac: ".flac", alac: ".m4a" };
 

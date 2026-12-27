@@ -3,8 +3,7 @@
 
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { YOUR_TURN, type Job } from "./api";
-import { pathParts, signed } from "./format";
+import { pathParts } from "./format";
 import { TickPacer } from "./ticks";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
@@ -171,12 +170,6 @@ const LOOKS: Record<Look, string> = {
   waiting: "border-dashed border-faint bg-panel text-mute",
   failed: "border-ink bg-panel text-ink",
 };
-
-/** Whether a rip waits on you (its chip is a "your turn" one): it needs release info or a look, or it's ready to
- * review. The sidebar's "To review" count is these (the server's YOUR_TURN). */
-export function yourTurn(job: Pick<Job, "status">): boolean {
-  return YOUR_TURN.includes(job.status);
-}
 
 const DECODE_STEPS = 5;
 const DECODE_STEP_MS = 80;
@@ -623,13 +616,6 @@ export function Callout({ kind = "look", title, children, actions, onDismiss, sp
       {close && <div className={tall ? "py-2.5 pr-2" : "-m-1"}>{close}</div>}
     </div>
   );
-}
-
-/** A track's length against the release's: in orange when it's far enough off to be worth a look. */
-export function VsRelease({ diff }: { diff: number | null }) {
-  if (diff === null) return <span className="text-mute">unknown</span>;
-  const off = Math.abs(diff) > 6;
-  return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
 
 /** Scroll to an element and outline it in orange for a moment, to show where a button has taken you. */

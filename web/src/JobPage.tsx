@@ -3,93 +3,28 @@
 // files made from it are exports, the person's own, which nothing here keeps track of.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type ProgressEvent } from "./api";
+import { ACTIVE, STOPPED, api, filesThere, problem, type FilesThere, type Job, type Plan } from "./api";
 import { unchecked } from "./checks";
 import { useConfirmDelete } from "./DeleteRip";
 import { FilesBox, MakingBox, StoppedNote } from "./Files";
-import { duration, fileName, pathText } from "./format";
+import { duration, fileName, folderOf, pathText } from "./format";
 import { Modal } from "./Modal";
+import { usePlanEdits } from "./planEdits";
 import { ReportModal } from "./Report";
-import { Review, usePlanEdits } from "./Review";
+import { Review } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { host } from "./host";
 import { makesText } from "./makes";
+import { ripView, streaming } from "./ripView";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
 import { goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
 import { go, toTryAgain } from "./nav";
-import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
+import { BeforeTracks, RipBar } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
 import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathButton, Section, Spinner, Warn } from "./ui";
-
-/** The job, its progress events (replayed, then live) and, once there is one, its plan. */
-function useJob(id: string) {
-  const [job, setJob] = useState<Job | null>(null);
-  const [events, setEvents] = useState<ProgressEvent[]>([]);
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  // Its plan, once the tracks are ID'd (none yet: a 404). One this Leadertape can't read (a newer one saved it) is
-  // said instead of the rip, as a rip it can't read is.
-  const loadPlan = useCallback(() => api.plan(id).then(setPlan).catch((e) => {
-    if (e instanceof ApiError && e.status === 400) setError(problem(e));
-    else setPlan(null);
-  }), [id]);
-
-  useEffect(() => {
-    let closed = false;
-    setEvents([]);
-    const es = new EventSource(`/api/jobs/${id}/events`);
-    // Each connection replays the job's events from the start, so a reconnect starts the list again. The replay
-    // is shown all at once, with the job that follows it: a part of it on its own could be the last run's (its
-    // tracks made) without the marker that starts this one.
-    let backlog: ProgressEvent[] | null = null;
-    es.onopen = () => {
-      backlog = [];
-      setEvents([]);
-      setOnline(true);
-    };
-    es.addEventListener("progress", (e) => {
-      const event: ProgressEvent = JSON.parse((e as MessageEvent).data);
-      if (backlog) backlog.push(event);
-      else setEvents((xs) => [...xs, event]);
-    });
-    es.addEventListener("job", (e) => {
-      if (backlog) {
-        setEvents(backlog);
-        backlog = null;
-      }
-      const now: Job = JSON.parse((e as MessageEvent).data);
-      // A make that stopped: with which of its tracks are kept, as the page says what's left to make.
-      if (now.stage === "render" && STOPPED.includes(now.status)) loadPlan().then(() => { if (!closed) setJob(now); });
-      else setJob(now);
-    });
-    es.addEventListener("end", () => {
-      es.close();
-      if (!closed) loadPlan();
-    });
-    es.onerror = () => {
-      // While the browser retries by itself (CONNECTING) the server is down; CLOSED means it refused the stream.
-      if (es.readyState === EventSource.CONNECTING) setOnline(false);
-      else if (!closed) {
-        api.job(id).then(setJob).catch((err) => setError(problem(err)));
-      }
-    };
-    return () => {
-      closed = true;
-      es.close();
-    };
-  }, [id, tick, loadPlan]);
-
-  // Reconnecting replays the events from the start: until then there are none, rather than the last run's
-  // (which a make just queued would read as its own tracks made).
-  const reconnect = useCallback(() => {
-    setEvents([]);
-    setTick((t) => t + 1);
-  }, []);
-  return { job, events, plan, error, reconnect, setJob, setPlan, loadPlan };
-}
+import { useJob } from "./useJob";
 
 export function JobPage({ id }: { id: string }) {
   const { job, events, plan, error, reconnect, setJob, setPlan, loadPlan } = useJob(id);
@@ -192,17 +127,15 @@ export function JobPage({ id }: { id: string }) {
     return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
   }
 
+  const shown = ripView(job, view);
   const active = ACTIVE.includes(job.status);
-  const before = beforeTracks(job);
   const stopped = STOPPED.includes(job.status);
   const rendering = job.stage === "render" && (active || stopped || job.status === "done");   // the files
   const madeStop = stopped && job.stage === "render";
-  const shown = view ?? (job.status === "done" && job.made_seen ? "review" : "files");
-  const reviewing = plan && (job.status === "review" || ((job.status === "done" || madeStop) && shown === "review"));
-  // A finished rip opening to its review: nothing of the success screen while its plan comes.
-  const toReview = job.status === "done" && shown === "review";
+  const before = shown === "before";
+  const reviewing = shown === "review";            // (while its plan comes, there's nothing under the rip's bar yet)
   // One quiet thing about it, beside its name: what there is of it before its tracks are ID'd, and what's being made.
-  const fact = reviewing || toReview || job.status === "done" ? null
+  const fact = reviewing || job.status === "done" ? null
     : rendering ? plan && job.status !== "failed" && makesText(plan.settings.output, plan.sample_rate)
     : job.status === "new" || job.status === "recording" ? !job.tracklist && "No release info yet"
     : job.length && `${duration(job.length)} recorded`;
@@ -220,7 +153,7 @@ export function JobPage({ id }: { id: string }) {
 
   return (
     <div key={found} className="[&>:first-child]:mt-0">
-      <RipBar job={job} fact={fact || null} reviewing={!!reviewing || toReview} />
+      <RipBar job={job} fact={fact || null} reviewing={reviewing} />
       {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout kind="failed" title={actionError} /></div>}
       {job.missing && job.recording && (
         <div className={reviewing ? "mb-4" : "mt-6"}>
@@ -234,14 +167,14 @@ export function JobPage({ id }: { id: string }) {
       {job.status === "queued" && !(job.stage === "render" && plan) && <div className="mt-6"><Waiting job={job} /></div>}
       {/* Before the tracks are ID'd, once the recording's in, and while they are: the same box, so what it plays
           carries on as ID'ing starts, or is cancelled. */}
-      {((before && job.status !== "new" && job.status !== "recording") || (active && job.stage === "analyse")) && (
+      {((before && job.status !== "new" && job.status !== "recording") || shown === "iding") && (
         <div className="mt-6 [&>section]:mt-0"><IDing job={job} events={events} /></div>
       )}
       {job.status === "rendering" && !plan && (
         <Section title="Making files" className="mt-6"><StepList job={job} events={events} /></Section>
       )}
 
-      {rendering && plan && rows && !reviewing && (
+      {shown === "files" && plan && rows && (
         <>
           {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} kept={plan.kept.length} /></div>}
           {job.status === "queued" && <div className="mt-6"><Waiting job={job} /></div>}
@@ -264,12 +197,12 @@ export function JobPage({ id }: { id: string }) {
 
       {/* Over the review of a rip whose files are made: that they were, where to, and how (the report). Nothing
           about the files as they are now: they're the person's. */}
-      {reviewing && job.status === "done" && <MadeLine folder={plan.folder} onReport={() => setReport(true)}
+      {reviewing && plan && job.status === "done" && <MadeLine folder={plan.folder} onReport={() => setReport(true)}
         onShow={showAll} />}
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: Delete rip, what's left to check and what's next. */}
-      {reviewing && <Review job={job} plan={plan} editor={editor} bar={{
+      {reviewing && plan && <Review job={job} plan={plan} editor={editor} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
@@ -279,10 +212,10 @@ export function JobPage({ id }: { id: string }) {
         }} />}
 
       {/* Before the tracks are ID'd, once the recording's in, BeforeTracks has the bar; the review has its own. */}
-      {job.status !== "recording" && !reviewing && !toReview && !(before && job.status !== "new") && <ActionBar
+      {job.status !== "recording" && !reviewing && !(before && job.status !== "new") && <ActionBar
         left={<>
           {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
-          {active && job.stage === "analyse" && (
+          {shown === "iding" && (
             <Button variant="quiet" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
               {...help("Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
               Cancel
@@ -311,9 +244,6 @@ export function JobPage({ id }: { id: string }) {
           {stopped && !before && (
             <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
           )}
-          {job.status === "review" && (
-            <Button variant="primary" onClick={make} busy={busy === "render"}>{`Make ${files}`}</Button>
-          )}
           {job.status === "done" && <>
             <Button variant="quiet" onClick={() => setReport(true)}>View report</Button>
             {/* (With something unchecked, it's in the note that says so.) */}
@@ -327,21 +257,14 @@ export function JobPage({ id }: { id: string }) {
   );
 }
 
-/** Whether the rip's events are streaming in: while it runs, or records. */
-function streaming(job: Job) {
-  return ACTIVE.includes(job.status) || job.status === "recording";
-}
-
 // --- the files ------------------------------------------------------------------------------------
 
-/** Over the review of a finished rip: a quiet line that its files were made, and the report of how. It checks
- * nothing: once made, the files are the person's, to rename, move or delete. */
 /** A rip whose recording isn't where it was: says so, and where it was. In the Mac app, “Locate…” finds it
  * where it's gone (the same recording, by its checksum); a browser can't hand over a file's path, so there it can
  * only be put back. */
 function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => void }) {
   const recording = job.recording ?? "";
-  const folder = recording.slice(0, recording.lastIndexOf("/")) || "/";
+  const folder = folderOf(recording);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function locate() {
@@ -383,7 +306,8 @@ function NotAllowed({ sentence }: { sentence: string }) {
 
 /** Over the review of a rip whose files are made: "✓ Made · Music › Leadertape › … · [ View report ]". The folder
  * is the one the files went in (with several releases, the one their folders share); pressing it shows it in the
- * Finder, with the rip's files in it selected (or its releases' folders). */
+ * Finder, with the rip's files in it selected (or its releases' folders). It checks nothing: once made, the files are
+ * the person's, to rename, move or delete. */
 function MadeLine({ folder, onShow, onReport }: { folder: string; onShow: () => void; onReport: () => void }) {
   return (
     <p className="mb-4 flex min-w-0 items-center gap-x-3 text-sm text-mute">

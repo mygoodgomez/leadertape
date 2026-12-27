@@ -18,10 +18,6 @@ const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }
   { value: "alac", label: FORMAT_NAMES.alac, lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
   { value: "mp3", label: FORMAT_NAMES.mp3, lossless: false, hint: "Plays everywhere. At most 48 kHz." },
 ];
-/** A format's name for people: "AIFF". */
-export function formatName(format: Format) {
-  return FORMAT_NAMES[format];
-}
 
 /** A rip's output, at the foot of its review's inspector, level with the action bar: one line that says what's made, with
  * a small square when that isn't what new rips get. Pressed, its fields come up over the cleanup, and Escape or another

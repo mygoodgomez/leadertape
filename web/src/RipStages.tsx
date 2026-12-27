@@ -14,14 +14,6 @@ import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
 import { Button, Callout, cx, help, Icon, Note, Section, Warn } from "./ui";
 
-const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
-
-/** Whether the rip's tracks are still to be found (Find tracks didn't finish, or hasn't started): its tracklist
- * can change, and this page shows the stage it's at. */
-export function beforeTracks(job: Job): boolean {
-  return BEFORE_TRACKS.includes(job.status) || (STOPPED.includes(job.status) && job.stage === "analyse");
-}
-
 /** The bar across the top of every page of a rip: whose it is, one quiet `fact` about it as it is now, and how far along
  * it is, with a tick on each step that's done and a square on the one it's on (steps.ts). With the page too narrow for
  * all of that, a step that's done keeps its tick and leaves its words to a screen reader, so the name has room. */

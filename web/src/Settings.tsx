@@ -12,7 +12,7 @@ import { LEVEL_NAMES, takesOut } from "./levels";
 import { useLiveCheck } from "./listening";
 import { Names } from "./NameFields";
 import { allOn, isOn, NOTICES, switchAll, switchOne } from "./notifications";
-import { LEVEL_OPTIONS, OutputFields, levelOf, type LevelChoice } from "./Output";
+import { LEVEL_OPTIONS, levelOf, OutputFields, type LevelChoice } from "./Output";
 import { useInputs } from "./Record";
 import { CheckLine, InputPicker, Meters, MonitorButton } from "./RecordParts";
 import { Select } from "./Select";

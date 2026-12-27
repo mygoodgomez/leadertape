@@ -2,7 +2,7 @@
 // and the day themselves are written the way the Mac is set, so only what doesn't hang on that is looked for.
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { daysAgo, duration, fileName, homePath, num, pathParts, pathText, signed, size, when } from "./format";
+import { clock, daysAgo, duration, fileName, folderOf, homePath, num, pathParts, pathText, signed, size, when } from "./format";
 
 test.each([
   [0, "0:00"],
@@ -88,6 +88,16 @@ test("a path is typed from the home folder or whole", () => {
   expect(homePath("/Users/kimberly/Music", "/Users/kim")).toBe("/Users/kimberly/Music");
   expect(homePath("/Volumes/Records", "/Users/kim")).toBe("/Volumes/Records");
   expect(homePath("/Users/kim/Music", null)).toBe("/Users/kim/Music");
+});
+
+test("a place in the recording is its minutes and seconds, cut and not rounded, or with their tenths and hundredths", () => {
+  expect([clock(0), clock(59.9), clock(754.2), clock(3661)]).toEqual(["0:00", "0:59", "12:34", "61:01"]);
+  expect([clock(65.25, 1), clock(5, 2)]).toEqual(["1:05.3", "0:05.00"]);
+});
+
+test("a file's folder is what's before its name", () => {
+  expect(folderOf("/Users/kim/Music/Side A.wav")).toBe("/Users/kim/Music");
+  expect([folderOf("/Side A.wav"), folderOf("")]).toEqual(["/", "/"]);
 });
 
 test("a file's name is the last part of its path", () => {

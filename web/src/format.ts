@@ -30,6 +30,11 @@ export function fileName(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+/** The folder a path is in: "/Users/…/Raw Recordings". */
+export function folderOf(path: string): string {
+  return path.slice(0, path.lastIndexOf("/")) || "/";
+}
+
 /** A path as `pathText` writes it, in two: the folders on the way, with a "›" after them, and the last part. */
 export function pathParts(path: string, home: string | null = host.home): [string, string] {
   const parts = pathText(path, home).split(" › ");

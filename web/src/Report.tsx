@@ -8,7 +8,8 @@ import { num, signed } from "./format";
 import { Modal, Part } from "./Modal";
 import { reportMade, reportTitle } from "./reportHead";
 import { api, problem, type Report, type ReportCleanup, type ReportRelease, type ReportTrack } from "./api";
-import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathLine, Spinner, Tip, VsRelease, Warn } from "./ui";
+import { wellOff } from "./tracks";
+import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathLine, Spinner, Tip, Warn } from "./ui";
 
 /** The report, over the page. */
 export function ReportModal({ jobId, open, onClose }: { jobId: string; open: boolean; onClose: () => void }) {
@@ -252,4 +253,10 @@ function Cleanup({ cleanup: c, tracks }: { cleanup: ReportCleanup; tracks: Repor
       )}
     </div>
   );
+}
+
+/** A track's length against the release's: in orange when it's far enough off to be worth a look. */
+function VsRelease({ diff }: { diff: number | null }) {
+  if (diff === null) return <span className="text-mute">unknown</span>;
+  return <span className={cx("tabular", wellOff(diff) ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }
