@@ -10,6 +10,7 @@ from urllib.parse import quote
 import numpy as np
 import pytest
 
+from leadertape import LeadertapeError
 from leadertape.sound import audio
 
 from api_client import TRACKLIST, start, wait
@@ -712,3 +713,23 @@ def test_the_same_title_on_two_releases_is_two_files(client, monkeypatch, tmp_pa
     there = client.post(f"/api/jobs/{job_id}/render").json()
     assert there["path"] == str(tmp_path / "out") and there["files"][:2] == [
         "TEST Artist - TEST EP/TEST Artist - Same.mp3", "TEST Artist - TEST LP/TEST Artist - Same.mp3"]
+
+
+@pytest.mark.parametrize("error", [
+    OSError(28, "No space left on device", "First.mp3"),
+    LeadertapeError("ffmpeg failed: av_interleaved_write_frame(): No space left on device\nError writing trailer"),
+])
+def test_a_full_disk_is_said_as_one(client, monkeypatch, error):
+    """A make the disk filled up under says that, whether it was Leadertape writing or ffmpeg; what either said is in the
+    rip's log."""
+    from leadertape.rip import encoding
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+
+    def full(*a, **k):
+        raise error
+    monkeypatch.setattr(encoding, "encode_track", full)
+    client.post(f"/api/jobs/{job_id}/render")
+    assert wait(client, job_id, ("done", "failed"))["error"] == "the disk filled up"
+    with client.stream("GET", f"/api/jobs/{job_id}/events") as r:
+        assert "No space left on device" in "".join(r.iter_text())

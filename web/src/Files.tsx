@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { unchecked, uncheckedText } from "./checks";
-import { doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
+import { failedWords, doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
 import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
 import { flourish, pickFlourish } from "./Paper";
@@ -151,7 +151,6 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
   const aside = stopped ? undefined : queued ? "waiting" : job.status === "failed" ? `stopped at ${count} of ${n}` : `${count} of ${n}`;
   const started = lastRun(events).length < events.length ? events.filter((e) => e.kind === "stage").at(-1)!.at : null;
   const left = running && started ? timeLeft(job.overall, doneBefore(plan.tracks, events), Date.now() / 1000 - started) : null;
-  const firstWaiting = rows.findIndex((r) => r.state === "waiting");
   return (
     <Section title={stopped ? "Files" : "Making files"} aside={aside} className="mt-5" bodyClassName="">
       {!stopped && (
@@ -167,12 +166,11 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
         </div>
       )}
       <ol className="px-[18px] py-1">
-        {rows.map((r, i) => {
+        {rows.map((r) => {
           const t = r.track;
           const detail = r.state === "made" ? madeLine(t.length_text, r.made)
-            : r.state === "current" ? (job.step === "clean" ? cleaning(plan) : `making the ${plan.files_word === "files" ? "files" : "file"}`)
-            : job.status === "failed" && i === firstWaiting ? "stopped here" : "";
-          const not = stopped && r.state !== "made";
+            : r.state === "current" ? (job.step === "clean" ? cleaning(plan) : `making the ${plan.files_word === "files" ? "files" : "file"}`) : "";
+          const not = (stopped || job.status === "failed") && r.state !== "made";
           return (
             <li key={t.index} className="flex min-h-[38px] items-center gap-3 border-b border-line py-1 text-sm last:border-b-0">
               <RowMark state={r.state} />
@@ -220,8 +218,9 @@ function TrackBar({ job }: { job: Job }) {
 }
 
 /** What happened to a make (or an ID'ing) that didn't finish, above where it got to: a callout when it failed, a plain
- * notice of what's kept when the person stopped it, a quiet note when Leadertape was quit. `rows`: the make's. */
-export function StoppedNote({ job, rows = [] }: { job: Job; rows?: Row[] }) {
+ * notice of what's kept when the person stopped it, a quiet note when Leadertape was quit. `rows`: the make's;
+ * `kept`: how many of them going on needn't make again. */
+export function StoppedNote({ job, rows = [], kept = 0 }: { job: Job; rows?: Row[]; kept?: number }) {
   const render = job.stage === "render";
   const total = rows.length, done = rows.filter((r) => r.state === "made"), made = done.length;
   if (render && job.status === "cancelled") {
@@ -229,13 +228,8 @@ export function StoppedNote({ job, rows = [] }: { job: Job; rows?: Row[] }) {
     return <Callout kind="plain" title={title}>{words}</Callout>;
   }
   if (job.status === "failed") {
-    return (
-      <Callout kind="failed" title={`${render ? "Making the files" : "ID'ing tracks"} failed: ${job.error ?? "something went wrong"}`}>
-        <p>{render && made
-          ? `${made} of ${total} were finished. “Try again” uses whatever was already worked out, so it's quicker.`
-          : "Nothing was written. “Try again” uses whatever was already worked out, so it's quicker."}</p>
-      </Callout>
-    );
+    const [title, words] = failedWords(job, made, kept, total);
+    return <Callout kind="failed" title={title}><p>{words}</p></Callout>;
   }
   const [lead, rest] = job.status === "interrupted"
     ? render

@@ -1181,7 +1181,10 @@ class JobManager:
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
             self._drop_part_written(job.id, tracks)
             said = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
-            if said:
+            if folders.filled_up(e):                          # (what it was writing is in the log)
+                self.update(job.id, status="failed", error="the disk filled up")
+                sink(events.Event("error", str(e)))
+            elif said:
                 self.update(job.id, status="failed", error=str(said))
                 sink(events.Event("error", str(said)))
             else:
