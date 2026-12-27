@@ -86,7 +86,8 @@ def in_settings(kind: str, name: str, at: str = "") -> str:
     """The one Settings › Notifications shows as an example of `kind` (notifications.ts), about the rip `name`."""
     ts = (Path(__file__).parents[1] / "web" / "src" / "notifications.ts").read_text()
     says = re.search(rf'kind: "{kind}",.*?says: "([^"]+)"', ts, re.DOTALL)[1]
-    return re.sub(r"\b\d\d:\d\d\b", at, re.sub(r"Halden Ross – Night Shift EP|Pale Circuit – Chalk Lines", name, says))
+    # (Its time first: a rip with no release is named after one, "Today, 10:02 AM".)
+    return re.sub(r"Halden Ross – Night Shift EP|Pale Circuit – Chalk Lines", name, re.sub(r"\b\d\d:\d\d\b", at, says))
 
 
 # --- rips -------------------------------------------------------------------------------------------
