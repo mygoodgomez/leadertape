@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from api_client import with_faults
 from e2e import analysed, live_jobs, pick, resize, shoot, two_lines
 
 
@@ -302,3 +303,44 @@ def test_the_cleanup_box_at_every_width_in_the_browser(server, page):
         assert cleanup.bounding_box()["height"] == tall[width] == tall[widths[0]], width
         assert eq_at() == eq_y[width], width
     page.set_viewport_size({"width": 1200, "height": 900})
+
+
+def test_fixing_a_fault_of_the_setup_in_the_browser(server, page):
+    """A channel that was found upside down can be fixed from its check, beside Dismiss. Nothing is until then. The check
+    goes, and Cleanup has it switched on, with something to hear on Cleaned and Removed; switched off, the check's back.
+    It's one step of undo. A recording with nothing wrong has no such row."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    expect(page.locator("#cleanup")).to_contain_text("Turntable speed")
+    expect(page.get_by_role("switch", name=re.compile("channel"))).to_have_count(0)
+    with_faults(live_jobs(server), plan_url.split("/")[-2])
+    page.reload()
+    on = lambda: {f["kind"]: f["on"] for f in page.request.get(plan_url).json()["settings"]["fixes"]}      # noqa: E731
+    checks = page.get_by_role("list", name="To check about the recording").get_by_role("listitem")
+    upside_down = checks.filter(has_text="wired the wrong way round")
+    flipped = page.get_by_role("switch", name="Right channel flipped")
+    louder = page.get_by_role("switch", name="Left channel +1.8 dB")
+    expect(upside_down.get_by_role("button")).to_have_text(["[Fix]", "[Dismiss]"])
+    expect(flipped).to_have_attribute("aria-checked", "false")
+    expect(louder).to_have_attribute("aria-checked", "false")
+    removed = page.get_by_role("radiogroup", name="What to hear").get_by_role("radio", name="Removed")
+    removed.click()
+    expect(page.get_by_text("It's off.")).to_be_visible()
+    shoot(page, "2d-review-a-fault")
+    upside_down.get_by_role("button", name="Fix").click()
+    expect(upside_down).to_have_count(0, timeout=10_000)
+    expect(flipped).to_have_attribute("aria-checked", "true")
+    expect(louder).to_have_attribute("aria-checked", "false")
+    assert on() == {"balance": False, "polarity": True}
+    expect(page.get_by_text("It's off.")).to_have_count(0)
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=30_000)
+    page.keyboard.press("Space")
+    shoot(page, "2e-review-a-fault-fixed")
+    flipped.click()
+    expect(upside_down).to_be_visible(timeout=10_000)
+    page.keyboard.press("Meta+z")
+    expect(upside_down).to_have_count(0, timeout=10_000)
+    page.keyboard.press("Meta+z")
+    expect(upside_down).to_be_visible(timeout=10_000)
+    assert on() == {"balance": False, "polarity": False}

@@ -12,22 +12,26 @@ from ..capture import rig
 from ..catalogs import metadata
 from ..events import log
 from ..sound import audio, levels, speed, wow
+from ..sound.cleanup import clean, hum
+from ..sound.sound_types import Fault
 from .plan import WRONG, Item, Options, Report
 
 
-def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
-                     report: Report) -> None:
+def recording_checks(src: Path, lv: levels.Levels, info: dict, analysis: Path, items: list[Item], opts: Options,
+                     report: Report, turned: bool = False) -> list[Fault]:
     """What the recording says about how it was made, to put right before ripping more: the level it was
     recorded at (`levels`: clipped tracks, too quiet) and the turntable and what recorded it (`rig`: hum, the
     wrong speed, the channels, dropouts), from its level scan (`lv`) and analysis copy. Only the tracks' music
-    counts for most of it: a needle drop that clips, or the silence of a side change, says nothing about the music."""
+    counts for most of it: a needle drop that clips, or the silence of a side change, says nothing about the music.
+    `turned`: one of its channels is upside down, and turned back in the analysis copy. Returns those of the faults found
+    that can be fixed in the files, measured on the recording (`src`) for that."""
     off = opts.start
     spans = [(off + it.segment.music_start, off + it.segment.music_end) for it in items]
     loudest = max((p for a, b in spans if (p := lv.music_peak_db(a, b)) is not None), default=None)
 
-    speed = rig.speed_mismatch(items)
-    if speed:
-        report.warn(rig.speed_warning(speed), "speed", about=WRONG)
+    wrong = rig.speed_mismatch(items)
+    if wrong:
+        report.warn(rig.speed_warning(wrong), "speed", about=WRONG)
     clipped = 0
     for it in items:
         seg = it.segment
@@ -43,15 +47,36 @@ def recording_checks(lv: levels.Levels, info: dict, analysis: Path, items: list[
         report.warn(quiet, "quiet")
     x = np.load(analysis)
     edges = [0.0] + [t for it in items for t in (it.segment.music_start, it.segment.music_end)] + [len(x) / audio.ANALYSIS_SR]
-    hum = rig.hum(x, list(zip(edges[::2], edges[1::2])), loudest)
+    gaps = list(zip(edges[::2], edges[1::2]))
+    found = rig.hum(x, gaps, loudest)
+    if found is None and turned:         # (hum that's the same in both channels cancels in the copy with one turned)
+        found = rig.hum(audio.decode_mono(src, opts.start), gaps, loudest)
     del x
-    if hum:
-        report.warn(rig.hum_warning(hum), "hum")
-    for about, text in rig.channel_warnings(lv, spans).items():
-        report.warn(text, "channels", about=about)
+    faults = []
+    if found:
+        report.warn(rig.hum_warning(found), "hum")
+        mains, harmonics, under = found
+        if heard := hum_heard(src, info, [(off + a, off + b) for a, b in gaps], mains, harmonics):
+            faults.append(Fault("hum", None, round(under, 1), mains, harmonics, heard))
+    for f in rig.channel_faults(lv, spans, turned if info["channels"] == 2 else None):
+        report.warn(rig.channel_warning(f), "channels", about=f.kind)
+        if info["channels"] == 2:        # (of more, which are left and right isn't known)
+            faults.append(f)
     if loudest is not None:
         log(f"  The loudest track peaks at about {loudest:.0f} dBFS; "
             + (f"{clipped} clipped." if clipped else "none is clipped."))
+    return faults
+
+
+def hum_heard(src: Path, info: dict, gaps: list[tuple[float, float]], mains: float, harmonics: list[float]
+              ) -> list[hum.HumAt]:
+    """How loud each of the hum's harmonics is between the tracks (`gaps`, s, recording), read at the recording's own
+    rate: what the fix goes by."""
+    out = []
+    for a, b in hum.stretches(gaps):
+        events.checkpoint()
+        out.append(hum.measure(clean.read_segment(src, a, b, info), info["sample_rate"], mains, harmonics, (a + b) / 2))
+    return out
 
 
 SIDE_GAP = 8.0       # (s) with no sides given, a gap this long between tracks' music is the record turned over
@@ -121,7 +146,7 @@ GROOVE_MOST = 60.0    # (s) the last this many seconds of a run-out, at most, ar
 
 
 def speed_checks(src: Path, info: dict, analysis: Path, sides: list[tuple[wow.Side, list[Item]]], opts: Options,
-                 report: Report) -> list[speed.SpeedReading | None]:
+                 report: Report, turned: bool = False) -> list[speed.SpeedReading | None]:
     """The turntable's speed (speed.py), from the locked groove after each side's last track: found on the analysis
     copy (`speed.run_out`), read from the recording at its own rate (None: no reading). In Notes whenever there's a
     reading, and in Things to check when it's off by enough to correct. Nothing about a side with no locked groove.
@@ -146,7 +171,7 @@ def speed_checks(src: Path, info: dict, analysis: Path, sides: list[tuple[wow.Si
         if found is None:
             continue
         a, b = opts.start + lo + found[0], opts.start + lo + found[1] + 0.5
-        y = audio.decode_mono(src, a, b - a, sr=sr)
+        y = audio.decode_mono(src, a, b - a, sr=sr, turned=turned)
         y = y[:speed.groove_end(y, sr)]
         if len(y) > GROOVE_MOST * sr:
             a, y = a + (len(y) - int(GROOVE_MOST * sr)) / sr, y[-int(GROOVE_MOST * sr):]

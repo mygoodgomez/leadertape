@@ -3,7 +3,7 @@ import type { PlanCheck, PlanRelease, PlanTrack } from "./api";
 import { dismissWord, edgeOf, inShort, placeChecks, said, toCheckText, unchecked, uncheckedText } from "./checks";
 
 const check = (c: Partial<PlanCheck>): PlanCheck =>
-  ({ id: "x", text: "Something.", kind: "other", track: null, at: null, release: null, about: "", ...c });
+  ({ id: "x", text: "Something.", kind: "other", track: null, at: null, release: null, about: "", fix: null, ...c });
 const track = (index: number, t: Partial<PlanTrack> = {}): PlanTrack =>
   ({ index, title: `T${index + 1}`, starts_at: index * 100, ends_at: index * 100 + 90, make: true, split_after: null, ...t }) as PlanTrack;
 const release = (id: string) => ({ id }) as PlanRelease;

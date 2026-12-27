@@ -51,12 +51,25 @@ export function cleanupNow(plan: Plan): CleanSettings {
 
 /** The edit that undoes one from the cleanup box: each thing it sets, as it is now. */
 export function asItWas(plan: Plan, body: PlanEdit): PlanEdit {
-  const { loud, output, wow, speed } = plan.settings;
+  const { loud, output, wow, speed, fixes } = plan.settings;
   return {
     ...("cleanup" in body && { cleanup: cleanupNow(plan) }),
     ...("loud" in body && { loud: loud && { target_lufs: loud.target_lufs, max_gr_db: loud.max_gr_db } }),
     ...("output" in body && { output }),
     ...("wow" in body && { wow: wow.on }),
     ...("speed" in body && { speed: speed.on }),
+    ...(body.fix && { fix: Object.fromEntries(fixes.filter((f) => f.kind in body.fix!).map((f) => [f.kind, f.on])) }),
   };
+}
+
+/** Whether any fault of the setup (hum, a channel upside down…) is being fixed in the files. */
+export function fixing(plan: Plan): boolean {
+  return plan.settings.fixes.some((f) => f.on);
+}
+
+/** Whether Cleaned or Removed is anything but the recording as it is (or silence): with nothing to clean or fix there's
+ * nothing removed, and with no EQ or wow correction either, nothing but the original to hear. */
+export function differs(plan: Plan, variant: "cleaned" | "removed"): boolean {
+  const { clean, eq, wow } = plan.settings;
+  return !!clean || fixing(plan) || (variant === "cleaned" && (!!eq || wow.on));
 }

@@ -12,10 +12,12 @@ from .plan import Item, Options, Report
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
-                 report: Report, tags: tagging.Tags, warp: wow.TimeMap | None = None, source_at: float = 0.0) -> np.ndarray | None:
+                 report: Report, tags: tagging.Tags, warp: wow.TimeMap | None = None, source_at: float = 0.0,
+                 fixed: bool = False, turned: bool = False) -> np.ndarray | None:
     """Make one track's files (`it.files`, a path per format), tagged. With a time map (`warp`: the turntable's
     speed, its side's wow or both, being corrected), the track is first resampled through it, `source` starting
-    `source_at` s into the recording.
+    `source_at` s into the recording. `fixed`: a fault of the setup is fixed in it; `turned`: its right channel is still
+    upside down.
     Its gain is worked out once, after the EQ (if set), to the level asked for: a peak at −1 dBFS; as recorded; or
     towards a loudness target, through a limiter if needed, which renders the limited track to `scratch`. Each
     format is encoded from the track, or that render, with the gain and the fades. An MP3's true peak is checked,
@@ -34,7 +36,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
             length = wow.render(source, source_at, source_at + start, source_at + end, warp, warped, info)
         source, start, end = warped, 0.0, length
         if warp.wow is not None:
-            heard = audio.decode_mono(warped)
+            heard = audio.decode_mono(warped, turned=turned)
     if opts.eq:
         # The EQ comes first, so the loudness and the limiter see the track as it will sound.
         eq_file = scratch.with_name(f"{scratch.stem}-eq.wav")
@@ -52,7 +54,7 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     elif spec.level == "as-recorded":
         # No gain, unless the EQ, the cleanup or a recording in floating point has it over full scale: then
         # only as much as brings it back.
-        why = " and ".join(name for name, on in (("EQ", opts.eq), ("cleanup", it.cleaned)) if on)
+        why = " and ".join(name for name, on in (("EQ", opts.eq), ("cleanup", it.cleaned), ("fix", fixed)) if on)
         peak = audio.peak_db(source, start, end) if why or not audio.fixed_point(info) else 0.0
         it.gain = audio.AS_RECORDED_MAX_DB - peak if peak > 0.0 else 0.0
         if it.gain:

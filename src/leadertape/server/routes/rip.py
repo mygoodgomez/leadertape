@@ -207,6 +207,8 @@ def add(app: FastAPI, shared: Shared) -> None:
                 plan.set_wow(body.wow)
             if body.speed is not None:
                 plan.set_speed(body.speed)
+            for kind, on in body.fix.items():
+                plan.set_fix(kind, on)
             if body.output is not None:
                 plan.set_output(body.output.spec())
             for key, name in body.covers.items():

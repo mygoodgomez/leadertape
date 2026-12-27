@@ -91,14 +91,19 @@ def probe(path: Path) -> dict:
             "codec": info.get("codec_name", "")}
 
 
-def decode_mono(path: Path, start: float = 0.0, duration: float | None = None, sr: int = ANALYSIS_SR) -> "np.ndarray":
-    """Mono float32 at `sr` (ANALYSIS_SR unless asked), from `start` seconds on."""
+def decode_mono(path: Path, start: float = 0.0, duration: float | None = None, sr: int = ANALYSIS_SR,
+                turned: bool = False) -> "np.ndarray":
+    """Mono float32 at `sr` (ANALYSIS_SR unless asked), from `start` seconds on: both channels added together. `turned`:
+    with the right one turned upside down, for a recording with one wired the wrong way round, whose bass would cancel."""
     import numpy as np          # (here alone: the rest of this is ffmpeg's, and is used without it)
 
     args = ["-v", "error", "-ss", f"{start:.3f}"]
     if duration is not None:
         args += ["-t", f"{duration:.3f}"]
-    args += ["-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
+    args += ["-i", str(path)]
+    if turned:
+        args += ["-af", "aformat=sample_fmts=flt,pan=mono|c0=0.70710678*c0-0.70710678*c1"]    # (as loud as -ac 1 has them)
+    args += ["-ac", "1", "-ar", str(sr), "-f", "f32le", "-"]
     try:
         proc = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", *args], capture_output=True)
     except FileNotFoundError as e:

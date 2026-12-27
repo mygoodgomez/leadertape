@@ -71,19 +71,20 @@ def save_array(path: Path, x: np.ndarray) -> None:
 
 
 def analysis_copy(src: Path, cache: Path, start: float, refresh: bool = False,
-                  peaks_only: bool = False) -> tuple[np.ndarray | None, Path, Path]:
+                  peaks_only: bool = False, turned: bool = False) -> tuple[np.ndarray | None, Path, Path]:
     """The recording's analysis copy (mono, ANALYSIS_SR, from `start`) and its waveform's peaks, made from it,
     kept in its `cache`: (the copy, its file, the peaks' file). Made once, one at a time, so the waveform asked
     for before Find tracks is the one Find tracks keeps, and isn't made twice. `peaks_only`: the copy isn't
-    wanted (None), only the peaks' file, made if it isn't there."""
-    env_path, peaks_file = paths.analysis_files(cache, start)
+    wanted (None), only the peaks' file, made if it isn't there. `turned`: with the right channel turned upside down,
+    for a recording with one wired the wrong way round."""
+    env_path, peaks_file = paths.analysis_files(cache, start, turned)
     with one_at_a_time(env_path):
         if peaks_only and peaks_file.exists() and not refresh:
             return None, env_path, peaks_file
         if env_path.exists() and not refresh:
             x = np.load(env_path)
         else:
-            x = audio.decode_mono(src, start=start)
+            x = audio.decode_mono(src, start=start, turned=turned)
             save_array(env_path, x)
         if not peaks_file.exists() or refresh:
             save_array(peaks_file, waveform_peaks(x))

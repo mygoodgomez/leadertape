@@ -3,7 +3,7 @@
 // opened in the table.
 
 import { useEffect, useState } from "react";
-import { api, type CleanSettings, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
+import { api, type CleanSettings, type Fix, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
 import { LEVEL_NAMES, atLevel, cleanupNow, levelNow, levelText } from "./levels";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
 import { Icon, Group, NumberField, Segmented, Select, Spinner, Switch, Tip, cx, help } from "./ui";
@@ -30,7 +30,7 @@ const HISS = ["off", "4", "6", "8", "10"] as const;
  * (the original is the same, however many are marked). */
 export function cleanupKey(plan: Plan, variant: Variant = "cleaned") {
   return JSON.stringify([plan.settings.clean, plan.settings.loud, plan.settings.output.level,
-    ...(variant === "original" ? [] : [plan.settings.wow.on, plan.settings.speed.on,
+    ...(variant === "original" ? [] : [plan.settings.wow.on, plan.settings.speed.on, plan.settings.fixes,
       plan.marks.map((m) => [m.found, m.track])])]);
 }
 
@@ -59,6 +59,18 @@ function wowTip(sides: string[]) {
   return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
 }
 
+/** What fixing each fault of the setup does to the files, said by its switch and its Fix button. */
+export const FIX_TIPS: Record<Fix, string> = {
+  hum: "Takes the hum out of every track: only the tones found between the tracks, and never much more than they are there, "
+    + "so the kick and bass stay as they were. Under loud music, which covers it, it's left alone. Listen with Removed: "
+    + "you should hear a hum, and no bass line.",
+  balance: "Turns up the channel that's quieter on every track, by as much as it is. Right for two input gains that were "
+    + "set differently, and close for a cartridge, which can be further out at some pitches than others.",
+  polarity: "Turns one channel over on every track, so the two are the same way up again and the bass is back. Nothing else "
+    + "about the sound changes.",
+  silent: "Uses the channel that was recorded on both sides, so every track is mono.",
+};
+
 /** Whether track `index` gets cleaned (when there's any cleanup). */
 export function cleansTrack(plan: Plan, index: number) {
   const tracks = plan.settings.clean?.tracks;
@@ -83,7 +95,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
   const current = cleanupNow(plan);
   const loud = plan.settings.loud;
   const set = (change: Partial<CleanSettings>) => onEdit({ cleanup: { ...current, ...change } });
-  const { wow, speed, levels } = plan.settings;
+  const { wow, speed, fixes, levels } = plan.settings;
   const at = levelNow(current, levels);
   const level = levelOf(loud, plan.settings.output);
   // Switched on, loudness starts from the defaults in Settings.
@@ -131,6 +143,12 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
         </label>
         {/* A switch for what was found to correct; with nothing to, a line that says so, ticked when it's good news. */}
         <div className="my-3! space-y-1.5 border-y border-line py-2.5">
+          {fixes.map((f) => (
+            <label key={f.kind} className={line}>
+              <Tip tip={FIX_TIPS[f.kind]}>{f.name}</Tip>
+              <Switch label={f.name} checked={f.on} onChange={(v) => onEdit({ fix: { [f.kind]: v } })} />
+            </label>
+          ))}
           {wow.sides.length ? (
             <label className={line}>
               <Tip tip={WOW_TIP}>Wow</Tip>

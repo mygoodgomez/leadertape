@@ -65,12 +65,15 @@ def check_mono_bass(hz: float | None) -> None:
 
 @dataclass
 class Stage:
-    step: str                           # declick | decrackle | derumble | mono_bass | dehiss
+    step: str                           # declick | decrackle | derumble | mono_bass | dehiss; or one of FAULTS, to fix
     engine: str                         # targeted (declick) | crackle | fir (derumble, mono bass) | hiss (dehiss) |
-                                        # ffmpeg (dehiss with no stretch of groove noise to learn from)
+                                        # ffmpeg (dehiss with no stretch of groove noise to learn from) | channels |
+                                        # hum (the fixes)
     params: dict = field(default_factory=dict)
 
     def describe(self) -> str:
+        if self.step in FAULTS:
+            return f"{fix_said(self.step, self.params)} (Leadertape)"
         p = ", ".join(f"{k} {v}" for k, v in self.params.items())
         engine = "ffmpeg" if self.engine == "ffmpeg" else "Leadertape"
         return f"{self.step.replace('_', ' ')} ({engine}{': ' + p if p else ''})"
@@ -106,6 +109,82 @@ class TrackCleanStats:
     on_hits_pct: float      # share of those bursts that sit on a drum hit (rough)
     hf_change_db: float     # change in 8–16 kHz energy
     lf_change_db: float     # change in 40–60 Hz energy
+
+
+# --- a fault of the setup, fixed ----------------------------------------------------------------------------
+
+FAULTS = ("silent", "balance", "polarity", "hum")      # in the order they're fixed: the channels, then the hum
+SIDES = ("left", "right")
+
+
+@dataclass
+class HumAt:
+    """A hum as it is in one stretch between the tracks."""
+    at: float                           # its middle (s, recording)
+    hz: float                           # the mains frequency there: 49.98
+    levels: list[list[float]]           # in each channel, each harmonic's level (its peak, full scale 1)
+
+
+@dataclass
+class Fault:
+    """A fault of the turntable or what recorded it that's the same for the whole recording, measured so that it can be
+    fixed in the files. Fixed or not, recording again is better."""
+    kind: str                           # one of FAULTS
+    channel: int | None = None          # which one it's in (0 the left, 1 the right). Which of two channels is upside
+    #                                     down can't be told, and sounds the same: the right one's turned
+    db: float = 0.0                     # how much quieter that channel is than the other; or how far the hum is under
+    #                                     the music's peaks
+    mains: float | None = None          # a hum's: 50 or 60 Hz...
+    harmonics: list[float] = field(default_factory=list)     # ...the harmonics of it that were found (Hz)...
+    heard: list[HumAt] = field(default_factory=list)         # ...and how loud each is, between the tracks
+
+    @property
+    def params(self) -> dict:
+        """What its fix goes by."""
+        if self.kind == "hum":
+            return {"mains": self.mains, "harmonics": self.harmonics,
+                    "heard": [[h.at, h.hz, h.levels] for h in self.heard]}
+        return {"channel": self.channel, "db": self.db} if self.kind == "balance" else {"channel": self.channel}
+
+    @property
+    def fix(self) -> str:
+        """Its fix, as Cleanup's row says it."""
+        said = fix_said(self.kind, self.params)
+        return said[0].upper() + said[1:]
+
+
+def fix_said(kind: str, params: dict) -> str:
+    if kind == "hum":
+        return "hum"
+    channel = params["channel"]
+    if kind == "silent":
+        return f"{SIDES[1 - channel]} channel on both sides"
+    return f"{SIDES[channel]} channel " + (f"+{params['db']:.1f} dB" if kind == "balance" else "flipped")
+
+
+def fix_stages(faults: list[Fault], fixes: set[str]) -> list[Stage]:
+    """The stages that fix the faults in `fixes`, in order. They come before the cleanup's: mid and side mean nothing
+    with a channel upside down, and the hum would be part of the noise dehiss learns."""
+    on = sorted((f for f in faults if f.kind in fixes), key=lambda f: FAULTS.index(f.kind))
+    stages = [Stage(f.kind, "hum" if f.kind == "hum" else "channels", f.params) for f in on]
+    channels = [s for s in stages if s.engine == "channels"]
+    for s in stages:
+        if s.engine == "hum" and channels and len(s.params["heard"][0][2]) == 2:    # as loud as the channels make it
+            s.params = {**s.params, "heard": [[at, hz, [[abs(gain) * level for level in levels[of]]
+                                                        for of, gain in mixed(channels)]]
+                                              for at, hz, levels in s.params["heard"]]}
+    return stages
+
+
+def mixed(stages: list[Stage]) -> list[tuple[int, float]]:
+    """What the left and the right are made of, by the stages that fix the channels: which channel, times what."""
+    made = [(0, 1.0), (1, 1.0)]
+    for s in stages:
+        c = s.params["channel"]
+        of, gain = made[c]
+        made[c] = (made[1 - c] if s.step == "silent" else
+                   (of, -gain) if s.step == "polarity" else (of, gain * 10 ** (s.params["db"] / 20)))
+    return made
 
 
 # --- the EQ -------------------------------------------------------------------------------------------------

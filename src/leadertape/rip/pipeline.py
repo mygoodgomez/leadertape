@@ -16,10 +16,12 @@ import numpy as np
 
 from .. import LeadertapeError, events, inputs, paths
 from ..catalogs.services import Services  # noqa: F401  (Options is part of this module's API)
+from ..capture import rig
 from ..events import log
 from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
+from ..sound.sound_types import SIDES, Stage
 from . import archive, art, checking, encoding, output, recorded, recording_cache, release_info, tagging
 from .finished import Finished, Kept
 from .plan import ALL_LEFT_OUT, MADE, Item, Options, Plan, Recording, Report, Side, cut_off
@@ -71,6 +73,11 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     # 2. Analysis copy
     log("Analysing the recording…", step="analyse")
     x, env_path, _ = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh)
+    turned = info["channels"] == 2 and rig.upside_down(scanning.result(), opts.start)
+    if turned:
+        # The bass, which a record has in the middle, cancels in that copy, and the tracks are found in it.
+        log("  One channel is upside down: it's turned back to find the tracks.")
+        x, env_path, _ = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh, turned=True)
     sound = track_edges.sound_db(x)      # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)    # and above the groove's rumble, for where fades end
     del x
@@ -97,10 +104,10 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         {"position": it.track.position if it.track else "", "title": it.title,
          "start": opts.start + seg.cut_start, "end": opts.start + seg.cut_end} for it, seg in zip(items, segments)])
     log("Checking the recording…", step="level")
-    checking.recording_checks(scanning.result(), info, env_path, items, opts, report)
+    faults = checking.recording_checks(src, scanning.result(), info, env_path, items, opts, report, turned)
     sides = checking.sides(items, opts.start)
     wows = checking.wow_checks(env_path, sides, releases, opts, report)
-    speeds = checking.speed_checks(src, info, env_path, sides, opts, report)
+    speeds = checking.speed_checks(src, info, env_path, sides, opts, report, turned)
 
     # 5. Unrecorded tracks
     unrecorded = []
@@ -118,7 +125,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         it.recording = checksum
     plan = Plan(recordings=[Recording.of(src, checksum, info, samples.result())], date=date, options=opts, items=items, found=releases,
                 report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
-                sides=plan_sides(sides, wows, speeds, checksum))
+                sides=plan_sides(sides, wows, speeds, checksum), faults=faults)
     if opts.fix_speed or opts.speed:
         plan.check_lengths()             # (they're said as the files come out)
     if opts.fix_wow and not plan.wow_sides():
@@ -195,7 +202,7 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
     that stopped had finished, which are as they'd be made now and aren't made again; and each one finished here is
     added to it."""
     opts, items, releases = plan.options, plan.items, plan.releases
-    src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
+    src, info, cache, stages, fixes = plan.recording, plan.info, plan.cache, plan.stages, plan.fix_stages
     cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
     spec = opts.output
     if not plan.making:
@@ -225,11 +232,16 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
         if art_files[key] is None:
             report.warn(f"No cover found for {rel.album}: choose one under Edit release info.", "art",
                         about="cover", release=key)
-    cleaner, failed = None, False
+    cleaner, fixer, failed = None, None, False
     marks = plan.marked()
     if stages or marks:
-        cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
+        cleaner = clean.Cleaner(src, cache, [*fixes, *stages], plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
+    if fixes:                    # (what a track that isn't cleaned gets, and what the cleanup's figures are against)
+        fixer = clean.Cleaner(src, cache, fixes, None, report.notes)
+        report.chain[:0] = said_fixed(plan, fixes)
+        if not cleaner:
+            log(f"Fixing each track before it's made: {fixer.describe()}")
     already = {pos: kept.tracks[it.id] for pos, it in enumerate(items, 1) if it.make and it.id in kept.tracks} if kept else {}
     progress = MakeProgress([it.segment.cut_end - it.segment.cut_start if it.make else 0.0 for it in items], set(already))
     corrected: dict[int, tuple[wow.WowReading, float, list[tuple[float, np.ndarray]]]] = {}  # side → its tracks as made
@@ -260,6 +272,11 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
         seg = it.segment
         start, end = opts.start + seg.cut_start, opts.start + seg.cut_end
         source, offset = src, 0.0          # the audio to make it from, and where that starts in the recording
+        fixed = None                       # the same with the faults fixed and nothing cleaned
+        if fixer:
+            log(f"Fixing “{title}”…", step="clean", track=pos)
+            with events.reporting(None):   # (quick, beside cleaning or making it)
+                source, offset = fixed = fixer.span(start, end, refresh=opts.refresh)
         if cleaner and not failed and (not opts.clean.tracks or pos in opts.clean.tracks):
             log(f"Cleaning “{title}”…", step="clean", track=pos)
             with progress.part("clean", pos, cleaned=True):
@@ -274,7 +291,7 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
                 if it.cleaned:
                     removed = (plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav"
                                if opts.keep_removed else None)
-                    it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset)
+                    it.clean_stats = clean.track_stats(src, source, start, end, info, removed, offset, fixed)
                     said = {**clean.stat_warnings(it.clean_stats), "hiss": clean.hiss_warning(cleaner.hiss)}
                     for about, w in said.items():
                         if w:
@@ -287,7 +304,10 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
         with progress.part("encode", pos, cleaned=it.cleaned):
             heard = encoding.encode_track(it, source, start - offset, end - offset, info, opts,
                                           cache / f"render-{pos:02d}.wav", report, tags, warp=warp,
-                                          source_at=offset)
+                                          source_at=offset, fixed=bool(fixer),
+                                          turned=plan.turned and "polarity" not in opts.fixes)
+        if fixed and it.cleaned:
+            fixed[0].unlink(missing_ok=True)       # (as big as the cleaned one, which a make tried again can use)
         if heard is not None:
             corrected.setdefault(id(warp.wow), (warp.wow, warp.speed, []))[2].append((start, heard))
         extra = f", {it.out_lufs:.1f} LUFS" if opts.loud else ""
@@ -303,7 +323,8 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
                     check=False)        # the file's there: a stop now still says so (the next track checks)
     if cleaner:
         cleaner.note_clicks()
-        cleaner.forget()
+    if cleaner or fixer:
+        (cleaner or fixer).forget()
     report.notes += plan.mark_notes()
     for reading, rate, made in corrected.values():
         wow_corrected(reading, made, report, rate)
@@ -331,6 +352,26 @@ def render(plan: Plan, kept: Kept | None = None) -> Path:
             inputs.notify(f"{len(plan.making)} tracks in “{plan.folder.name}”"
                           + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
+
+
+def said_fixed(plan: Plan, fixes: list[Stage]) -> list[str]:
+    """What the report says of the faults fixed: which, and by how much."""
+    out = []
+    for f in plan.fixing():
+        if f.kind == "hum":
+            of = " and ".join(filter(None, [", ".join(f"{h:.0f}" for h in f.harmonics[:-1]), f"{f.harmonics[-1]:.0f}"]))
+            less = clean.hum_turned_down(plan.recording, fixes, plan.info)
+            log(f"  Mains hum between the tracks: {less:.1f} dB less")
+            out.append(f"Mains hum taken out ({of} Hz): {less:.0f} dB less of it between the tracks, measured. Under "
+                       "loud bass, which covers it, it's left alone")
+        elif f.kind == "polarity":
+            out.append(f"The {SIDES[f.channel]} channel turned the right way up: the two were wired against each other")
+        elif f.kind == "silent":
+            out.append(f"The {SIDES[1 - f.channel]} channel used on both sides: the {SIDES[f.channel]} was next to silent, "
+                       f"{f.db:.0f} dB under it")
+        else:
+            out.append(f"The {SIDES[f.channel]} channel turned up {f.db:.1f} dB, to match the {SIDES[1 - f.channel]}")
+    return out
 
 
 def speed_corrected(plan: Plan, report: Report) -> None:

@@ -7,7 +7,7 @@ import pytest
 
 from leadertape import paths
 
-from api_client import TRACKLIST, start, wait
+from api_client import TRACKLIST, start, wait, with_faults
 
 
 def test_cleanup_edits(client, monkeypatch, tmp_path):
@@ -50,6 +50,37 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
     spots = client.get(f"/api/jobs/{job_id}/spots").json()
     assert [s["label"] for s in spots] == ["The intro", "The quietest passage", "The loudest part"]
     assert all(s["end"] - s["start"] == 20 for s in spots)
+
+
+def test_a_fault_of_the_setup_is_fixed_and_not(client):
+    """A check on a channel or a hum that was measured has the fix it can have, off until it's asked for. On, the check's
+    gone and there's something to hear on Cleaned and Removed with no cleanup; off, it's back. One that wasn't found
+    can't be fixed."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}/plan"
+    plan = client.get(url).json()
+    assert plan["settings"]["fixes"] == [] and all(c["fix"] is None for c in plan["checks"])
+    r = client.patch(url, json={"fix": {"polarity": True}})
+    assert r.status_code == 400 and r.json()["detail"] == "That wasn't found in this recording, so there's nothing to fix."
+    assert client.patch(url, json={"fix": {"speed": True}}).status_code == 422
+    with_faults(client.app.state.jobs, job_id)
+    plan = client.get(url).json()
+    assert plan["settings"]["fixes"] == [{"kind": "balance", "name": "Left channel +1.8 dB", "on": False},
+                                         {"kind": "polarity", "name": "Right channel flipped", "on": False}]
+    assert [(c["id"], c["fix"]) for c in plan["checks"] if c["kind"] == "channels"] == [
+        ("channels:balance", "balance"), ("channels:polarity", "polarity")]
+    ask = lambda v: client.get(f"/api/jobs/{job_id}/audio", params={"start": 30, "end": 34, "variant": v})     # noqa: E731
+    assert ask("removed").status_code == 400
+    cleaned = ask("cleaned").content
+    plan = client.patch(url, json={"fix": {"polarity": True}}).json()
+    assert [f["on"] for f in plan["settings"]["fixes"]] == [False, True] and plan["cleanup"] == ["Right channel flipped"]
+    assert [c["id"] for c in plan["checks"] if c["kind"] == "channels"] == ["channels:balance"]
+    assert ask("removed").status_code == 200 and ask("cleaned").content != cleaned
+    assert client.patch(url, json={"tags": {}}).json()["settings"]["fixes"] == plan["settings"]["fixes"]       # it stays
+    plan = client.patch(url, json={"fix": {"polarity": False}}).json()
+    assert [c["id"] for c in plan["checks"] if c["kind"] == "channels"] == ["channels:balance", "channels:polarity"]
+    assert plan["cleanup"] == [] and ask("cleaned").content == cleaned
 
 
 def deep_wow(client, job_id, cents=17.2):
