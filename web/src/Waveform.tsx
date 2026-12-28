@@ -8,6 +8,7 @@ import type { Peaks, PlanMark, PlanTrack } from "./api";
 import { CANVAS_FONT, setup, useWidth } from "./canvas";
 import { changeAt, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
 import { clock } from "./format";
+import { commandsAt, trackAt, type TrackCommand } from "./arranging";
 import { useMenu, type MenuItem } from "./Menu";
 import { player } from "./player";
 import { useTheme } from "./theme";
@@ -28,6 +29,7 @@ interface Props {
   onMark?: (t: number, half: number) => void;    // right-click: clean a click at t, looked for within half (s) of it
   onListenMark?: (m: PlanMark) => void;
   onRemoveMark?: (m: PlanMark) => void;
+  onCommand?: (c: TrackCommand) => void;         // right-click: split the track there, join it, make it or not
   busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
   current?: number | null;                       // the track that's open, inverted in the names over the overview
   note?: { t: number; text: string } | null;     // where the release has that track end
@@ -311,22 +313,25 @@ export function Waveform(props: Props) {
   };
 
   // A right-click on the zoomed view: on a click marked by hand, listen to it or take the mark off; elsewhere in
-  // a track, clean a click there.
+  // a track, clean a click there, or split, join or leave out the track.
   const [menuAt, setMenuAt] = useState<{ t: number; half: number; mark: PlanMark | null } | null>(null);
-  const markItems = (): MenuItem[] => {
+  const menuItems = (): MenuItem[] => {
     if (!menuAt) return [];
     const { t, half, mark } = menuAt;
     if (mark) {
       const at = clock(mark.found ?? mark.at, 2);
       return [
-        ...(mark.found !== null && props.onListenMark ? [{ label: `Listen to the click at ${at}`, run: () => props.onListenMark!(mark) }] : []),
-        ...(props.onRemoveMark ? [{ label: `Remove the mark at ${at}`, run: () => props.onRemoveMark!(mark) }] : []),
+        ...(mark.found !== null && props.onListenMark ? [{ label: `Listen to the click at ${at}`, icon: "play" as const, run: () => props.onListenMark!(mark) }] : []),
+        ...(props.onRemoveMark ? [{ label: `Remove the mark at ${at}`, icon: "cross" as const, run: () => props.onRemoveMark!(mark) }] : []),
       ];
     }
-    const tr = tracks.find((x) => t >= x.starts_at && t < x.ends_at);
-    return tr && props.onMark ? [{ label: `Clean a click at ${clock(t, 2)}`, run: () => props.onMark!(t, half) }] : [];
+    return [
+      ...(props.onMark ? [{ label: `Clean a click at ${clock(t, 2)}`, icon: "click" as const, run: () => props.onMark!(t, half) }] : []),
+      ...(props.onCommand ? commandsAt(tracks, t).map(({ command, words, icon }) => ({ label: words, icon, run: () => props.onCommand!(command) })) : []),
+    ];
   };
-  const menu = useMenu("Click", markItems());
+  const about = menuAt && !menuAt.mark ? trackAt(tracks, menuAt.t) : undefined;
+  const menu = useMenu(about ? `Track ${trackNumber(about)}` : "Click", menuItems());
   /** The click marked by hand under the pointer, if any: on its flag, or within a few pixels of its line. */
   const markUnder = (e: React.MouseEvent<HTMLElement>): PlanMark | null => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -364,7 +369,7 @@ export function Waveform(props: Props) {
     const t = view.t0 + ((e.clientX - r.left) / r.width) * (view.t1 - view.t0);
     const half = Math.max(RIGHT_CLICK_MIN, (RIGHT_CLICK_PX * (view.t1 - view.t0)) / r.width);
     const mark = markUnder(e);
-    if (!mark && !tracks.some((x) => t >= x.starts_at && t < x.ends_at)) return;     // outside every track: none
+    if (!mark && !trackAt(tracks, t)) return;                // between two tracks: none
     setMenuAt({ t, half, mark });
     menu.onContextMenu(e);
   };
@@ -463,6 +468,11 @@ export function Waveform(props: Props) {
         onPointerLeave={() => hoverFlag(null)} onContextMenu={onDetailMenu}>
         <canvas ref={detail} className="absolute inset-0" />
         <canvas ref={detailPlay} className="pointer-events-none absolute inset-x-0 top-0" />
+        {menu.open && about && (
+          // Where the menu's commands are about, while it's open.
+          <span aria-hidden data-menu-at={menuAt!.t} className="pointer-events-none absolute top-0 w-px"
+            style={{ left: Math.round(((menuAt!.t - view.t0) / (view.t1 - view.t0)) * width), height: DETAIL_H, backgroundImage: DASHES }} />
+        )}
         {hovered && flagHover && (
           // Behind the flag's right edge, slid out from under it: filled like the flag on a click found, outlined in
           // grey on one where nothing stood out.
@@ -494,6 +504,7 @@ export function Waveform(props: Props) {
   );
 }
 
+const DASHES = "repeating-linear-gradient(var(--ink) 0 4px, var(--panel) 4px 8px)";      // (seen over the wave, and beside it)
 const HATCH = "repeating-linear-gradient(-45deg, var(--line-strong) 0 1px, transparent 1px 5px)";
 
 /** Over the overview, each track's number across its part of the recording, in a box ruled either side, the track

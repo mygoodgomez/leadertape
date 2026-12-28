@@ -280,6 +280,17 @@
     "title": "First (Edit)"
    }
   },
+  "cuts": [
+   {
+    "id": "split 30.000",
+    "at": 30.0,
+    "release_id": "TEST Artist — TEST EP",
+    "release_track": null
+   }
+  ],
+  "joined": [
+   "TEST Artist — TEST EP | Second"
+  ],
   "releases": {
    "TEST Artist — TEST EP": {
     "genre": "Techno"
@@ -301,44 +312,36 @@
   ]
  },
  "derived": {
+  "order": [
+   [
+    "TEST Artist — TEST EP | First"
+   ],
+   [
+    "split 30.000",
+    "TEST Artist — TEST EP | Second"
+   ]
+  ],
   "segments": {
    "TEST Artist — TEST EP | First": {
     "music_start": 1.005,
-    "music_end": 61.01,
+    "music_end": 30.0,
     "cut_start": 1.005,
-    "cut_end": 61.21,
+    "cut_end": 30.0,
     "reference": 60.0,
     "split_after": {
-     "time": 63.5,
-     "level": -74.28324360914664
+     "time": 30.0,
+     "level": -13.4
     },
-    "candidates": [
-     {
-      "time": 63.5,
-      "level": -74.28324360914664
-     },
-     {
-      "time": 61.4,
-      "level": -74.24460391239327
-     },
-     {
-      "time": 42.66,
-      "level": -13.44712053425296
-     },
-     {
-      "time": 58.74,
-      "level": -13.433921745069295
-     }
-    ],
+    "candidates": [],
     "flags": [],
     "abrupt_end": true
    },
-   "TEST Artist — TEST EP | Second": {
-    "music_start": 63.99,
+   "split 30.000": {
+    "music_start": 30.0,
     "music_end": 109.02,
-    "cut_start": 63.79,
+    "cut_start": 30.0,
     "cut_end": 109.22,
-    "reference": 45.0,
+    "reference": null,
     "split_after": null,
     "candidates": [],
     "flags": [],

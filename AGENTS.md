@@ -138,9 +138,12 @@ Rules a change keeps to, beyond what the docs say about the Mac app:
 - **No confirmation dialogs.** Make a destructive action recoverable instead: a rip goes to the Trash, where the
   Finder's Put Back restores it. The one exception is deleting a rip, which asks first in its "Delete rip" modal: keep
   it, and don't add others. If something can't be made recoverable, say so and ask.
-- **A track is its start and end.** On Review the person sets each track's in and out points, and never thinks about
-  splits: splits are the engine's own business. No interface, notices or shortcuts about moving them; a check is
-  worded in terms of a track's start or end, and setting one deals with it.
+- **A track is its start and end, and Split and Join are things done to a track.** On Review the person sets each
+  track's in and out points, splits a track in two, and joins it with the next (**Separate** undoes it). Where one
+  track changes to the next is the engine's own business: the page never talks of adding, removing or moving "a split"
+  or "a track change". A check is worded in terms of a track's start or end, and setting one deals with it.
+- **Splitting or joining one track changes no other.** No other's number, title or file name: a track the release
+  doesn't have goes by its place on the record (B3), with no track number.
 - **Leadertape never sets the interface's sample rate.** It records at the rate the interface is set to, shows it, and
   says to change it in Audio MIDI Setup or the interface's own app: the rate is shared with every other app using the
   device. No rate setting; a feature that needs another rate converts the file afterwards.

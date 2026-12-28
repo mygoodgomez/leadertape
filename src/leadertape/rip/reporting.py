@@ -11,6 +11,7 @@ from pathlib import Path
 from ..inputs import format_time
 from ..sound.sound_types import TrackCleanStats, limiter_name
 from . import output
+from .arranging import name
 from .plan import Plan, Report, relative
 
 ALL_CLEAR = "Every track change had a clear gap, and nothing looks cut off or out of place."
@@ -100,7 +101,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             folder=relative(folder, plan.folder) if files and folder != plan.folder else None,
             release=release_of[it.release_id],
             number=(it.track.number or None) if it.track else None,
-            position=it.track.position if it.track and it.track.position else "",
+            position=it.position,
             starts_at=format_time(opts.start + seg.cut_start), length=format_time(plan.made_length(i))[:-4],
             vs_release=plan.made_diff(i) if seg.reference else None,
             cleanup=it.clean_stats, lufs_before=it.lufs_before, lufs_after=it.out_lufs,
@@ -108,8 +109,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             limiting_db=it.limiting_db if it.limiter else None,
             limiter=limiter_name(it.limiter) if it.limiter else None,
             cap_hit=it.cap_hit, true_peak=it.out_peak))
-    left_out = [f"{it.track.position} {it.out_title}" if it.track and it.track.position else f"“{it.out_title}”"
-                for it in plan.items if not it.make]
+    left_out = [name(it) for it in plan.items if not it.make]
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
         recording=plan.recordings[0].named, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
@@ -122,7 +122,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             peak_format=output.FORMATS[peaked].name,
             measured=any(it.out_peak is not None for it in plan.items)) if report.chain else None,
         eq=opts.eq.describe() if opts.eq else None,
-        to_check=checks, splits_to_check=list(splits), unrecorded=plan.unrecorded,
+        to_check=checks, splits_to_check=list(splits), unrecorded=plan.not_recorded,
         notes=plan.notes(report) + ([f"Left out, so not made: {', '.join(left_out)}."] if left_out else []),
         all_clear=None if checks or splits else ALL_CLEAR,
         closing=([f"Started at {format_time(opts.start)}; everything before it was ignored."] if opts.start else [])
@@ -149,8 +149,8 @@ def markdown(r: ReportData) -> str:
     lines += ["| File | Release | # | Year | Genre | Starts at | Length | vs release |", "|---|---|---|---|---|---|---|---|"]
     for t in r.tracks:
         rel = r.releases[t.release]
-        num = f"{t.number}/{rel.total}" if t.number else "?"
-        if t.position:
+        num = f"{t.number}/{rel.total}" if t.number else t.position or "?"
+        if t.position and t.number:
             num += f" ({t.position})"
         lines.append(
             f"| {file_column(t)} | {rel.album} | {num} | {rel.year} | {rel.genre} | {t.starts_at} | {t.length} | "

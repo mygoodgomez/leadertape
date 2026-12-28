@@ -246,11 +246,14 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
             assert c.pop("fix") is None                # (what it measured of a fault wasn't kept)
         for t in page["tracks"]:
             assert t.pop("make") and t.pop("gap", None) is None
+            assert t.pop("id") and t.pop("called") == str(t["position"] or t["number"] or t["index"] + 1)
+            assert not t.pop("split_off") and not t.pop("extra") and t.pop("joined") == [] and t.pop("can_join") in (True, False)
         for r in page["releases"]:
             r.pop("genre_ideas")
         del page["settings"]["levels"]
         assert page["settings"].pop("fixes") == []
         assert page.pop("kept") == []                  # (no make of it was stopped)
+        assert not page["arrangement"]["cuts"] and not page.pop("arrangement")["joined"]
         for k in ("wow", "speed"):
             for new in ("said", "fine"):
                 page["settings"][k].pop(new)
@@ -330,7 +333,9 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
          "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
-    assert new["decided"] == {**was["decided"], "make": {}, "options": {**was["decided"]["options"], "fixes": []}}
+    assert new["decided"] == {**was["decided"], "make": {}, "cuts": [], "joined": [],
+                              "options": {**was["decided"]["options"], "fixes": []}}
+    assert new["derived"].pop("order") == [[first], [second]]                  # (none split, and none joined)
     assert [c.pop("text") for c in new["derived"]["cut_off"]] == [
         "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
     for c in was["derived"]["cut_off"]:
@@ -579,8 +584,10 @@ def test_a_rip_of_every_version_opens(tmp_path):
             r = c.get(f"/api/jobs/{rip}/plan")
             assert r.status_code == (200 if plan else 404), (rip, r.text)
             if plan:
-                first = "First (Edit)" if plan in ("plan-v9.json", "plan-v10.json") else "First"     # (those are reviewed)
-                assert [t["title"] for t in r.json()["tracks"]] == [first, "Second"]
+                # (Those of versions 9 and 10 are reviewed: in 10's, the first is split in two, and the second joined to
+                # what was split off it.)
+                titles = {"plan-v9.json": ["First (Edit)", "Second"], "plan-v10.json": ["First (Edit)", "1b"]}
+                assert [t["title"] for t in r.json()["tracks"]] == titles.get(plan, ["First", "Second"])
 
 
 def test_an_older_leadertape_leaves_a_newer_rip_as_it_is(tmp_path):

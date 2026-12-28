@@ -2,6 +2,8 @@
 run-out, needle lift and lead-in, and where a fade-out ends; and what there is to say of a track placed so.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
 from .. import LeadertapeError
@@ -370,6 +372,36 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
+
+
+def around_cut(db: np.ndarray, upper: np.ndarray | None, t: float, since: float) -> Segment:
+    """Either side of a place where a track is split in two (`t`, s): where the music stops before it (`music_end`,
+    `cut_end`) in the half that starts at `since`, and where it starts again after it (`music_start`, `cut_start`). Each
+    is found as either side of a track change is, or is the place itself when the music plays on through it."""
+    half, n = smooth_db(db, FPS // 2), len(db)
+    c = min(max(int(round(t * FPS)), 0), n - 1)
+    at = Candidate(time=t, level=float(half[c]))
+    threshold, begun = split_threshold(at.level, noise_ceiling(db, c)), int(since * FPS)
+    end = track_end(db, begun, c, threshold, quiet=at.level)
+    end = min(fade_end(upper, end, _needle_up_after(half, end, c)), c)
+    start = track_start(db, c, threshold, quiet=at.level)
+    start = c if start is None or start >= n else max(start, c)
+    return Segment(music_start=max(start / FPS, t), music_end=min(end / FPS, t), cut_start=max(t, start / FPS - PAD),
+                   cut_end=min(t, end / FPS + PAD), reference=None, split_after=at)
+
+
+def stretch(db: np.ndarray, begins: Segment, ends: Segment, reference: float | None) -> Segment:
+    """A track from where `begins` does to where `ends` does: the same one, but for a track that's been split in two or
+    joined with the next (rip/arranging.py)."""
+    if begins is ends:
+        return replace(begins, reference=reference)
+    start, cut_start = begins.music_start, begins.cut_start
+    if start >= ends.music_end:       # (nothing's heard between a split and the track's end)
+        start = cut_start = min(cut_start, ends.cut_end)
+    end = max(ends.music_end, start)
+    return Segment(music_start=start, music_end=end, cut_start=cut_start, cut_end=ends.cut_end, reference=reference,
+                   split_after=ends.split_after, candidates=ends.candidates, flags=list(ends.flags),
+                   abrupt_end=is_abrupt_end(db, int(round(end * FPS))))
 
 
 def track_start(db: np.ndarray, c: int, threshold: float, limit: int | None = None, *,

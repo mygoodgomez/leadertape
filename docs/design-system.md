@@ -266,6 +266,12 @@ One choice from a list, folded away until you want it.
 
 The menu is `panel` with an `ink` edge and the `menu` shadow. The row under the pointer turns over, and a tick marks the one that’s on. If a name doesn’t say enough, one line under it in `text-xs` says what it does.
 
+## Menu
+
+Commands about one thing, from a More button or a right-click.
+
+It looks as Select’s does. Each command names what it’s about (“Split B2 at 24:35”) and has a small icon before its words. A command that would do nothing isn’t there.
+
 ## Segmented
 
 A few choices side by side, one of them on. Use it when there are two to five and it helps to see them all.

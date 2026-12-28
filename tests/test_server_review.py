@@ -286,3 +286,31 @@ def test_a_track_left_out_gets_no_file(client, tmp_path):
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     [made] = (tmp_path / "out").rglob("*.mp3")
     assert made.name == "TEST Artist - Second.mp3"
+
+
+def test_a_track_is_split_joined_and_put_back(client):
+    """Each answers with the plan as it is then, whose `arrangement`, sent back later, undoes what came after it."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}/plan"
+    before = client.get(url).json()
+    split = client.patch(url, json={"split": {"track": 1, "at": 45.0}})
+    assert split.status_code == 200, split.text
+    assert [(t["called"], t["starts_at"] == 45.0, t["split_off"], t["extra"]) for t in split.json()["tracks"]] == [
+        ("1", False, False, False), ("2", False, False, False), ("3", True, True, True)]
+    assert split.json()["tracks"][1]["ends_at"] == 45.0
+    joined = client.patch(url, json={"join": 0}).json()
+    assert [t["called"] for t in joined["tracks"]] == ["1", "3"]
+    second = joined["tracks"][0]["joined"][0]
+    assert second["title"] == "Second" and second["length"] == 20.0
+    assert client.get(url).json() == joined                                   # (saved)
+    apart = client.patch(url, json={"separate": second["id"]}).json()
+    assert apart["tracks"] == split.json()["tracks"]
+    assert client.patch(url, json={"arrangement": joined["arrangement"]}).json()["tracks"] == joined["tracks"]
+    assert client.patch(url, json={"arrangement": before["arrangement"]}).json() == before
+
+    for refused in ({"split": {"track": 0, "at": 0.9}}, {"split": {"track": 7, "at": 20}}, {"join": 1},
+                    {"separate": "not there"}):
+        r = client.patch(url, json=refused)
+        assert r.status_code == 400 and r.json()["detail"], refused
+    assert client.get(url).json() == before

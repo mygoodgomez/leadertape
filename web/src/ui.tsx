@@ -113,10 +113,15 @@ const paths = {
   chevron: "M4 6.5l4 4 4-4",
   trash: "M2.5 4.5h11M6 4.5v-2h4v2M4 4.5v9h8v-9M6.75 7v4M9.25 7v4",
   flip: "M2.5 5.5h11M10.5 2.5l3 3M13.5 10.5h-11M5.5 13.5l-3-3",
+  split: "M8 3v10M5.5 8H1.5M3.5 6l-2 2 2 2M10.5 8h4M12.5 6l2 2-2 2",      // two arrows apart...
+  join: "M8 3v10M1.5 8h4M3.5 6l2 2-2 2M14.5 8h-4M12.5 6l-2 2 2 2",       // ...and together
+  click: "M1.5 8h4L7 3l2 10 1.5-5h4",                                    // a spike in a quiet waveform
   headphones: "M2.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M2.5 9.5h2.5v4h-2.5zM11 9.5h2.5v4H11z",
 } as const;
 
-export function Icon({ name, className = "size-4" }: { name: keyof typeof paths; className?: string }) {
+export type IconName = keyof typeof paths;
+
+export function Icon({ name, className = "size-4" }: { name: IconName; className?: string }) {
   const filled = name === "play" || name === "pause";
   return (
     <svg className={className} viewBox="0 0 16 16" aria-hidden data-icon={name}

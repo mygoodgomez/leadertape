@@ -1,12 +1,13 @@
 """The review in the browser: the tracks and their starts and ends on the waveform, the keyboard, clicks marked by hand."""
 
+import os
 import re
 import shutil
 
 import pytest
 
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
-                 pick, shoot)
+                 pick, shoot, until)
 
 
 def canvas_inks(page):
@@ -584,12 +585,14 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.wait_for_timeout(1_000)
     assert not edits and plan()["marks"] == [] and listed.count() == 0
 
-    # A right-click in a track offers to clean a click there; a click anywhere else closes the menu, marking
+    # A right-click in a track offers to clean a click there, and what can be done to the track; a click anywhere else closes the menu, marking
     # nothing: in the sidebar, or anywhere in the page's main part, which has the focus (and so held it open).
+    on_a_track = [re.compile(r"^Clean a click at \d+:\d\d\.\d\d$"), re.compile(r"^Split 1 at \d+:\d\d$"), "Join 1 with 2",
+                  "Don't make 1"]
     for elsewhere in [(5, 5), (box["x"] + box["width"] * 0.8, box["y"] + 60)]:
         page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
-        menu = page.get_by_role("menu", name="Click")
-        expect(menu.get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
+        menu = page.get_by_role("menu", name="Track 1")
+        expect(menu.get_by_role("menuitem")).to_have_text(on_a_track)
         page.mouse.click(*elsewhere)
         expect(page.get_by_role("menu")).to_have_count(0)
     page.keyboard.press("Space")
@@ -597,7 +600,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
 
     # Space with the right-click menu open closes it and plays, as Space does on the page: it doesn't mark.
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
-    expect(page.get_by_role("menu", name="Click").get_by_role("menuitem")).to_have_text([re.compile(r"^Clean a click at \d+:\d\d\.\d\d$")])
+    expect(page.get_by_role("menu", name="Track 1").get_by_role("menuitem")).to_have_text(on_a_track)
     page.keyboard.press("Space")
     expect(page.get_by_role("menu")).to_have_count(0)
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
@@ -609,7 +612,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 140 px high.)
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
     with page.expect_response(is_edit, timeout=10_000):
-        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+        page.get_by_role("menuitem", name=re.compile("^Clean a click at")).click()
     expect(listed).to_have_accessible_name("1 marked by hand")
     # Listed with its × once the page has its answer (it's counted before): until then its flag, being looked for, has
     # none, and the pointer has to move on the flag to show it.
@@ -654,8 +657,150 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     page.route(plan_url, lambda route: found_there(route) if route.request.method == "PATCH" else route.continue_())
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
     with page.expect_response(is_edit, timeout=10_000):
-        page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
+        page.get_by_role("menuitem", name=re.compile("^Clean a click at")).click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
     expect(seconds).to_have_text("2s")
     page.keyboard.press("Space")
     page.unroute(plan_url)
+
+
+# --- splitting a track, and joining it with the next -------------------------------------------------------------
+
+def test_a_track_is_split_and_joined_in_the_browser(server, page):
+    """From the open track: split where the playhead is, joined again, and undone with ⌘Z; joined with the next, whose
+    row stays, greyed, and separated again."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    plan = lambda: page.request.get(plan_url).json()
+    before = plan()
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    tracks = page.get_by_role("button", name=re.compile("^Track "))
+    page.get_by_role("button", name="Track 2: Second").click()
+    row = page.get_by_role("group", name="Split/Join track")
+    split = row.get_by_role("button", name="Split at playhead")
+    expect(split).to_be_disabled()                             # (nothing's been played, so there's no playhead)
+    expect(row.get_by_role("button")).to_have_count(1)         # (the last track has none after it to join)
+
+    # Five seconds into the second track, in a view of 20 s with its start in the middle.
+    page.get_by_role("button", name="Show the start of 2").click()
+    zoomed = page.get_by_label(re.compile("^Zoomed view"))
+    box = zoomed.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.75, box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    expect(split).to_be_enabled()
+    with page.expect_response(is_edit, timeout=10_000):
+        split.click()
+    expect(tracks).to_have_count(3)
+    extra = page.locator("#track-2")
+    expect(extra.get_by_text("not on the release", exact=True)).to_be_visible()
+    shoot(page, "review-split")
+    expect(page.get_by_role("button", name="Track 3: 3")).to_be_visible()
+    now = plan()["tracks"]
+    assert now[2]["start_set"] and before["tracks"][1]["starts_at"] + 5 <= now[2]["starts_at"] < before["tracks"][1]["starts_at"] + 9
+    assert now[1]["ends_at"] <= now[2]["starts_at"] and now[2]["ends_at"] == before["tracks"][1]["ends_at"]
+    # The track that was open still is, with what undoes the split beside it.
+    expect(page.locator("#track-1").get_by_role("button", name="Track 2: Second")).to_have_attribute("aria-expanded", "true")
+    with page.expect_response(is_edit, timeout=10_000):
+        row.get_by_role("button", name="Join with 3").click()
+    expect(tracks).to_have_count(2)
+    for left in (3, 2):                                        # (the join, then the split)
+        page.keyboard.press("Meta+z")
+        expect(tracks).to_have_count(left)
+    assert plan()["tracks"] == before["tracks"]
+
+    page.get_by_role("button", name="Track 1: First").click()
+    with page.expect_response(is_edit, timeout=10_000):
+        row.get_by_role("button", name="Join with 2").click()
+    expect(tracks).to_have_count(1)
+    joined = page.get_by_role("listitem").filter(has_text="Second").filter(has_text="in 1")
+    expect(joined).to_be_visible()
+    joined.scroll_into_view_if_needed()
+    shoot(page, "review-joined")
+    expect(joined.get_by_role("checkbox")).to_have_count(0)    # (it's in the first's file, whatever's made of that)
+    [one] = plan()["tracks"]
+    assert (one["title"], one["starts_at"], one["ends_at"]) == ("First", before["tracks"][0]["starts_at"], before["tracks"][1]["ends_at"])
+    assert one["vs_release"] == pytest.approx(3.4, abs=0.1)
+    # K goes from its start to its end, past the start and the end of the one joined to it.
+    page.get_by_role("button", name="Show the start of 1").click()
+    page.keyboard.press("k")
+    expect(page.get_by_label("Start", exact=True)).to_be_visible()
+    shown = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    expect(shown).to_have_count(2)
+    expect(shown.nth(1)).to_have_attribute("aria-pressed", "true")
+    with page.expect_response(is_edit, timeout=10_000):
+        row.get_by_role("button", name="Separate 2 again").click()
+    expect(tracks).to_have_count(2)
+    assert plan()["tracks"] == before["tracks"]
+
+
+def test_the_waveforms_menu_splits_joins_and_leaves_out_a_track_in_the_browser(server, page):
+    """A right-click on a track: the menu's about that track, and a dashed line marks the place while it's open. Between
+    two tracks there's no menu."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    plan = lambda: page.request.get(plan_url).json()
+    before = plan()["tracks"]
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    page.get_by_role("button", name="Show the start of 2").click()
+    zoomed = page.get_by_label(re.compile("^Zoomed view"))
+    box, middle = zoomed.bounding_box(), before[1]["starts_at"]
+    at = lambda t: (box["x"] + box["width"] * (0.5 + (t - middle) / 20), box["y"] + 60)
+    menu, line = page.get_by_role("menu"), zoomed.locator("[data-menu-at]")
+    commands = menu.get_by_role("menuitem")
+
+    def choose(t, command):
+        page.mouse.click(*at(t), button="right")
+        with page.expect_response(is_edit, timeout=10_000):
+            commands.filter(has_text=command).click()
+        expect(menu).to_have_count(0)
+
+    page.mouse.click(*at((before[0]["ends_at"] + middle) / 2), button="right")
+    page.wait_for_timeout(300)
+    expect(menu).to_have_count(0)
+    page.mouse.click(*at(middle + 6), button="right")
+    expect(page.get_by_role("menu", name="Track 2")).to_be_visible()
+    expect(commands).to_have_text([re.compile("^Clean a click at 0:4"), re.compile("^Split 2 at 0:4[45]$"), "Don't make 2"])
+    assert commands.locator("svg").evaluate_all("all => all.map((s) => s.dataset.icon)") == ["click", "split", "cross"]
+    expect(line).to_have_count(1)
+    if folder := os.environ.get("LEADERTAPE_SHOTS"):
+        page.screenshot(path=f"{folder}/review-menu.png")
+    page.keyboard.press("Escape")
+    expect(line).to_have_count(0)
+
+    choose(middle + 6, "Split 2 at")
+    expect(page.get_by_role("button", name="Track 3: 3")).to_be_visible()
+    assert plan()["tracks"][2]["starts_at"] == pytest.approx(middle + 6, abs=0.1)
+    choose(middle + 3, "Join 2 with 3")
+    expect(page.get_by_role("button", name="Track 3: 3")).to_have_count(0)
+    choose(middle - 5, "Join 1 with 2")
+    page.mouse.click(*at(middle + 3), button="right")          # (in the second's music: it's the first's now)
+    expect(commands).to_have_text([re.compile("^Clean a click at"), re.compile("^Split 1 at"), "Separate 2 again", "Don't make 1"])
+    page.keyboard.press("Escape")
+    choose(middle + 3, "Separate 2 again")
+    assert plan()["tracks"] == before
+    choose(middle + 3, "Don't make 2")
+    expect(page.locator("#track-1").get_by_text("left out", exact=True)).to_be_visible()
+    choose(middle + 3, "Make 2")
+    assert plan()["tracks"] == before
+
+
+def test_a_track_too_long_is_split_at_its_gap_in_the_browser(server, page):
+    """The release has one track, and the recording something after it: beside "End it at the gap", which leaves that out
+    of every file, "Split at the gap", which gives it one of its own."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={
+        "recording": RECORDING, "tracklist_text": "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\n"})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    page.goto(f"{server}#/rip/{job}")
+    page.get_by_role("button", name=re.compile("^Track 1: First. To check: 2. s longer")).click()
+    expect(page.get_by_role("button", name=re.compile("^End it at the gap, 0:3"))).to_be_visible()
+    page.get_by_role("button", name="Split at the gap").click()
+    expect(page.get_by_role("button", name="Track 2: 2")).to_be_visible()
+    first, second = page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"]
+    assert first["ends_at"] == pytest.approx(36.2, abs=0.1) and not first["checks"]
+    assert second["starts_at"] == pytest.approx(38.8, abs=0.1) and not second["start_set"]
+    expect(page.get_by_role("button", name=re.compile("^Track 1: First$"))).to_be_visible()

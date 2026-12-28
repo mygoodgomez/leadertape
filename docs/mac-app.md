@@ -132,7 +132,9 @@ Decisions that shape the rest:
   rounded corners, no new font.
 - It's a *recording*, not a take. *Release info* is what you give a rip; "tracklist" is only the list of tracks. *ID
   tracks*, *ID'ing tracks*. The *interface* and its *inputs*. *Volume* for how loud the files are; "level" only for the
-  input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s.
+  input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s. *Split* a track in two, *Join* it
+  with the next, *Separate* one that's joined: things done to a track, named with it ("Split B2 at 24:35"). Never "a
+  split" or "a track change", which are the engine's.
 - A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
 - A folder is written from the home folder down, with " › " between the parts ("Music › Leadertape › Raw
   Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `format.ts` does it.

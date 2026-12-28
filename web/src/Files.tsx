@@ -179,7 +179,7 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
           return (
             <li key={t.index} className="flex min-h-[38px] items-center gap-3 border-b border-line py-1 text-sm last:border-b-0">
               <RowMark state={r.state} />
-              <span className="tabular w-6 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
+              <span className="tabular w-6 shrink-0 text-mute">{t.position || t.called.padStart(2, "0")}</span>
               <span className={cx("min-w-0 flex-1 truncate font-medium", not && "text-mute")} {...help(t.title, true)}>{t.title}</span>
               <span className="flex min-w-0 shrink items-center justify-end gap-3 text-mute">
                 <span className="truncate">{detail}</span>
@@ -346,7 +346,7 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
               <FileRow key={t.index} title={t.title} file={t.file} onReveal={onReveal} className={cx(opened && "pb-3")} line={<>
                   {t.file ? <PlayButton beside playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
                     : <span aria-hidden className="size-small shrink-0" />}
-                  <span className="tabular w-6 shrink-0 text-mute">{t.position || String(t.index + 1).padStart(2, "0")}</span>
+                  <span className="tabular w-6 shrink-0 text-mute">{t.position || t.called.padStart(2, "0")}</span>
                   <span className="min-w-0 flex-1 truncate font-medium" {...help(names)}>{names}</span>
                   <span className="tabular shrink-0 text-right">{t.length_text}</span>
                   <span className="tabular min-w-22 shrink-0 text-right text-mute">
@@ -383,7 +383,7 @@ function FileRow({ title, file, onReveal, line, below, className }: {
   title: string; file: string | null; onReveal: (file?: string) => void; line: React.ReactNode; below?: React.ReactNode;
   className?: string;
 }) {
-  const menu = useMenu(`“${title}”`, file ? [{ label: "Show in Finder", run: () => onReveal(file) }] : []);
+  const menu = useMenu(`“${title}”`, file ? [{ label: "Show in Finder", icon: "folder", run: () => onReveal(file) }] : []);
   const has = !!file;
   return (
     <li className={cx("border-b border-line text-sm last:border-b-0", className)}

@@ -122,6 +122,34 @@ class MarkEdit(BaseModel):
     search: list[float] = Field(min_length=2, max_length=2)
 
 
+class SplitEdit(BaseModel):
+    """A track split in two: what's after `at` (s, recording) becomes a track of its own. That starts there, or, with
+    `find_start`, where its music does (a gap the page offered, rather than a place the person chose)."""
+    track: int
+    at: float
+    find_start: bool = False
+
+
+class CutEdit(BaseModel):
+    """A track that was split off another, as it was."""
+    id: str
+    at: float                                   # s, analysed audio
+    release_id: str
+    release_track: int | None = None            # which of the release's tracks it is (0 = the first), if one
+    tags: dict[str, str] = {}
+    make: bool = True
+
+
+class Arrangement(BaseModel):
+    """What the person did to the track list, and set of its tracks that doing so changes: a plan has it as it is
+    (`Plan.arrangement`), and sending it back undoes a split or a join."""
+    cuts: list[CutEdit]
+    joined: list[str]                           # the tracks joined to the one before them: their ids
+    trims: dict[str, TrimEdit]                  # a track's id → its start and end, as set by hand (s, analysed audio)
+    changes: dict[str, float]                   # a track's id → the change after it, moved by hand (s, analysed audio)
+    cleaned: list[str] | None                   # the only tracks the cleanup is for: their ids
+
+
 # A fault of the setup that can be fixed in the files (sound_types.FAULTS).
 Fix = Literal["silent", "balance", "polarity", "hum"]
 
@@ -131,6 +159,10 @@ class PlanEdit(BaseModel):
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
     trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
     make: dict[int, bool] = {}                  # track index → whether it gets a file, or is left out
+    split: SplitEdit | None = None              # a track to split in two
+    join: int | None = None                     # the index of a track to join with the next, so the two are one file
+    separate: str | None = None                 # the id of a track joined to another, to be one of its own again
+    arrangement: Arrangement | None = None      # given: the track list as it was before a split or a join
     dismiss: list[str] = []                     # things to check, ticked off: their ids
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
@@ -748,11 +780,23 @@ class CleanStats(Out):
     lf_change_db: float
 
 
-class PlanTrack(Out):
-    index: int
-    release: str
+class JoinedTrack(Out):
+    """A track that's one file with the one it's joined to."""
+    id: str                          # for PlanEdit.separate
     position: str
     number: int | None
+    called: str                      # as PlanTrack has it
+    title: str
+    length: float | None             # on the release (seconds), if it says
+
+
+class PlanTrack(Out):
+    index: int
+    id: str                          # its own, whatever its place in the list
+    release: str
+    position: str                    # as the release numbers it ("A2"), or for an extra, its place on the record
+    number: int | None
+    called: str                      # its position, or its number, or with neither, its place among the tracks found
     title: str
     artist: str
     starts_at: float
@@ -780,6 +824,10 @@ class PlanTrack(Out):
     max_end: float
     checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
     make: bool                       # whether it gets a file: false, it's left out
+    split_off: bool                  # it was split off the one before it, by hand
+    extra: bool                      # and the release doesn't have it
+    joined: list[JoinedTrack]        # the tracks joined to it, in order: its file has them too
+    can_join: bool                   # whether it can be joined with the next
     gap: float | None                # for one longer than the release says: the quiet spot (s) it could end at instead
     edited: list[str]
 
@@ -942,6 +990,7 @@ class Plan(Out):
     folders: list[PlanFolder]        # the folders in it, when the releases have one each; else just `folder`
     settings: PlanSettings
     marks: list[PlanMark]            # clicks marked by hand, in order
+    arrangement: Arrangement         # the track list as it is, to go back to from a split or a join
 
 
 class ReportRelease(Out):

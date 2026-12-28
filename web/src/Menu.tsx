@@ -2,9 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { Icon, type IconName } from "./ui";
 
-/** A command in a `Menu`. */
-export type MenuItem = { label: string; run: () => void };
+/** A command in a `Menu`: its words, and a small icon before them. */
+export type MenuItem = { label: string; icon: IconName; run: () => void };
 
 /** A menu of commands, as a Mac's: opened by a "More" button (⋯) or by a right-click, over everything else.
  * `useMenu(label, items)` gives the button's props (`button`, for a `<button>` that says what it's for with an
@@ -105,9 +106,9 @@ function MenuList({ label, items, at, onClose }: {
       className="fixed inset-auto m-0 min-w-44 border border-ink bg-panel p-0 py-1 text-sm text-ink shadow-[2px_2px_0_var(--ink)]">
       {items.map((item) => (
         <button key={item.label} type="button" role="menuitem" tabIndex={-1}
-          className="block w-full px-3 py-1.5 text-left whitespace-nowrap outline-none hover:bg-ink hover:text-paper focus:bg-ink focus:text-paper"
+          className="flex w-full items-center gap-2 px-3 py-1.5 text-left whitespace-nowrap outline-none hover:bg-ink hover:text-paper focus:bg-ink focus:text-paper"
           onClick={() => { onClose(true); item.run(); }}>
-          {item.label}
+          <Icon name={item.icon} className="size-3.5 shrink-0" />{item.label}
         </button>
       ))}
     </div>

@@ -8,9 +8,11 @@ import { Cover } from "./Cover";
 import { clock, signed } from "./format";
 import { CheckActions, KINDS, type Destination } from "./ReviewChecks";
 import { cleansTrack } from "./Cleanup";
+import { joining, partNumber, splitsAt, type TrackCommand } from "./arranging";
 import { edgeAt, edgeRange, type Edge, type EdgeRef } from "./edges";
 import { inShort, said } from "./checks";
 import { Key } from "./keys";
+import { player } from "./player";
 import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { artistsDiffer, trackNumber } from "./tracks";
@@ -33,6 +35,8 @@ export interface TrackActions {
   onSave: OnSave;
   onCover: OnCover;
   onDismiss: (id: string) => void;
+  onCommand: (c: TrackCommand) => void;                       // split it, join it with the next, or separate one again
+  onSplitAtGap: (i: number, t: number) => void;               // split it where the page found a gap
   onEditRelease: (id: string | null) => void;
   to: (c: PlanCheck) => Destination | null;                   // where a check takes you
 }
@@ -123,6 +127,7 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, j
                     <span className={cx("tabular", isOpen ? "text-mute-on-ink" : "text-mute")}>{trackNumber(t)}</span>
                     <span className="flex min-w-0 items-center gap-2">
                       <span className={cx("truncate", isOpen ? "font-bold" : t.make && "font-medium")}>{t.title}</span>
+                      {t.extra && <RowTag onInk={isOpen}>not on the release</RowTag>}
                       {t.edited.length > 0 && <RowTag onInk={isOpen}>edited</RowTag>}
                       {!t.make && <RowTag onInk={isOpen} dashed>left out</RowTag>}
                     </span>
@@ -138,6 +143,23 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, j
                 </div>
                 {isOpen && <TrackEditor plan={plan} track={t} checks={mine} jobId={jobId} playing={playing} actions={actions} />}
               </li>
+              {/* Those joined to it, whose sound its file has: still listed, so the release reads whole. */}
+              {t.joined.map((p) => (
+                <li key={p.id} {...help(`Part of ${trackNumber(t)}'s file. Open ${trackNumber(t)} to separate it again`)}
+                  className="flex border-t border-line text-sm text-mute">
+                  <span className={MAKE_CELL}><span className="grid w-4 place-items-center">–</span></span>
+                  <div {...grid} className={cx(grid.className, "min-h-[31px]")}>
+                    <span className="tabular">{partNumber(p)}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="truncate">{p.title}</span>
+                      <RowTag onInk={false}>{`in ${trackNumber(t)}`}</RowTag>
+                    </span>
+                    {artists && <span />}
+                    <span className="tabular text-right">–</span>
+                    <span className={cx("tabular text-right", WIDE)}>{p.length === null ? "–" : clock(p.length)}</span>
+                  </div>
+                </li>
+              ))}
               {/* After the release's last track on the recording, those it has that aren't. */}
               {rel && !plan.tracks.slice(i + 1).some((u) => u.release === t.release) && rel.missing.map((m) => (
                 <li key={`${rel.id}-${m.position}-${m.number}-${m.title}`} {...help("Not on the recording, so there's nothing to make")}
@@ -290,6 +312,12 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
                     End it at the gap, {clock(track.gap)}
                   </Button>
                 )}
+                {c.kind === "cut_off" && track.gap !== null && splitsAt(track, track.gap) && (
+                  <Button onClick={() => actions.onSplitAtGap(i, track.gap!)}
+                    {...help("What's after the gap becomes a track of its own")}>
+                    Split at the gap
+                  </Button>
+                )}
                 <CheckActions check={c} to={actions.to(c)} onDismiss={() => actions.onDismiss(c.id)} />
               </span>
             </li>
@@ -306,6 +334,7 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
           </div>
         ))}
       </div>
+      <SplitJoin plan={plan} track={track} actions={actions} />
       <div className="mt-3 flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
         <label className="flex items-center gap-2" {...help(cleaning ? "Untick tracks that sound better as they are" : undefined)}>
           <Switch label={`Clean “${track.title}”`} checked={cleaning && cleansTrack(plan, i)} disabled={!cleaning} onChange={() => actions.onClean(i)} />
@@ -321,6 +350,30 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Splitting a track in two where the playhead is, and joining it with the next: each has its opposite beside it. */
+function SplitJoin({ plan, track, actions }: { plan: Plan; track: PlanTrack; actions: TrackActions }) {
+  const head = usePlayhead(1), name = trackNumber(track);
+  const here = head !== null && splitsAt(track, head);
+  return (
+    <div role="group" aria-label="Split/Join track" className="mt-3 flex flex-wrap items-center gap-2">
+      <span aria-hidden className="mr-2 text-xs text-mute">Split/Join track</span>
+      <span {...help(here ? `What's after ${clock(head, 1)} becomes a track of its own`
+        : head === null ? "Play it first: this splits the track where the playhead is" : `The playhead isn't in ${name}, or it's at one end of it`)}>
+        <Button className="px-2.5!" disabled={!here}
+          onClick={() => actions.onCommand({ does: "split", track: track.index, at: player.lastPosition })}>
+          Split at playhead
+        </Button>
+      </span>
+      {joining(plan.tracks, track.index).map(({ command, words }) => (
+        <Button key={words} className="px-2.5!" onClick={() => actions.onCommand(command)}
+          {...help(command.does === "join" ? "The two become one file, with this one's title" : "It's a track of its own again, where it was")}>
+          {words}
+        </Button>
+      ))}
     </div>
   );
 }
