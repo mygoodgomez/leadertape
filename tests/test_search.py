@@ -309,8 +309,8 @@ def test_only_a_catalogs_pictures_are_fetched_for_the_page(client, monkeypatch):
 def test_how_much_there_is_on_the_release_picked(client, ferric):
     """Its tracks and their length together, read at its catalog; with a track's length missing, no length."""
     length = lambda link: client.post("/api/search/length", json={"link": link})          # noqa: E731
-    listed = [{"position": "A1", "title": "Track 1", "artist": "", "time": "0:35"},
-              {"position": "A2", "title": "Track 2", "artist": "", "time": "0:20"}]
+    listed = [{"position": "A1", "title": "Track 1", "artist": "", "time": "0:35", "starts": ""},
+              {"position": "A2", "title": "Track 2", "artist": "", "time": "0:20", "starts": ""}]
     got = length(EP).json()
     # The release itself comes with it, as a search finds it: for one that wasn't picked from what was found.
     found = got.pop("found")

@@ -33,6 +33,9 @@ Leniency, for text that isn't in that form:
 - Typed by hand: a first line "Artist – Album" (a catalogue number or year in brackets after it is read
   too), a line "Side A" before numbered tracks, lengths in brackets or in their own line, any kind of dash.
 
+A mix's tracks can each have the time they start, first on the line and before `Artist – Title`: m:ss or h:mm:ss, on every
+line, the first 0:00 and each later than the last. That's the one form: times that aren't so aren't start times.
+
 `parse` returns a `Tracklist` of `Block`s, one per release, and `notes` saying what it assumed or left
 out, for the page to show. It raises `Unreadable` with what to add when it can't make out the tracks; when
 it's a choice between a few readings (is this line the artist or the album?), with a `Question` too, whose
@@ -97,8 +100,9 @@ class Row:
     position: str
     title: str
     artist: str                  # the track's artist ("" when the release's applies)
-    time: str                    # m:ss, or ""
+    time: str                    # how long it is: m:ss, or ""
     line: int = 0                # where it is in the text
+    starts: str = ""             # when it starts, in a mix whose every track says: m:ss or h:mm:ss
 
 
 @dataclass
@@ -119,6 +123,11 @@ class Block:
 
     def has_release_info(self) -> bool:
         return bool(self.rows or self.link)
+
+    @property
+    def mix(self) -> bool:
+        """Whether its tracks each have the time they start."""
+        return any(r.starts for r in self.rows)
 
 
 @dataclass
@@ -145,13 +154,14 @@ DASH = re.compile(r"\s+[-–—−‒‐]\s+")            # a dash between words
 URL = re.compile(r"^<?((?:https?://)?(?:[\w-]+\.)*(?:discogs\.com|musicbrainz\.org|bandcamp\.com)/\S*|https?://\S+)>?$", re.I)
 # A1, B2, A1a, AA1; or a lone side letter (A to H) or number marked off by a dot, a bracket, a dash, a tab or two spaces.
 POSITION = re.compile(
-    r"^(?:((?:[A-P]|AA|BB)\d{1,2}[a-z]?|[a-h]\d{1,2})(?=[\s.):–—-])|([A-H]|AA|BB|\d{1,3})(?=[.):]|\s*[–—-]\s|\t|\s\s))"
+    r"^(?:((?:[A-P]|AA|BB)\d{1,2}[a-z]?|[a-h]\d{1,2})(?=[\s.):–—-])|([A-H]|AA|BB|\d{1,3})(?=[.)]|:(?!\d\d\b)|\s*[–—-]\s|\t|\s\s))"
     r"[.):]?\s*(?:[–—-]\s+)?")
 NUMBERED = re.compile(r"^(\d{1,3})[.)]?\s+(?=\S)")      # "01 Title", when every track is numbered so
 LONE_POSITION = re.compile(r"^(?:(?:[A-P]|AA|BB)\d{1,2}[a-z]?|[A-H]|AA|BB|\d{1,3})[.):]?$")
 TIME_TEXT = r"(\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}['′]\d{2}(?:[\"″]|'')?)"
 TIME = re.compile(r"\s*(?:\(" + TIME_TEXT + r"\)|\[" + TIME_TEXT + r"\]|" + TIME_TEXT + r")(?:\s*min\.?)?$", re.I)
 LONE_TIME = re.compile(r"^\(?\[?" + TIME_TEXT + r"\]?\)?(?:\s*min\.?)?$", re.I)
+STARTS = re.compile(r"^(\d{1,3}:[0-5]\d|\d{1,2}:[0-5]\d:[0-5]\d)\s+(?=\S)")       # the time a mix's track starts, first on its line
 SIDE = re.compile(r"^(?:side\s*([A-H1-8])|([A-H])\s*[-–]?\s*side)\s*:?$", re.I)
 CATNO = re.compile(r"^[A-Z0-9][A-Z0-9 .\-/]{1,16}$")
 YEAR = re.compile(r"\b(19[4-9]\d|20[0-4]\d)\b")
@@ -234,6 +244,14 @@ def norm_time(text: str) -> str:
     return f"{int(a)}:{b}:{c}" if c else f"{int(a)}:{b}"
 
 
+def seconds(time: str) -> int:
+    """'1:02:03' → 3723."""
+    out = 0
+    for part in time.split(":"):
+        out = out * 60 + int(part)
+    return out
+
+
 def header_key(name: str) -> tuple[str | None, str]:
     """('artist', '') for 'Artist', or for a near miss such as 'Artsit' ('artist', 'Artsit')."""
     key = re.sub(r"\s+", " ", name.strip().lower().rstrip(".")).replace(" #", "#").replace(".", "")
@@ -297,6 +315,7 @@ class _Line:
     position: str = ""          # from a lone position line before it
     time: str = ""              # from a lone time (or a credit line ending in one) after it
     side: str = ""              # from a "Side A" line before it
+    starts: str = ""            # a mix's track: the time it starts, taken off the front of `text`
 
 
 def parse(text: str) -> Tracklist:
@@ -307,11 +326,12 @@ def parse(text: str) -> Tracklist:
         raise Unreadable("The tracklist is empty.")
     if all(line.count("|") == 3 for _, line in lines):
         return piped(lines)
-    return _Parser().run(lines)
+    return _Parser(text.splitlines()).run(lines)
 
 
 class _Parser:
-    def __init__(self):
+    def __init__(self, raw: list[str]):
+        self.raw = raw                               # every line, as it's typed
         self.blocks: list[Block] = [Block()]
         self.entries: list[list[_Line | tuple]] = [[]]   # per block, in order: _Line or ("key", ...)
         self.notes: list[str] = []
@@ -473,7 +493,7 @@ class _Parser:
     @staticmethod
     def is_credit(line: str) -> bool:
         """'Written-By – Someone', 'Producer [Additional] – X', 'Mixed By, Mastered By – Y' (Discogs credits)."""
-        if POSITION.match(line):
+        if POSITION.match(line) or STARTS.match(line):
             return False
         parts = DASH.split(line, maxsplit=1)
         if len(parts) != 2:
@@ -514,7 +534,7 @@ class _Parser:
                 b.link = ""
             if b.link and not b.rows:
                 b.whole = not b.only
-            elif page and not b.only:
+            elif page and not b.only and not b.mix:
                 b.whole = True
             if self.lookup and not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
                 raise Unreadable(nothing())
@@ -524,6 +544,8 @@ class _Parser:
                 if not (r.artist or b.artist or b.link):
                     raise Unreadable(f"Line {r.line} has no artist: add an Artist: line, or write the first line "
                                      "as “Artist – Album”, or the track as “Artist – Title”.")
+        if len(blocks) > 1 and any(b.mix for b in blocks):
+            raise Unreadable("Start times are for a mix in a rip of its own, and this lists more than one release.")
         if self.count:
             self.notes.append(f"Left out “Count: {self.count}”: the tracks are listed." if any(b.rows for b in blocks) else
                               f"Left out “Count: {self.count}”: the release says how many there are.")
@@ -545,7 +567,7 @@ class _Parser:
     def make_rows(self, block: Block, lines: list[_Line], page: bool) -> None:
         if not lines:
             return
-        marked = [ln for ln in lines if self.has_position(ln) or self.has_time(ln)]
+        marked = [ln for ln in lines if self.has_position(ln) or self.has_time(ln) or STARTS.match(ln.text)]
         # Lines before the first track with a position or length, when there are such tracks: the release's
         # title line (and things copied with it), unless Artist: and Album: were given.
         lead: list[_Line] = []
@@ -558,6 +580,7 @@ class _Parser:
                 lead, lines = lines[:1], lines[1:]
         if lead:
             self.title_from(block, lead, lines)
+        self.read_starts(lines)
         numbered = bool(lines) and all(NUMBERED.match(ln.text) or ln.position for ln in lines)
         rows = [self.row(ln, numbered, block) for ln in lines]
         rows = [r for r in rows if r is not None]
@@ -569,6 +592,40 @@ class _Parser:
                                   + ": no position, so taken for a heading.")
                 rows = with_pos
         block.rows += rows
+
+    def read_starts(self, lines: list[_Line]) -> None:
+        """The time each of a mix's tracks starts, off the front of its line: when every one has one, the first is 0:00, and
+        each is later than the last. If they all have one and it isn't so, it asks; if some do, they're left as they are."""
+        timed = [(ln, m) for ln in lines if (m := STARTS.match(ln.text)) and not is_time(ln.text[m.end():])]
+        if not timed:
+            return
+        if len(timed) < len(lines):
+            self.notes.append((f"“{timed[0][0].text}” starts with a time, read as part of its title" if len(timed) == 1 else
+                               f"{len(timed)} tracks start with a time, read as part of their titles")
+                              + ": in a mix's list, every track has the time it starts.")
+            return
+        times = [m[1] for _, m in timed]
+        back = next(((a, b) for a, b in zip(times, times[1:]) if seconds(b) <= seconds(a)), None)
+        if back or seconds(times[0]):
+            wrong = f"{back[1]} comes after {back[0]}" if back and not seconds(times[0]) else f"the first is {times[0]}, not 0:00"
+            raise self.not_starts(f"These look like start times, but {wrong}.", timed)
+        for ln, m in timed:
+            ln.starts, ln.text = norm_time(m[1]), ln.text[m.end():]
+            ln.cells = ln.cells[1:] if len(ln.cells) > 2 else []
+
+    def not_starts(self, says: str, timed: list[tuple[_Line, re.Match]]) -> Unreadable:
+        """What there is to ask of times that every track has and that can't be when each starts: they could be lengths, if
+        none is 0:00."""
+        first, last, found = timed[0][0].n, timed[-1][0].n, {ln.n: m for ln, m in timed}
+
+        def without(then: str) -> list[str]:
+            return [re.sub(r"^\s*\S+\s+", "", self.raw[n - 1]).rstrip() + then.format(found[n][1]) if n in found else self.raw[n - 1]
+                    for n in range(first, last + 1)]
+        why = "In a mix's list the first track starts at 0:00, and each one after it later than the last. A length goes at the end of its line."
+        answers = [Answer("Leave them out", first, without(""), list(range(first, last + 1)))]
+        if all(seconds(m[1]) for m in found.values()):
+            answers.insert(0, Answer("They're lengths", first, without("  {}"), list(range(first, last + 1))))
+        return Unreadable(f"{says} {why}", Question(says, why, answers))
 
     def has_position(self, ln: _Line) -> bool:
         if ln.position:
@@ -656,7 +713,8 @@ class _Parser:
         else:
             title = ln.text
             if not position:
-                if m := (NUMBERED if numbered else POSITION).match(title):
+                # (After a mix's start time, one letter and a dash is an artist's name.)
+                if (m := (NUMBERED if numbered else POSITION).match(title)) and not (ln.starts and m[0].strip(" -–—").isalpha()):
                     position, title = next(g for g in m.groups() if g), title[m.end():]
             if m := TIME.search(title):
                 time = time or norm_time(m.group(0))
@@ -670,7 +728,7 @@ class _Parser:
                 head, rest = parts[0].strip(), parts[1].strip()
                 if block.artist and same_artist(head, block.artist):
                     title = rest
-                elif not block.artist or is_various(block.artist):
+                elif not block.artist or is_various(block.artist) or ln.starts:      # (a mix's track is by whoever its line says)
                     artist, title = head, rest
         if artist and block.artist and same_artist(artist, block.artist):
             artist = ""
@@ -678,7 +736,7 @@ class _Parser:
             if position or time:
                 self.notes.append(f"Left out line {ln.n} (“{ln.text}”): no title.")
             return None
-        return Row(position=position, title=title, artist=artist, time=time, line=ln.n)
+        return Row(position=position, title=title, artist=artist, time=time, line=ln.n, starts=ln.starts)
 
 
 def key_name(key: str) -> str:
@@ -727,5 +785,7 @@ def what(b: Block) -> str:
             return f"{where}: tracks {', '.join(b.only)}"
         return f"{where}: the whole release; the recording shows which tracks are on it"
     n = len(b.rows)
+    if b.mix:
+        return f"{n} tracks, each with the time it starts" if n > 1 else "1 track, with the time it starts"
     return f"{n} track{'s' if n != 1 else ''}" + (" (the whole release; the recording shows which are on it)"
                                                     if b.whole else "")

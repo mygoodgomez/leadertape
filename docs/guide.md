@@ -94,6 +94,17 @@ A2  Second Track     6:02
 B1  Another One      4:30
 ```
 
+or, for a mix, with the time each track starts:
+
+```
+Delmar Quist – Live at Ferric
+0:00 Halden Ross – Tannoy
+5:48 Mira Okonjo – Glass Elevator
+12:09 Halden Ross – Quiet Hours
+18:11 Tessel & Vane – Night Bus
+```
+
+- **Start times** go first on the line, before `Artist – Title`: `m:ss`, or `h:mm:ss` from an hour. Every track has one, the first is 0:00, and each is later than the last. That's the one form for them; a length still goes at the end of a line, so the two can't be mixed up. 0:00 is where the first track starts, which **ID tracks** finds, and each of the others starts at its time from there, moved to the change in the music if there's one within 2 seconds of it. Each runs straight into the next, with no gap and no fade between them, and any start can be moved in the review. Times that every track has, but that don't start at 0:00 or don't rise, aren't guessed at: the box asks whether they're lengths. With a time on some lines only, it's read as part of the title, and the box says so. A mix is one release, whoever its tracks are by.
 - A typed list is what you recorded, in the order you recorded it.
 - The first line can be `Artist – Album`, with a catalogue number or year in brackets; or use `Artist:` and `Album:` lines. A new `Album:` partway down starts another release.
 - One track per line. The position (`A1`, `B2`, `1.`, `1)`, or `Side A` above numbered tracks) and the length (`5:41`, `(5:41)`, `[5:41]`, `5'41"`, or on its own line below) are optional; lengths help place each track. A title that only looks like a position, such as *A Love Supreme* or *99 Problems*, is kept whole.

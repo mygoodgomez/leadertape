@@ -6,7 +6,7 @@ the web app shows the plan for review in between.
 """
 
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +18,7 @@ from ..events import log
 from ..inputs import format_length, format_time
 from ..sound import audio, levels, speed, splits, track_edges, wow
 from ..sound.sound_types import Candidate, Segment
-from . import arranging, checking, recorded, recording_cache, release_info, unreleased
+from . import arranging, checking, mixes, recorded, recording_cache, release_info, unreleased
 from .making import render
 from .plan import NO_WOW_TO_FIX, Item, Options, Plan, Recording, Report, Side, cut_off, plan_cleaning
 from .reporting import render_report
@@ -109,6 +109,9 @@ def analyse(opts: Options, services: Services | None = None, known: "unreleased.
                                        [h.time + take.base for take in takes for h in take.hints], report)
     else:
         items = recorded_tracks(items, groups, takes, report)
+        if mixes.is_mix(items):
+            for take in takes:
+                mixes.put_where_it_says([it for it in items if it.recording == take.checksum], take, take.x)
     for take in takes:
         take.x = None
     for it, text in (w for g in groups for w in g.warnings):
@@ -193,7 +196,7 @@ def find_segments(take: Take, items: list[Item], several: bool) -> list[Segment]
     """Where these tracks are, which are the ones on this recording (s, in its analysis copy)."""
     sound, upper = take.sound_db()
     try:
-        return track_edges.find_segments(
+        return (mixes.find_segments if mixes.is_mix(items) else track_edges.find_segments)(
             sound, [it.reference for it in items], upper=upper, offset=take.offset + take.base, hints=take.hints,
             overrides={i: it.change - take.base for i, it in enumerate(items) if it.change is not None})
     except LeadertapeError as e:
@@ -255,6 +258,8 @@ def recorded_tracks(items: list[Item], groups: list[release_info.Group], takes: 
     log(f"Working out which tracks are on the {the}…", step="tracks")
     cands = [recorded.Candidate(length=it.reference, skip_cost=0.5 if id(it) in whole else TYPED if whole else recorded.NEVER,
                                 side=checking.position_side(it.position)) for it in items]
+    if mixes.is_mix(items):
+        cands = [replace(c, length=length) for c, length in zip(cands, mixes.lengths(items))]
     choice = recorded.choose(cands, [take.sound_db()[0] for take in takes], [[h.time for h in take.hints] for take in takes])
     kept = [items[i] for i in choice.keep]
     for it, n in zip(kept, choice.on):
@@ -293,7 +298,8 @@ def collect_flags(items: list[Item], segments: list[Segment], db: np.ndarray) ->
     """Split points a person should look at."""
     flagged = []
     for i, (it, seg) in enumerate(zip(items[:-1], segments[:-1])):
-        if it.recording != items[i + 1].recording:      # (one recording ends there: it's a change for sure)
+        # (One recording ends there, or a mix's list says so: it's a change for sure.)
+        if it.recording != items[i + 1].recording or it.starts is not None:
             continue
         reasons = list(seg.flags)
         nxt = items[i + 1]

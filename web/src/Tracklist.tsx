@@ -74,6 +74,14 @@ B1  Another One      4:30`}</div>
         <p>For a compilation, leave out the artist on the first line and write each track as “Artist – Title”. Artist: and Album: lines work instead of the first line, and a new Album: partway down starts another release.</p>
       </Part>
 
+      <Part title="A mix, with the time each track starts">
+        <p>Put the time each track starts first on its line, then “Artist – Title”: m:ss, or h:mm:ss from an hour. The first is 0:00, and each is later than the last. ID tracks starts each track at its time, with no gap or fade between them. A length still goes at the end of a line.</p>
+        <div className={code}>{`Delmar Quist – Live at Ferric
+0:00  Halden Ross – Tannoy             ← start, artist – title
+5:48  Mira Okonjo – Glass Elevator
+12:09 Halden Ross – Quiet Hours`}</div>
+      </Part>
+
       <Part title="Lines you can add">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
           {OPTIONAL_LINES.map(([line, what]) => (
@@ -283,6 +291,12 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
                   : lookup ? <LookupCard found={lookup.found} line={lookup.line} onLink={linked} onNone={() => onText(asTyped(text))} />
                   : fitNow && release ? <PickedCard pressing={release} onBack={null} backLabel={backLabel} />
                   : read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
+                {read.listed.some((t) => t.starts) && (
+                  <>
+                    {(lookup || !read.lookup) && <ReadAs>{read.read[0].read}</ReadAs>}
+                    <p className="text-mute">Read as a mix: ID tracks starts each track at its time, with no gap or fade between them. You can move any start in the review.</p>
+                  </>
+                )}
                 {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}
               </div>
               {read.listed.length > 0 && <Tracks check={read} />}
@@ -327,16 +341,21 @@ function NotReleased({ count, disabled, onCount, onBack, onType }: {
   );
 }
 
+/** What was read, with a tick: "read as 4 tracks". */
+function ReadAs({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-baseline gap-2 text-ink-2">
+      <Icon name="check" className="size-3 shrink-0 translate-y-0.5" /><span>{children}</span>
+    </p>
+  );
+}
+
 /** A release as the release info gives it: its cover (or the disc), album, artist, label // cat // year, and
  * what Leadertape will do with it. A link on its own has only the last. */
 function Release({ release: r, cover }: { release: ReleaseRead; cover: string | null }) {
   const named = r.artist || r.album;
   const details = [r.label, r.catno, r.year].filter(Boolean).join(" // ");
-  const read = (
-    <p className="flex items-baseline gap-2 text-ink-2">
-      <Icon name="check" className="size-3 shrink-0 translate-y-0.5" /><span>{r.read}</span>
-    </p>
-  );
+  const read = <ReadAs>{r.read}</ReadAs>;
   if (!named) return read;
   return (
     <div className="flex min-w-0 gap-4">
@@ -360,7 +379,7 @@ function Tracks({ check }: { check: TracklistCheck }) {
         <li key={i} className="flex items-baseline gap-4 border-line py-1.5 [&+&]:border-t">
           <span className="tabular w-8 shrink-0 text-mute">{t.position}</span>
           <span className="min-w-0 flex-1 truncate">{t.artist ? `${t.artist} – ${t.title}` : t.title}</span>
-          <span className="tabular shrink-0 text-mute">{t.time}</span>
+          <span className="tabular shrink-0 text-mute">{t.starts ? `starts ${t.starts}` : t.time}</span>
         </li>
       ))}
     </ol>

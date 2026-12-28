@@ -173,8 +173,8 @@ def _plan_10(d: dict) -> dict:
     into the next, or don't, where they said so (`runs_on`), and what's derived says of each whether the music does: not
     known, before, so not until the tracks are placed again. The checks that are derived are `checks`, not only those on a
     track that's cut off. A track has where the change after
-    it was found, when it's kept there (`change`), and when the split that led to its start was set while recording (`split`):
-    there were no such records, nor splits. When the recording was made is kept with its
+    it was found, when it's kept there (`change`), when the split that led to its start was set while recording (`split`), and
+    when it starts as a mix's tracklist says (`starts`): there were no such records, splits or lists. When the recording was made is kept with its
     time (`recorded`), not known for one from before. The whole rip can be made as one file too (the output's `one_file`), and
     has what a track has from that (`one_file`, in what's made): it wasn't. A rip can be of several recordings: a mark says
     which it's in (`recording`), and how each is cleaned is by itself (`cleaning`, in what's derived), where there was only
@@ -194,7 +194,7 @@ def _plan_10(d: dict) -> dict:
     cleaning = {name: derived[name] for name in ("stages", "gap", "noise")}
     first = d["measured"]["recordings"][0]["checksum"]
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
-                "faults": [], "recorded": None, "tracks": [{**t, "change": None, "split": None} for t in d["measured"]["tracks"]]}
+                "faults": [], "recorded": None, "tracks": [{**t, "change": None, "split": None, "starts": None} for t in d["measured"]["tracks"]]}
     return {**d, "measured": measured, "decided": {
         **decided, "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {},
         "marks": [{**m, "recording": first} for m in decided["marks"]],

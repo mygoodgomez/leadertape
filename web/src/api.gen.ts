@@ -323,6 +323,7 @@ export interface ListedTrack {
   title: string;
   artist: string;
   time: string;
+  starts: string;
 }
 
 /** A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"), or to find a rip's recording where it was moved ("Locate…"). */

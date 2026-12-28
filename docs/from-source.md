@@ -140,6 +140,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
       - `recording_cache.py`: what's worked out from a recording once and kept: its checksum and its samples' checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
       - `checking.py`: the checks of the recording (with `sound/levels.py` and `capture/rig.py`), and each side's wow and speed measured (with `sound/wow.py` and `sound/speed.py`).
       - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
+    - `mixes.py`: a mix, whose tracklist gives the time each track starts: where each starts in the recording.
     - `sources.py`: a rip's recordings, for one of several (a record's sides, a file each): where each is on the rip's one timeline, and a time on that as one in its own recording. In memory a track's times are on the timeline; in `plan.json` they're in their own recording's.
     - `unreleased.py`: the tracks of a record that isn't released, from the gaps in it (`sound/gaps.py`), and which side each is on (`sound/needle.py`).
     - `arranging.py`: the track list as it's made: the tracks found, with those the person split in two and those joined with the next, and which of the release's tracks each is.
@@ -245,6 +246,7 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `rip/release_info.py`, `catalogs/services.py`, `catalogs/discogs.py`, `catalogs/musicbrainz.py`, `catalogs/genres.py`, `catalogs/metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
 | `rip/pipeline.py`, `rip/plan.py`, `rip/preview.py`, `events.py` | `test_plan.py`, `sound/test_make_progress.py` |
 | `rip/sources.py`, several recordings in one rip | `test_sides_apart.py`, `test_server_recordings.py`, `test_e2e_recordings.py` |
+| `rip/mixes.py`, the start times in `catalogs/tracklist.py` | `test_mixes.py`, `test_tracklist.py` |
 | `rip/making.py`, `rip/finished.py`, `server/written.py` | `test_output.py`, `test_server_files.py`, `sound/test_make_progress.py`, `sound/test_fixes.py`, `sound/test_wow.py`, `sound/test_speed.py` |
 | `rip/encoding.py` | `test_output.py`, `sound/test_loud.py`, `sound/test_speed.py`, `sound/test_make_progress.py` |
 | `rip/checking.py` | `sound/test_levels.py`, `sound/test_rig.py`, `sound/test_wow.py`, `sound/test_speed.py` |

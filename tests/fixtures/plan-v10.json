@@ -65,7 +65,8 @@
     "side": "A",
     "change": null,
     "split": null,
-    "release_track": 0
+    "release_track": 0,
+    "starts": null
    },
    {
     "id": "TEST Artist — TEST EP | Second",
@@ -79,7 +80,8 @@
     "side": "A",
     "change": null,
     "split": 63.2,
-    "release_track": 1
+    "release_track": 1,
+    "starts": null
    }
   ],
   "sides": [
