@@ -36,6 +36,14 @@ export function artistsDiffer(plan: Pick<Plan, "tracks" | "releases">): boolean 
   return plan.tracks.some((t) => t.artist !== plan.releases.find((r) => r.id === t.release)?.artist);
 }
 
+/** What's over track `i` in the list: its release's heading, that release's name again when its tracks go on after another's
+ * (a compilation typed out, which has a release for each artist), or nothing. */
+export function headingOver(tracks: Pick<PlanTrack, "release">[], i: number): "heading" | "again" | null {
+  const { release } = tracks[i];
+  if (i > 0 && tracks[i - 1].release === release) return null;
+  return tracks.findIndex((t) => t.release === release) === i ? "heading" : "again";
+}
+
 const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** "4 tracks", "2 releases · 7 tracks", "4 tracks · 1 left out". */

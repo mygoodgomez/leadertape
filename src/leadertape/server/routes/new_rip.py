@@ -118,7 +118,7 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
         return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time, "starts": r.starts}
-                for b in t.blocks for r in b.rows]
+                for r in t.rows()]
 
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:

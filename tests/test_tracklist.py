@@ -58,6 +58,12 @@ def test_the_old_piped_form():
         ("", "First", "TEST Artist", "TEST EP", "1:00"), ("", "Second", "TEST Artist", "TEST EP", "0:45")]
 
 
+def test_the_tracks_are_in_the_order_listed_wherever_a_releases_are():
+    t = tracklist.parse("First | One | X | 5:00\nSecond | Two | X | 4:00\nThird | One | X | 3:00\n")
+    assert [[r.title for r in b.rows] for b in t.blocks] == [["First", "Third"], ["Second"]]
+    assert [r.title for r in t.rows()] == ["First", "Second", "Third"]
+
+
 def test_more_header_lines_and_misspelt_ones():
     text = ("Artsit: X\nAlbm: Y\nYear: released in 1998\nGenre: Deep House\nLabel: Z Records – ZR001\n"
             "Style: Tech House, Minimal\nArt: https://img.test/a.jpg\nA1 First")

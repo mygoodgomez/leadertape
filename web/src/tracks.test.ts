@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { Plan, PlanTrack } from "./api";
-import { artistsDiffer, countsText, filesText, releaseEnd, trackNumber, wellOff, whichItems } from "./tracks";
+import { artistsDiffer, countsText, filesText, headingOver, releaseEnd, trackNumber, wellOff, whichItems } from "./tracks";
 
 const plan = (tracks: Partial<PlanTrack>[], releases = [{ id: "A", artist: "Halden Ross" }]) =>
   ({ tracks: tracks.map((t) => ({ release: "A", artist: "Halden Ross", make: true, ...t })), releases }) as unknown as Plan;
@@ -11,6 +11,13 @@ test("the Artist column is there only when a track's artist isn't its release's"
   // Two releases by two artists: each track is by its own release's, so there's nothing to say.
   const two = [{ id: "A", artist: "Halden Ross" }, { id: "B", artist: "Ines Orrin" }];
   expect(artistsDiffer(plan([{}, { release: "B", artist: "Ines Orrin" }], two))).toBe(false);
+});
+
+test("a release has one heading, and is named again where its tracks go on after another's", () => {
+  const over = (...of: string[]) => of.map((_, i) => headingOver(of.map((r) => ({ release: r })), i) ?? "");
+  expect(over("A", "A", "A")).toEqual(["heading", "", ""]);
+  expect(over("A", "A", "B", "B")).toEqual(["heading", "", "heading", ""]);
+  expect(over("A", "B", "A", "A", "C", "B")).toEqual(["heading", "heading", "again", "", "heading", "again"]);
 });
 
 test("how many tracks there are, and how many are left out", () => {

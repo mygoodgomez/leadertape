@@ -6,6 +6,7 @@ import shutil
 
 import pytest
 
+from conftest import make_recording
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
                  pick, shoot, until, until_true)
 
@@ -459,6 +460,38 @@ def test_the_genre_is_chosen_on_the_release_s_heading_in_the_browser(server, pag
     expect(heading.get_by_text("No genre", exact=True)).to_have_count(0)
     expect(to_check(page, "Nothing left to check")).to_be_visible()
     assert page.request.get(f"{server}api/jobs/{job}/plan").json()["releases"][0]["genre"] == "Techno"
+
+
+def test_a_compilation_by_an_artist_who_comes_up_again_in_the_browser(server, page, tmp_path):
+    """Its tracks are in the order listed. The artist's release has one heading, with what's to check about it and where it's
+    edited; over the track of theirs that comes after another's, it's only named."""
+    from playwright.sync_api import expect
+    make_recording(tmp_path / "inbox" / RECORDING, ((1, 0.0005, 0), (35, 0.3, 220), (3, 0.0005, 0), (20, 0.3, 330), (3, 0.0005, 0),
+                                                    (28, 0.3, 440), (2, 0.0005, 0)))
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING, "tracklist_text":
+        "Album: TEST Comp\nA1 One – First 0:35\nA2 Two – Second 0:20\nB1 One – Third 0:28\n"})
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    one, two = page.locator("#release-0"), page.locator("#release-1")
+    again = page.get_by_role("listitem").filter(has_text=re.compile("^One – TEST Comp$"))
+    expect(one).to_contain_text("One – TEST Comp")
+    expect(two).to_contain_text("Two – TEST Comp")
+    expect(again).to_have_count(1)
+    rows = [one, page.locator("#track-0"), two, page.locator("#track-1"), again, page.locator("#track-2")]
+    for row, title in zip(rows[1::2], ("First", "Second", "Third")):
+        expect(row).to_contain_text(title)
+    tops = [row.bounding_box()["y"] for row in rows]
+    assert tops == sorted(tops)
+    expect(again.get_by_role("button")).to_have_count(0)
+    page.locator("#track-2").evaluate("(row) => row.scrollIntoView({ block: 'center' })")
+    shoot(page, "a-compilation")
+    one.get_by_role("button", name="Edit release info").click()
+    expect(page.get_by_role("textbox", name="Album", exact=True)).to_have_count(1)
+    expect(one.get_by_role("textbox", name="Album", exact=True)).to_have_value("TEST Comp")
+    shoot(page, "a-compilation-edited")
 
 
 def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):

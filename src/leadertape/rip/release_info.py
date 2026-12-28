@@ -20,6 +20,7 @@ class Group:
     """One release's tracks, as the tracklist gives them, and the release they're from."""
     block: tracklist.Block
     items: list[Item]                       # (none of one that isn't released: they're found from the gaps, unreleased.py)
+    lines: list[int] = field(default_factory=list)         # the line each is on in the tracklist; none for a link's own tracks
     release: metadata.Release | None = None
     whole: bool = False                     # its items are the whole release; the recording decides which are on it
     warnings: list[tuple[Item, str]] = field(default_factory=list)   # (item, text), raised once it's settled which
@@ -30,9 +31,10 @@ class Group:
 
 def find_releases(text: str, report: Report, services: Services
                   ) -> tuple[list[Group], dict[str, metadata.Release]]:
-    """The tracks a tracklist (`text`) names, a group for each release, in its order; and the releases, by the key their
-    tracks have as `release_id`. What's to say about it goes in the `report`; a tracklist or a link that can't be read
-    raises. It takes nothing of the recording's: which of the tracks are on it is for `pipeline.analyse`, after."""
+    """The tracks a tracklist (`text`) names, a group for each release (`in_order` has them as they're listed); and the
+    releases, by the key their tracks have as `release_id`. What's to say about it goes in the `report`; a tracklist or a
+    link that can't be read raises. It takes nothing of the recording's: which of the tracks are on it is for
+    `pipeline.analyse`, after."""
     tl = tracklist.parse(text)
     for line in tracklist.describe(tl) + tl.notes:
         log(f"  {line}")
@@ -53,6 +55,17 @@ def find_releases(text: str, report: Report, services: Services
             c.release = key
     name_tracks([it for g in groups for it in g.items], releases)
     return groups, releases
+
+
+def in_order(groups: list[Group]) -> list[Item]:
+    """Every group's tracks in the order they're listed, which is the order they were recorded in. A group's needn't be
+    together: a compilation typed out has a group for each artist, wherever theirs are on it. A link's own tracks go where
+    the link is, after what's listed before it."""
+    placed, last = [], 0
+    for g in groups:
+        placed += zip(g.lines or [last] * len(g.items), g.items, strict=True)
+        last = max([last, *g.lines])
+    return [it for _, it in sorted(placed, key=lambda p: p[0])]
 
 
 def name_tracks(items: list[Item], releases: dict[str, metadata.Release]) -> None:
@@ -99,6 +112,7 @@ def groups_of(block: tracklist.Block, source: str, report: Report, services: Ser
         g = Group(block=block, items=[], release=rel, whole=block.whole)
         if block.rows:
             for r in filter_only(block.rows, block, rel):
+                g.lines.append(r.line)
                 t = match_row(r, rel)
                 it = item_of(r, block)
                 it.track = t
@@ -132,7 +146,7 @@ def groups_of(block: tracklist.Block, source: str, report: Report, services: Ser
         parts = list(by_artist.values())
     groups = []
     for part in parts:
-        g = Group(block=block, items=[item_of(r, block) for r in part], whole=block.whole)
+        g = Group(block=block, items=[item_of(r, block) for r in part], lines=[r.line for r in part], whole=block.whole)
         artist = discogs.clean_artist(block.artist)
         if block.mix:
             artist = artist or ("Various" if block.album else "")

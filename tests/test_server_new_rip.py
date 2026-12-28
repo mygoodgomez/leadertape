@@ -70,6 +70,12 @@ def test_tracklist_check(client):
     assert not r["readable"] and "no artist" in r["problem"] and r["question"] is None
 
 
+def test_the_tracks_are_shown_in_the_order_listed(client):
+    r = client.post("/api/tracklist/check", json={"text": "First | A | X | 0:35\nSecond | B | X | 0:20\nThird | A | X | 0:28\n"}).json()
+    assert [t["title"] for t in r["listed"]] == ["First", "Second", "Third"] and r["tracks"] == 3
+    assert r["releases"] == ["A – X: 2 tracks", "B – X: 1 track"]
+
+
 def test_a_mix_with_the_time_each_track_starts_is_checked(client):
     """Each start is told apart from a length, and times that can't be start times are asked about."""
     mix = "TEST DJ – TEST Mix\n0:00 A – One\n5:48 B – Two  4:10\n"
