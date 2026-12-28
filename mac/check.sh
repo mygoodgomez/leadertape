@@ -496,8 +496,9 @@ until_said "$I" menu_bar.shown True 2
 ok "switched on: the menu bar item there at once, $(field "$I" menu_bar.title)"
 api GET /api/record
 ENGINE_S=$(field "$T/answer.json" seconds)
-ITEM_S=$(field "$I" menu_bar.seconds)
-TITLE=$(field "$I" menu_bar.title)
+cp "$I" "$T/item.json"                  # (both from one look at it: the time goes on between two)
+ITEM_S=$(field "$T/item.json" menu_bar.seconds)
+TITLE=$(field "$T/item.json" menu_bar.title)
 about "$ITEM_S" "$ENGINE_S" 1 || fail "the menu bar item has $ITEM_S s, the engine $ENGINE_S s"
 S=$(printf '%.0f' "$ITEM_S")
 [ "$TITLE" = "$(printf '● %02d:%02d' $(( S / 60 )) $(( S % 60 )))" ] || fail "the menu bar item shows “${TITLE}” for $ITEM_S s"

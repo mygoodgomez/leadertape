@@ -10,7 +10,7 @@ from urllib.parse import quote
 import numpy as np
 import pytest
 
-from leadertape import LeadertapeError
+from leadertape import LeadertapeError, events
 from leadertape.server.written import would_write
 from leadertape.sound import audio
 
@@ -22,7 +22,6 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     was quit in leaves that too.) Trying it again doesn't ask about those, but asks about any other file of those names:
     one it hadn't got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written
     anew."""
-    from leadertape import events
     from leadertape.rip import encoding
     real, hold = encoding.encode_track, threading.Event()
     hold.set()
@@ -107,7 +106,6 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
 def stopped_make(client, monkeypatch):
     """A make stopped once its first track (of two) is made: the client, the rip's id, its tracks' files, and which
     tracks have been encoded since, by title (a list, filled in as they are)."""
-    from leadertape import events
     from leadertape.rip import encoding
     real, go_on, encoded = encoding.encode_track, threading.Event(), []
 
@@ -734,3 +732,31 @@ def test_a_full_disk_is_said_as_one(client, monkeypatch, error):
     assert wait(client, job_id, ("done", "failed"))["error"] == "the disk filled up"
     with client.stream("GET", f"/api/jobs/{job_id}/events") as r:
         assert "No space left on device" in "".join(r.iter_text())
+
+
+@pytest.mark.parametrize("error, says", [
+    (OSError(28, "No space left on device", "First.mp3"), "No space left on device"),
+    (LeadertapeError("There's no sound in it."), "There's no sound in it."),
+    (ValueError("a bug"), "Traceback"),
+    (events.Cancelled("Cancelled."), "Stopped."),
+], ids=["disk full", "said", "bug", "stopped"])
+def test_why_a_make_ended_is_in_its_log_by_the_time_it_has(client, monkeypatch, error, says):
+    """Once a rip is failed or stopped its log is whole: whoever sees that it is, and reads the log then, reads why."""
+    from leadertape.rip import encoding
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    real, then = jobs.update, []
+
+    def update(id_, **changes):
+        if changes.get("status") in ("failed", "cancelled"):
+            then.append(jobs.events_file(id_).read_text())
+        return real(id_, **changes)
+
+    def ends(*a, **k):
+        raise error
+    monkeypatch.setattr(jobs, "update", update)
+    monkeypatch.setattr(encoding, "encode_track", ends)
+    client.post(f"/api/jobs/{job_id}/render")
+    wait(client, job_id, ("done", "failed", "cancelled"))
+    assert len(then) == 1 and says in then[0]

@@ -171,23 +171,35 @@ WATCH_READY = """(() => {
 })()"""
 
 
-@pytest.mark.parametrize("font", ["slow", "missing"])
+@pytest.mark.parametrize("font", ["slow", "missing", "never"])
 def test_the_page_is_ready_once_its_title_is_in_its_font_in_the_browser(fake_host_server, page, font):
     """The app's launch screen lands its name on the page's own title as the page says it's ready: so not before the
-    title's font has loaded, however slowly it comes. One that can't be had doesn't hold the page up."""
+    title's font has loaded, however slowly it comes. One that can't be had doesn't hold the page up, and one that
+    doesn't come holds it up for a second. (The page's clock stands still but for that second, so that a busy Mac can't
+    use it up before the font is let through.)"""
+    from playwright.sync_api import expect
     page.add_init_script(WATCH_READY)
-
-    def serve_font(route):
-        if font == "missing":
-            return route.abort()
-        time.sleep(0.4)
-        route.continue_()
-    page.route("**/jetbrains-mono-latin-wght-normal-*.woff2", serve_font)
-    page.goto(fake_host_server)
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
+    asked = []
+    title_font = "**/jetbrains-mono-latin-wght-normal-*.woff2"
+    page.route(title_font, lambda route: route.abort() if font == "missing" else asked.append(route))
+    with page.expect_request(title_font):
+        page.goto(fake_host_server, wait_until="commit")
+    expect(page.locator("[data-window-title]")).to_have_text("Leadertape")
+    if font != "missing":
+        page.wait_for_timeout(300)
+        assert host_calls(page, "ready") == []                              # drawn, and waiting for the font
+    if font == "slow":
+        for route in asked:
+            route.continue_()
+    if font == "never":
+        page.clock.run_for(999)
+        assert host_calls(page, "ready") == []
+        page.clock.run_for(1)
     host_told(page, "ready")
     assert len(host_calls(page, "ready")) == 1
-    if font == "slow":
-        assert page.evaluate("window.fontAtReady") is True
+    assert page.evaluate("window.fontAtReady") is (font == "slow")
 
 
 def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):

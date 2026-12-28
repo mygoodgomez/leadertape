@@ -28,7 +28,8 @@ import pytest
 import uvicorn
 
 from leadertape.server.app import STATIC, create_app
-from leadertape.server.recorder import READY_S
+from leadertape.server.recorder import READY_S, STOP_S
+from leadertape.server.shell import KEEP_ALIVE_S
 
 from conftest import offline, stop_jobs
 
@@ -291,7 +292,7 @@ def live_jobs(server):
 
 def serve(app):
     # Port 0: the system picks a free port as uvicorn binds it, so no other worker can take it in between.
-    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", timeout_keep_alive=KEEP_ALIVE_S))
     thread = threading.Thread(target=srv.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
@@ -343,6 +344,23 @@ def resize(page, width: int, height: int = 900) -> None:
           still = now === last ? still + 1 : 0; last = now;
           if (still >= 3) done();
           else if (++frames > 600) fail(new Error("the page kept moving after the resize"));
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    })""")
+
+
+def at_rest(locator) -> dict:
+    """Where what `locator` finds is, once it's been there for three frames running: what's just been drawn can still be
+    moved by what's drawn after it."""
+    return locator.evaluate("""(el) => new Promise((done, fail) => {
+        const shape = () => { const { x, y, width, height } = el.getBoundingClientRect(); return { x, y, width, height }; };
+        let last = JSON.stringify(shape()), still = 0, frames = 0;
+        const tick = () => {
+          const now = JSON.stringify(shape());
+          still = now === last ? still + 1 : 0; last = now;
+          if (still >= 3) done(shape());
+          else if (++frames > 600) fail(new Error("it kept moving"));
           else requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -578,12 +596,25 @@ def record_phase(page, url) -> str:
     return page.request.get(url + "api/record").json()["phase"]
 
 
-def until_idle(page, url, timeout: float) -> None:
-    """Until the recorder is idle: nothing listening, nothing recording."""
+def until_phase(page, url, phases: tuple[str, ...], timeout: float) -> None:
+    """Until the recorder is at one of `phases`."""
     deadline = time.monotonic() + timeout
-    while (phase := record_phase(page, url)) != "idle":
+    while (phase := record_phase(page, url)) not in phases:
         assert time.monotonic() < deadline, f"the recorder is still {phase}"
         time.sleep(0.1)
+
+
+def until_listening(page, url) -> None:
+    """Until the recorder listens to the interface, for as long as the app lets it take to start (STARTS): what the page
+    then does is looked at from there, in the time anything on it has."""
+    until_phase(page, url, ("checking",), READY_S)
+
+
+def until_idle(page, url, timeout: float) -> None:
+    """Until the recorder is idle, nothing listening and nothing recording: told to stop within `timeout` s, as leaving
+    a page that listens does, and then stopped, for as long as the app lets it take to (STOP_S; past that it's killed)."""
+    until_phase(page, url, ("stopping", "idle"), timeout)
+    until_phase(page, url, ("idle",), STOP_S)
 
 
 @pytest.fixture

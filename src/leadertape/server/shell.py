@@ -169,6 +169,12 @@ def token() -> str | None:
     return t if len(t) >= SHORTEST_TOKEN else None
 
 
+# How long a connection stays open with nothing asked on it (s): long enough that the browser is who closes it. uvicorn's own
+# 5 s lost a change saved just as they were up. A browser asks again for what it was reading when a connection closes under
+# it, but doesn't send a change again: the page said Leadertape isn't running.
+KEEP_ALIVE_S = 3600
+
+
 def server_class(ready: Callable[[int], None]):
     """uvicorn's Server, calling `ready(port)` once it's listening: the port asked for, or the one it was given for
     port 0."""

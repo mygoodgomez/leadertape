@@ -233,10 +233,10 @@ def serve(argv: list[str]) -> int:
         shell.follow(app.state.activity)
     # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
-    from .server.shell import server_class as listening_server
+    from .server.shell import KEEP_ALIVE_S, server_class as listening_server
     server_class = listening_server(shell_listening if shell else listening)
-    server = server_class(uvicorn.Config(LoadsSoundLater(app), host="127.0.0.1", port=args.port,
-                                         log_level="warning", timeout_graceful_shutdown=5))
+    server = server_class(uvicorn.Config(LoadsSoundLater(app), host="127.0.0.1", port=args.port, log_level="warning",
+                                         timeout_graceful_shutdown=5, timeout_keep_alive=KEEP_ALIVE_S))
     handle_exit = server.handle_exit
 
     def on_exit(sig, frame) -> None:

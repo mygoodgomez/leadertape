@@ -11,7 +11,8 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle, until_true
+from e2e import (AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle,
+                 until_listening, until_true)
 
 TODAY = re.compile(r"^Today, \d{1,2}:\d\d [AP]M")       # what a rip with no release info is called: when it was started
 
@@ -188,6 +189,7 @@ def test_record_in_the_browser(record_server, page):
 
     page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
     expect(stages.locator("[aria-current=step]")).to_have_text("Recording")
+    until_listening(page, record_server)
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     # Waiting for its take, the rip has New rip's own Record box: the orange button, and it listens, with the same line
     # under its meter.

@@ -64,13 +64,23 @@ print(base64.b64encode(((Y * zi % p) | ((X * zi % p) & 1) << 255).to_bytes(32, "
 PY
 }
 
+# alone WHAT: runs this script again for `fetch` or `make-key`, with nobody else at either in the same mac/.cache: the
+# tests ask for both from several processes at once. One that waited finds it done.
+alone() {
+  mkdir -p "$MAC/.cache"
+  lockf -k "$MAC/.cache/sparkle.lock" "$MAC/sparkle.sh" "$1"
+}
+fetched() { [ "$(cat "$DIR/.release" 2>/dev/null)" = "$SPARKLE $SPARKLE_SHA" ]; }
+
 case "${1:-}" in
   test-key)
-    if [ ! -s "$TEST_KEY" ]; then
-      mkdir -p "$MAC/.cache"
-      (umask 077 && head -c 32 /dev/urandom | base64 > "$TEST_KEY.part" && mv "$TEST_KEY.part" "$TEST_KEY")
-    fi
+    [ -s "$TEST_KEY" ] || alone make-key
     echo "$TEST_KEY"
+    exit
+    ;;
+  make-key)            # (by `alone`)
+    [ -s "$TEST_KEY" ] ||
+      (umask 077 && head -c 32 /dev/urandom | base64 > "$TEST_KEY.part" && mv "$TEST_KEY.part" "$TEST_KEY")
     exit
     ;;
   public-key)
@@ -78,11 +88,16 @@ case "${1:-}" in
     public_key "$2"
     exit
     ;;
-  "") ;;
+  "")
+    fetched || alone fetch
+    echo "$DIR"
+    exit
+    ;;
+  fetch) ;;            # (by `alone`: the rest)
   *) echo "usage: mac/sparkle.sh [test-key | public-key FILE]" >&2; exit 2 ;;
 esac
 
-if [ "$(cat "$DIR/.release" 2>/dev/null)" != "$SPARKLE $SPARKLE_SHA" ]; then
+if ! fetched; then
   archive=$MAC/.cache/src/Sparkle-$SPARKLE.tar.xz
   mkdir -p "$MAC/.cache/src"
   if [ ! -f "$archive" ]; then
@@ -132,4 +147,3 @@ PLIST
   echo "$SPARKLE $SPARKLE_SHA" > "$DIR.part/.release"
   mv "$DIR.part" "$DIR"
 fi
-echo "$DIR"

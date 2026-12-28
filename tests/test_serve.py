@@ -107,6 +107,25 @@ def serving(tmp_path, *args, notify=False, env=None):
             serve.stop()
 
 
+def test_a_connection_left_idle_still_takes_what_is_saved(tmp_path):
+    """A browser keeps its connections, and doesn't send a change again when one is closed under it: uvicorn's own 5 s of
+    nothing asked would do that."""
+    serve = Serve(tmp_path, "--no-notify")
+    try:
+        conn = HTTPConnection("127.0.0.1", serve.port(), timeout=10)
+        conn.request("GET", "/")
+        token = re.search(r'name="leadertape-token" content="([^"]+)"', conn.getresponse().read().decode())[1]
+        used = conn.sock
+        time.sleep(6)
+        conn.request("PUT", "/api/settings", body=json.dumps({"clean": "light"}),
+                     headers={"content-type": "application/json", "x-leadertape-token": token})
+        r = conn.getresponse()
+        assert r.status == 200 and json.loads(r.read())["clean"] == "light"
+        assert conn.sock is used                                       # (not one opened again)
+    finally:
+        serve.stop()
+
+
 def pretend_take(tmp_path):
     """A take for --fake-input to play: 52 s of a side."""
     take = tmp_path / "TEST take.wav"
