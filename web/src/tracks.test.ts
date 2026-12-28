@@ -31,8 +31,8 @@ test.each([
 });
 
 test("a track goes by its place on the record, then its number, then where it is in the recording", () => {
-  const of = (t: object) => trackNumber({ position: "", number: null, index: 2, ...t } as unknown as PlanTrack);
-  expect([of({ position: "A1", number: 1 }), of({ number: 7 }), of({})]).toEqual(["A1", 7, 3]);
+  const of = (t: object) => trackNumber({ position: "", number: null, called: "3", ...t } as unknown as PlanTrack);
+  expect([of({ position: "A1", number: 1 }), of({ number: 7 }), of({})]).toEqual(["A1", 7, "3"]);
 });
 
 test("a track more than six seconds longer or shorter than the release says is well off it", () => {

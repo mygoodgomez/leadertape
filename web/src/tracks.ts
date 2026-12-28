@@ -4,8 +4,8 @@
 import type { Plan, PlanTrack } from "./api";
 
 /** As the release numbers it (A1, B2…), else its place in the recording. */
-export function trackNumber(t: PlanTrack) {
-  return t.position || t.number || t.index + 1;
+export function trackNumber(t: Pick<PlanTrack, "position" | "number" | "called">) {
+  return t.position || t.number || t.called;
 }
 
 const OFF_S = 6;              // a track this much longer or shorter than the release says is well off it (pipeline.py's OFF_S)

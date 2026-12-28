@@ -8,7 +8,7 @@ from pathlib import Path
 from .. import folders
 from ..catalogs import genres
 from ..inputs import format_time
-from ..rip import output
+from ..rip import arranging, output
 from ..rip.plan import NO_SPEED, Plan, relative
 from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, FAULTS, PRESETS, CleanSpec
 from .jobs import cover_url
@@ -48,7 +48,7 @@ def made_size(files) -> int:
 
 def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
     """Release `key`'s tracks that aren't on the recording, in the release's order."""
-    on = {id(it.track) for it in plan.items if it.release_id == key and it.track}
+    on = {id(it.track) for it in arranging.flat(plan.items) if it.release_id == key and it.track}
     return [{"position": t.position, "number": t.number, "title": t.title, "length": t.duration}
             for t in rel.tracks if id(t) not in on]
 
@@ -71,7 +71,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "genre_ideas": [] if rel.genre else genres.ideas(rel.style_hints),
         })
     checks = plan.to_check()
-    place = {it.id: i for i, it in enumerate(plan.items)}          # (the page goes by a track's place in the list)
+    place = {c.id: plan.place_of(c) for c in checks}               # (the page goes by a track's place in the list)
     tracks = []
     made = False
     for i, it in enumerate(plan.items):
@@ -80,9 +80,9 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
         play = next((key for key in PLAY_ORDER if key in there), None)
         made = made or bool(there)
         tracks.append({
-            "index": i, "release": it.release_id,
-            "position": it.track.position if it.track else "",
-            "number": it.track.number if it.track else None,
+            "index": i, "id": it.id, "release": it.release_id,
+            "position": it.position,
+            "number": it.track.number if it.track else None, "called": it.called,
             "title": it.out_title, "artist": it.out_artist,
             "starts_at": plan.offset + seg.cut_start, "ends_at": plan.offset + seg.cut_end,
             "starts_at_text": format_time(plan.offset + seg.cut_start),
@@ -97,16 +97,19 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "music_start": plan.offset + seg.music_start, "music_end": plan.offset + seg.music_end,
             "split_after": split_info(plan, i),
             "cut_off": (cut := plan.report.find("cut_off", it.id)) and cut.text,
-            "checks": [c.text for c in checks if c.track == it.id and c.kind != "split"],
-            "start_set": it.trim_in is not None, "end_set": it.trim_out is not None,
+            "checks": [c.text for c in checks if place[c.id] == i and c.kind != "split"],
+            "start_set": it.trim_in is not None, "end_set": it.last.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags), "make": it.make, "gap": plan.gap_after(i),
+            "split_off": it.cut is not None, "extra": it.cut is not None and it.track is None, "can_join": arranging.can_join(plan, i),
+            "joined": [{"id": p.id, "position": p.position, "number": p.track.number if p.track else None,
+                        "called": p.called, "title": p.out_title, "length": p.length_given} for p in it.parts],
         })
     r = plan.result or plan.report
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at,
+        "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place[c.id], "at": c.at,
                     "release": c.release, "about": c.about, "fix": plan.fix_for(c)} for c in checks],
         "made": plan.result is not None and made,
         "kept": [i for i, it in enumerate(plan.items) if it.id in kept],
@@ -114,7 +117,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
         "making": plan.options.output.describe(),
         "first_file": first_file(plan, files_folder),
         "report": plan.report_file.name,
-        "notes": plan.notes(r), "unrecorded": plan.unrecorded,
+        "notes": plan.notes(r), "unrecorded": plan.not_recorded,
         "chain": r.chain, "cleanup": plain_cleanup(plan), "folder": str(plan.folder),
         "folders": [{"path": str(folder), "file": next(
             (names[f] for it in plan.items if plan.folder_of(it) == folder for f in it.files.values() if folders.there(f)),
@@ -134,7 +137,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "levels": [{"level": name, **{k: getattr(CleanSpec(**preset), k) for k in ("derumble", "declick", "decrackle", "dehiss")}}
                        for name, preset in (("none", {}), *PRESETS.items())],
         },
-        "marks": [plain_mark(plan, m) for m in plan.marks],
+        "marks": [plain_mark(plan, m) for m in plan.marks], "arrangement": arranging.arrangement(plan),
     }
 
 
@@ -182,7 +185,8 @@ def split_info(plan: Plan, i: int) -> dict | None:
         return None
     seg = plan.items[i].segment
     at = seg.split_after.time if seg.split_after else (seg.cut_end + plan.items[i + 1].segment.cut_start) / 2
-    doubt = plan.report.find("split", plan.items[i].id)
+    about = arranging.before_change(plan.items, i)         # (None: the next track was split off here, by hand)
+    doubt = plan.report.find("split", about) if about else None
     return {
         "index": i,
         "time": plan.offset + at,
@@ -190,7 +194,7 @@ def split_info(plan: Plan, i: int) -> dict | None:
         "doubt": doubt and doubt.text,
         "reasons": seg.flags,
         "candidates": sorted({round(plan.offset + c.time, 2) for c in seg.candidates} - {round(plan.offset + at, 2)}),
-        "moved": plan.items[i].id in plan.overrides,
+        "moved": about is None or about in plan.overrides,
     }
 
 

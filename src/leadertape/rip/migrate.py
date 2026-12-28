@@ -166,7 +166,9 @@ def _plan_10(d: dict) -> dict:
     before. A check that a track is cut off or too long says by how much in whole seconds, and no longer repeats the two
     lengths beside it. A recording has its samples' checksum (`samples`): not known, for one from before. The faults of
     the setup that can be fixed in the files are kept with what was measured of them (`faults`), and which are fixed
-    (`fixes`): none, for a rip from before, until its tracks are ID'd again."""
+    (`fixes`): none, for a rip from before, until its tracks are ID'd again. What's decided has each track the person
+    split off another (`cuts`) and which are joined to the one before them (`joined`), and what's derived, the list the
+    files are made from, in order, each track with those joined to it (`order`): the tracks as found, before."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
     for t in d["measured"]["tracks"]:
@@ -181,8 +183,9 @@ def _plan_10(d: dict) -> dict:
         cut_off.append(c)
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
                 "faults": []}
-    return {**d, "measured": measured, "decided": {**decided, "make": {}, "options": {**decided["options"], "fixes": []}},
-            "derived": {**derived, "cut_off": cut_off}}
+    return {**d, "measured": measured, "decided": {
+        **decided, "make": {}, "cuts": [], "joined": [], "options": {**decided["options"], "fixes": []}},
+        "derived": {**derived, "cut_off": cut_off, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
 
 
 # What a track had from the last make of its files, in version 8.

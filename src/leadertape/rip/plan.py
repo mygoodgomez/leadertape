@@ -39,7 +39,7 @@ from ..inputs import format_time
 from ..sound.sound_types import (FAULTS, MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, Fault, LoudSpec, Marked, NoiseMap,
                                  Segment, SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, fix_stages,
                                  signed_speed, speed_mismatch)
-from . import as_json, migrate, output
+from . import arranging, as_json, migrate, output
 from .output import OutputSpec
 
 if typing.TYPE_CHECKING:
@@ -129,6 +129,12 @@ class Item:
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
     make: bool = True               # whether it gets a file: False, the person left it out
+    # What the person did to the track list (arranging.py):
+    cut: float | None = None        # where it was split off the track before it (s, analysed audio); None: ID tracks found it
+    joined: bool = False            # it's one file with the track before it, whose `parts` it's in
+    parts: list["Item"] = field(default_factory=list)      # the tracks joined to it, in order: they aren't in the list
+    place: str = ""                 # for one split off that the release doesn't have: where on the record it is ("B3")
+    called: str = ""                # its position, or its number, or with neither, its place among the tracks found
 
     @property
     def file(self) -> Path | None:
@@ -136,12 +142,29 @@ class Item:
         return next(iter(self.files.values()), None)
 
     @property
-    def reference(self) -> float | None:
+    def length_given(self) -> float | None:
+        """Its own length, as the release or the tracklist gives it."""
         return (self.track.duration if self.track and self.track.duration else None) or self.listed
 
     @property
+    def reference(self) -> float | None:
+        """How long its file should be: its length as given, with those joined to it; None when one isn't."""
+        given = [it.length_given for it in (self, *self.parts)]
+        return sum(given) if all(given) else None
+
+    @property
+    def last(self) -> "Item":
+        """The track its end is the end of: the last of those joined to it, or itself."""
+        return self.parts[-1] if self.parts else self
+
+    @property
+    def position(self) -> str:
+        """Its place on the release ("A1"), or on the record for one the release doesn't have; "" when neither says."""
+        return self.track.position if self.track else self.place
+
+    @property
     def out_title(self) -> str:
-        return self.tags.get("title") or (self.track.title if self.track else self.title)
+        return self.tags.get("title") or (self.track.title if self.track else self.title or self.place)
 
     @property
     def out_artist(self) -> str:
@@ -305,10 +328,16 @@ class Plan:
     releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
 
     def __post_init__(self) -> None:
+        arranging.settle_in(self)
         self.releases = {key: dataclasses.replace(rel) for key, rel in self.found.items()}
         for key, edits in self.release_edits.items():
             for name, value in edits.items():
                 setattr(self.releases[key], name, Path(value) if name == "art_file" else value)
+
+    @property
+    def not_recorded(self) -> list[str]:
+        """The tracks on the releases that aren't on the recording, a line for each release."""
+        return arranging.not_recorded(self)
 
     # --- the recording ------------------------------------------------------------------------------
     # The one place that takes a rip to be of one recording: what reads the sound asks here for it.
@@ -419,7 +448,7 @@ class Plan:
         number = it.track.number if it.track else 0
         return {"artist": it.out_artist, "title": it.out_title, "album": rel.album, "album_artist": rel.artist,
                 "label": label, "catno": catno, "year": rel.year, "genre": rel.genre,
-                "position": it.track.position if it.track else "", "number": f"{number:02d}" if number else "",
+                "position": it.position, "number": f"{number:02d}" if number else it.place,
                 "total": str(rel.total) if rel.total else "", "date": self.date}
 
     def folder_of(self, it: Item) -> Path:
@@ -495,8 +524,32 @@ class Plan:
         after = self.items[index + 1].segment.music_end
         if not before + 1 < t < after - 1:
             raise LeadertapeError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
-        self.overrides[self.items[index].id] = t
+        if (kept_by := arranging.before_change(self.items, index)) is None:
+            self.items[index + 1].cut = t                # (where the next was split off it)
+        else:
+            self.overrides[kept_by] = t
         self.resegment()
+
+    def track(self, index: int) -> Item:
+        if not 0 <= index < len(self.items):
+            raise LeadertapeError(f"There's no track {index}.")
+        return self.items[index]
+
+    def split(self, index: int, time_in_recording: float, *, start_there: bool = True) -> None:
+        arranging.split(self, index, time_in_recording, start_there=start_there)
+
+    def join(self, index: int) -> None:
+        arranging.join(self, index)
+
+    def separate(self, id: str) -> None:
+        arranging.separate(self, id)
+
+    def rearrange(self, was: dict) -> None:
+        arranging.rearrange(self, was)
+
+    def release_track(self, it: Item) -> int | None:
+        """Which of its release's tracks a track is: its place in the release's list."""
+        return it.track and next(n for n, t in enumerate(self.found[it.release_id].tracks) if t is it.track)
 
     def track_bounds(self, index: int) -> tuple[float, float]:
         """Where track `index`'s file may start and end (s, analysed audio): between the splits either side
@@ -509,11 +562,10 @@ class Plan:
     def set_trim(self, index: int, **edges: float | None) -> None:
         """Set where track `index`'s file starts (`start`) or ends (`end`), in seconds from the start of the
         recording file, or None to go back to the automatic point (the music ± a little silence)."""
-        if not 0 <= index < len(self.items):
-            raise LeadertapeError(f"There's no track {index}.")
         from .sound_code import track_edges
-        it = self.items[index]
-        before = (it.trim_in, it.trim_out)
+        it = self.track(index)
+        last = it.last                       # (whose end the end is, with tracks joined to it)
+        before = (it.trim_in, last.trim_out)
         lo, hi = self.track_bounds(index)
         # Splits sit on the 10 ms level frames, so an edge put where a split was just moved to can be a few ms
         # past it: within a frame, it goes to the split.
@@ -524,12 +576,12 @@ class Plan:
             if t is not None and not lo - slack <= t - self.offset <= hi + slack:
                 raise LeadertapeError(f"{format_time(t)} is outside “{it.out_title}”: it has to be between "
                                     f"{format_time(lo + self.offset)} and {format_time(hi + self.offset)}.")
-            setattr(it, "trim_in" if edge == "start" else "trim_out",
+            setattr(*((it, "trim_in") if edge == "start" else (last, "trim_out")),
                     None if t is None else min(max(t - self.offset, lo), hi))
-        wanted = (it.trim_in, it.trim_out)
+        wanted = (it.trim_in, last.trim_out)
         self.resegment()
-        if (it.trim_in, it.trim_out) != wanted:
-            it.trim_in, it.trim_out = before
+        if (it.trim_in, last.trim_out) != wanted:
+            it.trim_in, last.trim_out = before
             self.resegment()
             raise LeadertapeError(f"“{it.out_title}” would be shorter than {MIN_TRACK:g} s.")
         # An edge put by hand is where the person wants it: what it says about where the track sits, and the
@@ -547,27 +599,22 @@ class Plan:
         """Put track `index`'s file edges where they were set by hand, dropping any that no longer fit (after
         a split moved). The music is clamped to the file, so its length and fades follow."""
         it = self.items[index]
-        seg = it.segment
+        seg, last = it.segment, it.last
         lo, hi = self.track_bounds(index)
         if it.trim_in is not None and not lo - 0.001 <= it.trim_in <= seg.cut_end - MIN_TRACK:
             it.trim_in = None
         if it.trim_in is not None:
             seg.cut_start = it.trim_in
-        if it.trim_out is not None and not seg.cut_start + MIN_TRACK <= it.trim_out <= hi + 0.001:
-            it.trim_out = None
-        if it.trim_out is not None:
-            seg.cut_end = it.trim_out
+        if last.trim_out is not None and not seg.cut_start + MIN_TRACK <= last.trim_out <= hi + 0.001:
+            last.trim_out = None
+        if last.trim_out is not None:
+            seg.cut_end = last.trim_out
         seg.music_start = min(max(seg.music_start, seg.cut_start), seg.cut_end)
         seg.music_end = min(max(seg.music_end, seg.music_start), seg.cut_end)
 
     def resegment(self) -> None:
-        from .sound_code import track_edges
-        sound, upper = self.sound_db()
-        moved = {i: self.overrides[it.id] for i, it in enumerate(self.items) if it.id in self.overrides}
-        segments = track_edges.find_segments(sound, [it.reference for it in self.items], overrides=moved,
-                                             upper=upper, offset=self.offset)
-        for it, seg in zip(self.items, segments):
-            it.segment = seg
+        """Place the tracks again, from what the person set."""
+        arranging.place_tracks(self)
         # One moved by hand is where the person wants it.
         self.report.settled |= {c.id for c in self.report.checks if c.kind == "split" and c.track in self.overrides}
         for i in range(len(self.items)):
@@ -580,15 +627,13 @@ class Plan:
         self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
         for i, it in enumerate(self.items):
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
-            trimmed = it.trim_in is not None or it.trim_out is not None
+            trimmed = it.trim_in is not None or it.last.trim_out is not None
             if not trimmed and (warning := track_edges.cut_off_warning(it.segment, self.made_length(i))):
                 self.report.add(cut_off(it, it.out_title, warning))
 
     def set_make(self, index: int, make: bool) -> None:
         """Make a file of track `index`, or leave it out. It stays in the list, and the others keep their numbers."""
-        if not 0 <= index < len(self.items):
-            raise LeadertapeError(f"There's no track {index}.")
-        self.items[index].make = make
+        self.track(index).make = make
 
     def gap_after(self, index: int) -> float | None:
         """Where a track that comes out longer than the release says could end instead (s, recording): the quiet spot
@@ -611,11 +656,12 @@ class Plan:
     def settle(self, kind: str, index: int) -> None:
         """Take what there is of a kind about track `index` (for a split, the change after it) off the list, for good."""
         it = self.items[index]
+        about = arranging.before_change(self.items, index) if kind == "split" else it.id
         found = {c.id for report in (self.report, self.result) if report
-                 for c in report.checks if c.kind == kind and c.track == it.id}
+                 for c in report.checks if c.kind == kind and c.track == about and about}
         if kind == "cut_off":                    # (one worked out later too, or found if it's ID'd again)
             found.add(check_id(kind, it.id))
-        elif kind == "split" and not found and it.segment.split_after:
+        elif kind == "split" and about and not found and it.segment.split_after:
             found.add(split_id(self.offset + it.segment.split_after.time))
         self.report.settled |= found
 
@@ -652,7 +698,7 @@ class Plan:
         """The notes to show: the report's, the warnings only worth knowing, and the lengths compared as
         they stand."""
         r = report or self.report
-        return r.cleanup_notes + r.fyi() + r.notes + [n for n in [self.length_note()] if n]
+        return r.cleanup_notes + r.fyi() + r.notes + arranging.joined_note(self) + [n for n in [self.length_note()] if n]
 
     def corrected(self) -> set[str]:
         """The things to check (their ids) that a correction turned on deals with: a side's wow, with Wow on, and the
@@ -674,10 +720,19 @@ class Plan:
     def _matters(self, c: Check) -> bool:
         """Whether a check is about something that's made: a track that isn't left out, or for a track change, either of
         the two it's between."""
-        i = next((i for i, it in enumerate(self.items) if it.id == c.track), None)
-        if i is None:
+        if c.track is None:
             return True
-        return any(it.make for it in self.items[i:i + 2 if c.kind == "split" else i + 1])
+        i = self.place_of(c)
+        return i is not None and any(it.make for it in self.items[i:i + 2 if c.kind == "split" else i + 1])
+
+    def place_of(self, c: Check) -> int | None:
+        """The track a check is about: its place in the list, or that of the one it's joined to; for a track change, the
+        track before it. None when it's about none, or a change between two that are joined."""
+        if c.track is None:
+            return None
+        if c.kind == "split":
+            return next((i for i in range(len(self.items) - 1) if arranging.before_change(self.items, i) == c.track), None)
+        return next((i for i, it in enumerate(self.items) if c.track in (it.id, *(p.id for p in it.parts))), None)
 
     # --- clicks marked by hand ---------------------------------------------------------------------------
 
@@ -969,33 +1024,34 @@ class Plan:
         del options["audio"]                              # (the recording's)
         if self.options.clean and self.options.clean.tracks is not None:
             options["clean"]["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in self.options.clean.tracks]
-        trims = {it.id: {"start": it.trim_in, "end": it.trim_out} for it in self.items}
+        every = arranging.flat(self.items)
+        trims = {it.id: {"start": it.trim_in, "end": it.trim_out} for it in every}
         return as_json.dump({
             "version": migrate.PLAN_VERSION,
             "measured": {
                 "started": self.started, "date": self.date, "recordings": self.recordings,
                 "releases": self.found,
                 "tracks": [{**{name: getattr(it, name) for name in MEASURED},
-                            "release_track": it.track and next(
-                                n for n, t in enumerate(self.found[it.release_id].tracks) if t is it.track)}
-                           for it in self.items],
+                            "release_track": self.release_track(it)} for it in arranging.found_tracks(self.items)],
                 "sides": self.sides, "faults": self.faults, "unrecorded": self.unrecorded, "checks": measured,
                 "notes": self.report.notes},
             "decided": {
                 "options": options, "splits": self.overrides,
                 "trims": {i: t for i, t in trims.items() if any(edge is not None for edge in t.values())},
-                "make": {it.id: it.make for it in self.items if not it.make},
-                "tags": {it.id: it.tags for it in self.items if it.tags},
+                "make": {it.id: it.make for it in every if not it.make},
+                "tags": {it.id: it.tags for it in every if it.tags},
+                "cuts": arranging.cuts(self), "joined": [it.id for it in every if it.joined],
                 "releases": {key: edits for key, edits in self.release_edits.items() if edits},
                 "settled": sorted(self.report.settled), "marks": self.marks},
             "derived": {
+                "order": [[it.id, *(p.id for p in it.parts)] for it in self.items],
                 "segments": {it.id: it.segment for it in self.items}, "cut_off": derived,
                 "stages": self.stages, "gap": self.gap, "noise": self.noise,
                 "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
             "made": {
-                "tracks": {it.id: {name: getattr(it, name) for name in MADE} for it in self.items},
+                "tracks": {it.id: {name: getattr(it, name) for name in MADE} for it in every},
                 "report": self.result and {name: getattr(self.result, name) for name in MADE_REPORT},
-            } if self.result or any(it.files for it in self.items) else None,
+            } if self.result or any(it.files for it in every) else None,
         })
 
     def recording_found(self, path: Path, checksum: str, codec: str) -> None:
@@ -1003,7 +1059,7 @@ class Plan:
         and codec these are. All that point at it by its checksum do still."""
         recording = self.recordings[0]
         was, recording.path, recording.checksum, recording.codec = recording.checksum, path, checksum, codec
-        for it in (*self.items, *self.sides):
+        for it in (*arranging.flat(self.items), *self.sides):
             if it.recording == was:
                 it.recording = checksum
 
@@ -1022,16 +1078,20 @@ class Plan:
         measured, decided, derived, made = d["measured"], d["decided"], d["derived"], d["made"]
         recordings = as_json.load(list[Recording], measured["recordings"])
         found = as_json.load(dict[str, Release], measured["releases"])
-        items = []
-        for row in measured["tracks"]:
+        every: dict[str, Item] = {}
+        for row in [*measured["tracks"], *arranging.saved_cuts(measured["tracks"], decided["cuts"], found)]:
             trim = decided["trims"].get(row["id"], {})
             it = as_json.load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
                               "trim_out": trim.get("end"), "tags": decided["tags"].get(row["id"], {}),
-                              "make": decided["make"].get(row["id"], True),
+                              "make": decided["make"].get(row["id"], True), "joined": row["id"] in decided["joined"],
                               **(made["tracks"].get(row["id"], {}) if made else {})})
             if row["release_track"] is not None:
                 it.track = found[it.release_id].tracks[row["release_track"]]
-            items.append(it)
+            every[it.id] = it
+        items = []
+        for first, *parts in derived["order"]:
+            every[first].parts = [every[i] for i in parts]
+            items.append(every[first])
         options = as_json.load(Options, {**decided["options"], "audio": recordings[0].path})
         if (clean := options.clean) and clean.tracks is not None:            # (0: none of the tracks there are)
             clean.tracks = {n for n, it in enumerate(items, 1) if it.id in clean.tracks} or {0}

@@ -13,6 +13,7 @@ import { asItWas, cleanupNow, differs, fixing } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
 import { EqPanel } from "./Eq";
 import { edgeOf, placeChecks, toCheckText } from "./checks";
+import { follow, type TrackCommand } from "./arranging";
 import { extraMarks } from "./clicks";
 import {
   edgeAt, edgeRange, endingView, hearing, pushed, step, type Edge, type EdgeAt, type EdgeRef, type View,
@@ -64,6 +65,20 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const [marking, setMarking] = useState<HandMark[]>([]);              // clicks marked, being looked for
   const listenAfter = useRef<number | null>(null);                    // a mark to listen to once it's found
   const versionOf = (v: Variant) => cleanupKey(plan, v);
+
+  // The page goes by a track's place in the list, which a split or a join changes: what was open, selected or heard is
+  // still so. (Before anything's drawn of the new list.)
+  const [listed, setListed] = useState(plan.tracks);
+  if (listed !== plan.tracks) {
+    setListed(plan.tracks);
+    if (listed.map((t) => t.id).join("\n") !== plan.tracks.map((t) => t.id).join("\n")) {
+      const now = (e: EdgeRef | null) => { const track = e && follow(listed, plan.tracks, e.track); return track === null ? null : { ...e!, track }; };
+      setEditing((i) => (i === null ? null : follow(listed, plan.tracks, i)));
+      setSelected(now);
+      setHeard(now);
+      setDraft(null);
+    }
+  }
 
   const splits = useMemo(() => plan.tracks.flatMap((t) => (t.split_after ? [t.split_after] : [])), [plan]);
   // Where one track ends and the next starts, after track i; those Leadertape is unsure of are to check.
@@ -160,6 +175,17 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
     const tr = plan.tracks[i];
     edit({ trims: { [i]: { start: null, end: null } } },
       { trims: { [i]: { start: tr.start_set ? tr.starts_at : null, end: tr.end_set ? tr.ends_at : null } } });
+  };
+
+  /** Split a track, join it with the next, separate one again, or say whether it's made. What undoes the first three is
+   * the list of tracks as it is now. */
+  const command = (c: TrackCommand, findStart = false) => {
+    if (c.does === "make") return void edit({ make: { [c.track]: c.make } }, { make: { [c.track]: !c.make } });
+    const body: PlanEdit = c.does === "split" ? { split: { track: c.track, at: round3(c.at), find_start: findStart } }
+      : c.does === "join" ? { join: c.track } : { separate: c.id };
+    void edit(body, { arrangement: plan.arrangement }).then((done) => {
+      if (done && c.does === "split") setSelected({ track: c.track + 1, edge: "start" });      // (to hear it, and move it)
+    });
   };
 
   const waveformBox = useRef<HTMLElement>(null);
@@ -352,7 +378,8 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const to = (c: PlanCheck) => destination(c, plan, showMoment, showCleanup);
   const actions: TrackActions = {
     onOpen: openTrack,
-    onMake: (i, make) => edit({ make: { [i]: make } }, { make: { [i]: !make } }),
+    onMake: (track, make) => command({ does: "make", track, make }),
+    onCommand: command, onSplitAtGap: (track, at) => command({ does: "split", track, at }, true),
     onHear: hear, onSelect: selectEdge,
     onTrim: setTrim, onRevert: revertTrims,
     onClean: (i) => {
@@ -404,7 +431,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
               note={opened && wellOff(opened.vs_release) ? { t: releaseEnd(opened)!, text: `the release ends ${trackNumber(opened)} about here` } : null}
               onSeek={playFrom} marks={marks ?? undefined} handMarks={handMarks}
               onMark={(t, half) => markClick(t, [t - half, t + half], !playerState.playing)}
-              onListenMark={listenTo} onRemoveMark={unmarkClick}
+              onListenMark={listenTo} onRemoveMark={unmarkClick} onCommand={command}
               onTrim={(i, edge, t) => setTrim(i, edge, t)}
               busy={playerState.loading ? loadingText(playing) : null} />
           ) : (

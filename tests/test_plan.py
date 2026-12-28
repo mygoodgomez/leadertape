@@ -792,6 +792,7 @@ def test_a_start_stays_on_its_track_when_the_tracks_are_in_another_order(job):
     plan.set_cleanup(CleanSpec(declick="normal", tracks={2}), None)
     d = saved(plan)
     d["measured"]["tracks"].reverse()
+    d["derived"]["order"].reverse()
     turned = Plan.from_dict(d)
     assert [(it.title, it.out_title, it.trim_in) for it in turned.items] == [
         ("Second", "Second (Edit)", start), ("First", "First", None)]

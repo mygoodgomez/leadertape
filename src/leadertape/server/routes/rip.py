@@ -181,11 +181,19 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     @app.patch("/api/jobs/{job_id}/plan")
     def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
-        """Move splits, set where tracks start and end, correct tags, or tick off things to check. Returns the
-        updated plan."""
+        """Split a track in two, join it with the next, set where tracks start and end, correct tags, or tick off things
+        to check. Returns the updated plan."""
         job_or_404(job_id)
 
         def change(plan: Plan) -> None:
+            if body.arrangement is not None:
+                plan.rearrange(body.arrangement.model_dump())
+            if body.split is not None:
+                plan.split(body.split.track, body.split.at, start_there=not body.split.find_start)
+            if body.join is not None:
+                plan.join(body.join)
+            if body.separate is not None:
+                plan.separate(body.separate)
             for index, t in sorted(body.splits.items()):
                 plan.move_split(int(index), t)
             for index, tags in body.tags.items():

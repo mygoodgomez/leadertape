@@ -82,6 +82,15 @@ export interface AppSettings {
   files_folder_by_flag: boolean;
 }
 
+/** What the person did to the track list, and set of its tracks that doing so changes: a plan has it as it is (`Plan.arrangement`), and sending it back undoes a split or a join. */
+export interface Arrangement {
+  cuts: CutEdit[];
+  joined: string[];
+  trims: Record<string, TrimEdit>;
+  changes: Record<string, number>;
+  cleaned: string[] | null;
+}
+
 export interface CleanSettings {
   derumble: boolean;
   declick: "marked" | "gentle" | "normal" | "strong" | null;
@@ -123,6 +132,16 @@ export interface Clicks {
 
 export interface CoverKept {
   name: string;
+}
+
+/** A track that was split off another, as it was. */
+export interface CutEdit {
+  id: string;
+  at: number;
+  release_id: string;
+  release_track?: number | null;
+  tags?: Record<string, string>;
+  make?: boolean;
 }
 
 export interface Deleted {
@@ -258,6 +277,16 @@ export interface JobSettings {
   loud_target: number;
   loud_max_gr_db: number;
   output: OutputSettings;
+}
+
+/** A track that's one file with the one it's joined to. */
+export interface JoinedTrack {
+  id: string;
+  position: string;
+  number: number | null;
+  called: string;
+  title: string;
+  length: number | null;
 }
 
 /** A track as the release info lists it (a link's own tracks aren't known until it's looked up). */
@@ -420,6 +449,7 @@ export interface Plan {
   folders: PlanFolder[];
   settings: PlanSettings;
   marks: PlanMark[];
+  arrangement: Arrangement;
 }
 
 /** A thing to check: an uncertain split or a warning. */
@@ -439,6 +469,10 @@ export interface PlanEdit {
   tags?: Record<string, Record<string, string>>;
   trims?: Record<string, TrimEdit>;
   make?: Record<string, boolean>;
+  split?: SplitEdit | null;
+  join?: number | null;
+  separate?: string | null;
+  arrangement?: Arrangement | null;
   dismiss?: string[];
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
@@ -497,9 +531,11 @@ export interface PlanSettings {
 
 export interface PlanTrack {
   index: number;
+  id: string;
   release: string;
   position: string;
   number: number | null;
+  called: string;
   title: string;
   artist: string;
   starts_at: number;
@@ -527,6 +563,10 @@ export interface PlanTrack {
   max_end: number;
   checks: string[];
   make: boolean;
+  split_off: boolean;
+  extra: boolean;
+  joined: JoinedTrack[];
+  can_join: boolean;
   gap: number | null;
   edited: string[];
 }
@@ -878,6 +918,13 @@ export interface Split {
   reasons: string[];
   candidates: number[];
   moved: boolean;
+}
+
+/** A track split in two: what's after `at` (s, recording) becomes a track of its own. That starts there, or, with `find_start`, where its music does (a gap the page offered, rather than a place the person chose). */
+export interface SplitEdit {
+  track: number;
+  at: number;
+  find_start?: boolean;
 }
 
 export interface Spot {

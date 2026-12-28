@@ -117,7 +117,7 @@ def splits_doc(plan: Plan) -> dict:
         seg = it.segment
         rel = plan.releases[it.release_id]
         tracks.append({
-            "track": n, "position": it.track.position if it.track else "", "title": it.out_title,
+            "track": n, "position": it.position, "title": it.out_title,
             "artist": it.out_artist, "album": rel.album,
             "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
             "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
