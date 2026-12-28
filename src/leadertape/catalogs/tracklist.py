@@ -146,6 +146,10 @@ class Tracklist:
     def tracks(self) -> int:
         return sum(len(b.rows) for b in self.blocks)
 
+    def rows(self) -> list[Row]:
+        """Every release's tracks, in the order they're listed. (In the older form, a release's needn't be together.)"""
+        return sorted((r for b in self.blocks for r in b.rows), key=lambda r: r.line)
+
 
 # --- reading pieces of a line ---------------------------------------------------------------------
 

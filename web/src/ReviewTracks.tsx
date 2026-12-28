@@ -17,7 +17,7 @@ import { foundFrom } from "./splits";
 import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { useMenu } from "./Menu";
-import { artistsDiffer, trackNumber, whichItems } from "./tracks";
+import { artistsDiffer, headingOver, trackNumber, whichItems } from "./tracks";
 import { BRACKETED, Brackets, Button, Checkbox, cx, help, Icon, RemoveButton, Spinner, Stepper, Switch, Tip } from "./ui";
 import { clickCount, stretches } from "./clicks";
 import { MOST_TRACKS } from "./unreleased";
@@ -114,15 +114,16 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, c
           const isOpen = open === t.index;
           const mine = checks[t.index] ?? [];
           const toggle = () => actions.onOpen(isOpen ? null : t.index);
-          // Each release's tracks come under its heading, where its details are edited: in recording order, so
-          // a release whose tracks aren't together (rare) has a heading at each run of them.
-          const heading = rel && (i === 0 || plan.tracks[i - 1].release !== t.release);
+          // Each release's tracks come under its heading, where its details are edited: in recording order, so one whose
+          // tracks aren't together is named again over each run of them.
+          const heading = headingOver(plan.tracks, i);
           const problem = mine.length ? said(mine[0], plan.tracks) : "";
           return (
             <Fragment key={t.index}>
-              {heading && (
+              {rel && heading === "again" && <ReleaseAgain release={rel} />}
+              {rel && heading === "heading" && (
                 <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id} jobId={jobId}
-                  change={changing?.release === rel.id && plan.tracks.findIndex((x) => x.release === rel.id) === i ? changing.box : null}
+                  change={changing?.release === rel.id ? changing.box : null}
                   counting={counting} checks={releaseChecks[rel.id] ?? []} actions={actions} />
               )}
               <li id={`track-${t.index}`} className={cx("scroll-mt-4 scroll-mb-4", !heading && "border-t border-line")}>
@@ -574,6 +575,16 @@ function ReleaseHeading({ plan, release, first, open, change, counting, jobId, c
           </div>
         </div>
       )}
+    </li>
+  );
+}
+
+/** Over tracks of a release whose heading is further up, as another's come between: which one they're of. */
+function ReleaseAgain({ release }: { release: PlanRelease }) {
+  return (
+    <li className="flex items-center gap-x-3 border-t border-b border-line border-t-ink px-4 py-2">
+      <Cover url={release.art_url} className="size-9" />
+      <span className="min-w-0 truncate text-sm font-bold">{release.artist} – {release.album}</span>
     </li>
   );
 }

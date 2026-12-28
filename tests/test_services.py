@@ -51,7 +51,15 @@ def groups(text, svc):
     return got, report
 
 
+def listed(text, *catalogs):
+    """The tracks a tracklist names, in the order ID tracks looks for them."""
+    with events.listening(lambda e: None):
+        got, _ = release_info.find_releases(text, Report(), offline(catalogs=list(catalogs)))
+    return [(it.title, it.id) for it in release_info.in_order(got)]
+
+
 TYPED = "Artist: TEST Artist\nAlbum: TEST EP\nA1 First\nA2 Second"
+COMP = "Album: TEST Comp\nA1 One – First\nA2 Two – Second\nB1 One – Third\nB2 Three – Fourth\n"
 
 
 def test_catalogs_are_tried_in_order():
@@ -75,6 +83,31 @@ def test_not_found_is_tagged_from_the_tracklist():
     assert report.warnings[0].endswith(
         "so it is tagged from the tracklist alone. A Bandcamp or MusicBrainz link fills in the rest.")
     assert any("Discogs token" in n for n in report.notes)
+
+
+@pytest.mark.parametrize("text, ids", [
+    (COMP, ["One — TEST Comp | First", "Two — TEST Comp | Second", "One — TEST Comp | Third", "Three — TEST Comp | Fourth"]),
+    (f"Lookup: none\n{COMP}", ["One — TEST Comp | A1", "Two — TEST Comp | A2", "One — TEST Comp | B1", "Three — TEST Comp | B2"]),
+    ("One – First\nTwo – Second\nOne – Third\nThree – Fourth\n",
+     ["One —  | First", "Two —  | Second", "One —  | Third", "Three —  | Fourth"]),
+    ("First | One | X | 5:00\nSecond | Two | X | 4:00\nThird | One | X | 3:00\nFourth | Three | X | 6:00\n",
+     ["One — X | First", "Two — X | Second", "One — X | Third", "Three — X | Fourth"]),
+], ids=["a compilation", "not looked up", "no album", "the older form"])
+def test_an_artist_who_comes_up_again_leaves_the_tracks_in_the_order_listed(text, ids):
+    """Each artist's tracks are looked up together, wherever they are in the list; they were still recorded in its order."""
+    assert listed(text) == list(zip(["First", "Second", "Third", "Fourth"], ids))
+    asked = Catalog("musicbrainz", has=release("musicbrainz", titles=["Third", "First"]))
+    assert [title for title, _ in listed(COMP, asked)] == ["First", "Second", "Third", "Fourth"] and asked.asked == 3
+
+
+def test_a_links_tracks_go_where_the_link_is():
+    """After what's listed before it, a compilation too, and before what's listed after."""
+    link = Catalog("bandcamp", page=release("bandcamp", titles=["Fifth", "Sixth"]), searchable=False)
+    page = "Artist: TEST Artist\nAlbum: TEST EP\nLink: https://test.bandcamp.com/album/x\n"
+    after = "Artist: Four\nAlbum: TEST LP\nC1 Seventh\n"
+    order = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh"]
+    assert [title for title, _ in listed(f"{COMP}{page}{after}", link)] == order
+    assert [title for title, _ in listed(f"{page}{after}", link)] == order[4:]
 
 
 def test_a_link_is_read_by_the_catalog_for_its_site():

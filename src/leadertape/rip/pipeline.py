@@ -75,7 +75,7 @@ def analyse(opts: Options, services: Services | None = None, known: "unreleased.
     # 1. Tracklist and releases, first, so a link that can't be read stops the rip at once
     log("Reading the tracklist…", step="tracklist")
     groups, releases = release_info.find_releases(tracklist_text(opts), report, services)
-    items = [it for g in groups for it in g.items]
+    items = release_info.in_order(groups)
     files = [opts.audio, *opts.more]
     infos = [audio.probe(src) for src in files]
     date = inputs.recording_date(opts.audio)

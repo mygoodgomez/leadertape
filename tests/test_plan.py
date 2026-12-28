@@ -459,6 +459,19 @@ def test_a_typed_list_is_what_was_recorded(job, tmp_path):
     assert not any("order" in n for n in plan.notes())
 
 
+def test_a_compilation_is_found_in_the_order_listed(job, tmp_path):
+    """An artist who comes up again further down has two of its tracks, with another's between: each is found where it is on
+    the recording, at its own length, and is still of its artist's release."""
+    make_recording(job.audio, ((1, 0.0005, 0), (35, 0.3, 220), (3, 0.0005, 0), (20, 0.3, 330), (3, 0.0005, 0), (28, 0.3, 440), (2, 0.0005, 0)))
+    job.tracklist_file = tmp_path / "typed.txt"
+    job.tracklist_file.write_text("Album: TEST Comp\nLookup: none\nA1 One – First 0:35\nA2 Two – Second 0:20\nB1 One – Third 0:28\n")
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    assert [it.title for it in plan.items] == ["First", "Second", "Third"]
+    assert [it.segment.music_start for it in plan.items] == pytest.approx([1, 39, 62], abs=0.5)
+    assert [plan.artist_of(it) for it in plan.items] == ["One", "Two", "One"] and len(plan.releases) == 2
+    assert [it.called for it in plan.items] == ["A1", "A2", "B1"] and not plan.report.uncertain
+
+
 def test_a_link_is_narrowed_to_what_was_recorded_by_lengths(job):
     """A link is the whole release: the tracks recorded, and where, are worked out from the release's lengths alone,
     in its order. (A MusicBrainz link, read by a catalog standing in for MusicBrainz.)"""
