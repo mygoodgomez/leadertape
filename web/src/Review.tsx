@@ -460,7 +460,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
         <div className="flex flex-wrap items-center gap-2 border-t border-ink px-3 py-2.5">
           <button type="button" aria-label={playerState.playing ? "Pause" : "Play"} {...help(`${playerState.playing ? "Pause" : "Play"} (Space)`)}
             onClick={playOrPause}
-            className={cx("grid size-8 shrink-0 place-items-center border border-ink transition-colors",
+            className={cx("grid size-control shrink-0 place-items-center border border-ink transition-colors",
               playerState.playing ? "bg-ink text-paper" : "bg-panel hover:bg-ink hover:text-paper")}>
             <Icon name={playerState.playing ? "pause" : "play"} className="size-3.5" />
           </button>
@@ -470,7 +470,7 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
               { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning, plan.settings.wow.on), disabled: nothingToHear },
               { value: "removed", label: "Removed", hint: variantHint("removed", cleaning), disabled: noCleanup }]} />
           {view && (
-            <div className="ml-auto flex h-8 items-stretch border border-ink text-sm">
+            <div className="ml-auto flex h-control items-stretch border border-ink text-sm">
               <Tag>Zoom</Tag>
               <button type="button" aria-label="Zoom out" {...help("Zoom out (⌘ scroll)")} className="w-8 hover:bg-ink hover:text-paper"
                 onClick={() => zoom(2)}>−</button>
@@ -528,12 +528,12 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
       </Inspector>
 
       <ActionBar>
-        <Button variant="danger" className="mr-auto" busy={bar.deleting} onClick={bar.onDelete}
+        <Button variant="away" className="mr-auto" busy={bar.deleting} onClick={bar.onDelete}
           {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
           Delete rip
         </Button>
         {bar.onBack && (
-          <Button variant="ghost" onClick={bar.onBack}>
+          <Button variant="quiet" onClick={bar.onBack}>
             <Icon name="back" className="size-3.5" /> Back to where it got to
           </Button>
         )}
@@ -573,13 +573,13 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
   const inTrack = track ? t - track.starts_at : 0;
   const outside = !track || t < track.starts_at || t >= track.ends_at;
   return (
-    <div className={cx("tabular flex h-8 items-stretch border border-ink text-sm", at === null && "text-faint")}>
+    <div className={cx("tabular flex h-control items-stretch border border-ink text-sm", at === null && "text-mute")}>
       <Tag>Pos</Tag>
       <span {...help("Where the playhead is in the whole recording", true)} className="grid w-[5.5rem] place-items-center">{clock(t, 2)}</span>
       {track && at !== null && (
         <span {...help(`Where the playhead is in track ${trackNumber(track)}, “${track.title}”, from its start, as in its file`
           + (outside ? ". It's outside the track now: before its start or after its end." : ""), true)}
-          className={cx("flex items-stretch border-l border-ink", outside && "text-faint")}>
+          className={cx("flex items-stretch border-l border-ink", outside && "text-mute")}>
           <Tag>{trackNumber(track)}</Tag>
           <span className="grid w-[5.5rem] place-items-center">{inTrack < 0 ? "−" : ""}{clock(Math.abs(inTrack), 2)}</span>
         </span>
@@ -757,7 +757,7 @@ function ToCheck({ plan, splits, onShow, onShowEnd, onShowAt, onTrack, onCleanup
                 <div className="flex flex-wrap items-baseline gap-x-2 @2xl:block">
                   <Tip tip={tip} className="font-medium">{name}{checks.length > 1 && <span className="tabular font-normal text-mute"> ({checks.length})</span>}</Tip>
                   {tracked > 1 && (
-                    <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-accent-ink @2xl:mt-1 @2xl:block"
+                    <button type="button" className="text-xs text-mute underline decoration-dotted underline-offset-4 hover:text-ink @2xl:mt-1 @2xl:block"
                       onClick={() => setClosed(details ? [...closed, kind] : closed.filter((k) => k !== kind))}>{details ? "Less" : "Details"}</button>
                   )}
                 </div>
@@ -886,7 +886,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
   const col = (name: string) => shownAt(cols.find((c) => c.name === name)!);
   return (
     <>
-      <div {...grid} className={cx(grid.className, "border-b border-ink py-2 text-[0.68rem] tracking-[0.12em] text-mute uppercase")}>
+      <div {...grid} className={cx(grid.className, "caps border-b border-ink py-2 text-mute")}>
         {cols.map((c) => (
           <span key={c.name} className={cx("truncate", c.right && "text-right", shownAt(c))}><Tip tip={c.help}>{c.name}</Tip></span>
         ))}
@@ -915,19 +915,19 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
                 {...help(t.checks.length ? t.checks.join("\n") : undefined)}
                 {...grid}
                 className={cx(grid.className, "py-2 text-left text-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent",
-                  inverted ? "bg-ink text-paper" : "hover:bg-ink/[0.04]")}>
+                  inverted ? "bg-ink text-paper" : "hover:bg-hover")}>
                 <span className={cx("tabular", t.checks.length ? cx("font-medium", inverted ? "text-accent-on-ink" : "text-accent-ink")
                   : inverted ? undefined : "text-mute")} aria-label={t.checks.length ? `${trackNumber(t)}, something to check` : undefined}>
                   {trackNumber(t)}
                 </span>
                 <span className="flex min-w-0 items-center gap-2">
                   <span className={cx("truncate", inverted && "font-bold")}>{t.title}</span>
-                  {t.edited.length > 0 && <span className="shrink-0 border border-dashed border-line-strong px-1 text-[0.65rem] text-mute">edited</span>}
+                  {t.edited.length > 0 && <span className="shrink-0 border border-dashed border-line-strong px-1 text-scale text-mute">edited</span>}
                 </span>
                 <span className="truncate">{t.artist}</span>
                 <span className="tabular text-right">{t.length_text}</span>
                 <span className={cx("tabular text-right", col("Release"), off ? cx("font-medium", inverted ? "text-accent-on-ink" : "text-accent-ink")
-                  : inverted ? "text-faint" : "text-mute")}
+                  : inverted ? "text-mute-on-ink" : "text-mute")}
                   {...help(t.vs_release === null ? "The release doesn't say how long it is" : `${signed(t.vs_release)} s against the release`, true)}>
                   {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
                 </span>
@@ -940,7 +940,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
             {/* After the release's last track on the recording, those it has that aren't. */}
             {rel && !plan.tracks.slice(i + 1).some((u) => u.release === t.release) && rel.missing.map((m) => (
               <li key={`${rel.id}-${m.position}-${m.number}-${m.title}`} {...grid} {...help("Not on the recording")}
-                className={cx(grid.className, "border-t border-dashed border-line-strong py-2 text-sm text-faint")}>
+                className={cx(grid.className, "border-t border-dashed border-line-strong py-2 text-sm text-mute")}>
                 <span className="tabular">{m.position || m.number || ""}</span>
                 <span className="truncate">{m.title}</span>
                 <span className="truncate">{rel.artist}</span>
@@ -957,7 +957,7 @@ function TrackList({ plan, editing, current, onEdit, editingRelease, onEditRelea
   );
 }
 
-const INPUT = "mt-1 h-8 w-full border border-ink bg-panel px-2.5 text-sm focus:bg-paper focus:outline-1 focus:outline-offset-0 focus:outline-ink";
+const INPUT = "mt-1 h-control w-full border border-ink bg-panel px-2.5 text-sm focus:bg-paper focus:outline-1 focus:outline-offset-0 focus:outline-ink";
 
 export function Field({ label, value, onCommit, className }: {
   label: string; value: string; onCommit: (v: string) => Saved; className?: string;
@@ -1082,7 +1082,7 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
       </div>
       {s && (
         <dl className="mt-2 grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 text-xs">
-          <dt className="tracking-[0.12em] text-mute uppercase">Cleanup</dt>
+          <dt className="caps text-mute">Cleanup</dt>
           <dd className="tabular">
             {Math.round(s.repairs_per_min)} repairs a minute · {Math.round(s.on_hits_pct)}% on drum hits · 8–16 kHz {signed(s.hf_change_db)} dB
           </dd>
@@ -1091,7 +1091,7 @@ function TrackEditor({ plan, track, onSave, onPlay, loading, onTrim, onRevert, o
       <div className="mt-3 flex items-center gap-3 border-t border-dotted border-line-strong pt-3">
         <label className="flex items-center gap-2.5" {...help(cleaning ? "Untick tracks that sound better as they are" : "Turn on a cleanup step first")}>
           <Switch label={`Clean “${track.title}”`} checked={cleaning && cleansTrack(plan, i)} disabled={!cleaning} onChange={() => onClean(i)} />
-          <span className={cleaning ? undefined : "text-faint"}>Clean this track</span>
+          <span className={cleaning ? undefined : "text-mute"}>Clean this track</span>
         </label>
         <button type="button" className={cx(BRACKETED, "ml-auto")} onClick={onClose}><Brackets>Done</Brackets></button>
       </div>
@@ -1107,7 +1107,7 @@ function EditCover({ label, onClick, className, children }: {
     <button type="button" onClick={onClick} aria-label={label} {...help(label)}
       className={cx("group relative block shrink-0 focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent", className)}>
       {children}
-      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 text-center text-[0.5rem] tracking-[0.12em] text-paper uppercase opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 bg-ink/80 text-center text-scale text-paper opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         Edit
       </span>
     </button>
@@ -1188,16 +1188,16 @@ export function Notes({ plan, className }: { plan: Plan; className?: string }) {
   return (
     <details className={cx("group border border-dashed border-line-strong bg-panel", className)}>
       {/* (The whole bar opens it: it's tinted under the pointer, so it looks it.) */}
-      <summary className="flex list-none items-center gap-2 px-3 py-2 text-xs tracking-[0.2em] text-mute uppercase transition-colors hover:bg-ink/[0.04] hover:text-ink">
+      <summary className="flex list-none items-center gap-2 caps px-3 py-2 text-mute transition-colors hover:bg-hover hover:text-ink">
         <span aria-hidden className="inline-block w-2 tracking-normal">
           <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span>
         </span>
-        Notes <span className="tabular text-faint">({plan.notes.length})</span>
+        Notes <span className="tabular text-mute">({plan.notes.length})</span>
       </summary>
       <ol className="space-y-1.5 border-t border-dotted border-line-strong px-3 py-3 text-sm text-ink-2">
         {plan.notes.map((n, i) => (
           <li key={i} className="flex gap-3">
-            <span className="tabular shrink-0 text-xs leading-5 text-faint">{String(i + 1).padStart(2, "0")}</span>
+            <span className="tabular shrink-0 text-xs leading-5 text-mute">{String(i + 1).padStart(2, "0")}</span>
             <span>{n}</span>
           </li>
         ))}
@@ -1222,9 +1222,9 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
   return (
     <div className="absolute inset-x-4 top-3 z-20 border border-ink bg-panel sm:inset-x-5 sm:top-4" role="dialog" aria-label="Keyboard shortcuts">
       <div className="flex h-7 items-center justify-between border-b border-dashed border-line-strong pl-3">
-        <span className="text-[0.65rem] tracking-[0.15em] text-mute uppercase">Keyboard shortcuts</span>
+        <span className="caps text-mute">Keyboard shortcuts</span>
         <button type="button" onClick={onClose} aria-label="Close the shortcuts" {...help("Close (Esc)")}
-          className="grid h-full w-8 place-items-center text-mute transition-colors hover:text-accent-ink">
+          className="grid h-full w-8 place-items-center text-mute transition-colors hover:text-ink">
           <Icon name="close" className="size-3" />
         </button>
       </div>

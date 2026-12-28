@@ -11,54 +11,72 @@ export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
 }
 
-type Variant = "primary" | "accent" | "secondary" | "ghost" | "danger";
+/** What a button does, which decides how it looks: the same kind looks the same on every page.
+ * - `primary`: solid ink. What the page is for next, and Stop. One to a page.
+ * - `record`: solid orange. Record, and nothing else.
+ * - `secondary`: an ink outline. Anything else that does something.
+ * - `quiet`: [ in brackets ]. Going back, cancelling, small things inside a box, and anything undo puts back.
+ * - `away`: quiet, with a trash can, and hazard tape under it when it's pointed at. It takes something away.
+ * - `sure`: an outline with hazard tape down its side. The button that really does what `away` asked for. */
+type Variant = "primary" | "record" | "secondary" | "quiet" | "away" | "sure";
 
-/** Text in brackets, [ like this ]: under the pointer the text and brackets turn orange, with no background.
+/** Text in brackets, [ like this ]: under the pointer it keeps still, and its brackets go from faint to ink.
  * For buttons and links that aren't Buttons, with `Brackets` inside. */
-const BRACKET_SHAPE = "group/b inline-flex items-center gap-2 whitespace-nowrap transition-colors hover:text-accent-ink";
-export const BRACKETED = cx(BRACKET_SHAPE, "text-ink-2");
+const BRACKET_SHAPE = "group/b inline-flex items-center gap-2 whitespace-nowrap";
+export const BRACKETED = cx(BRACKET_SHAPE, "text-ink");
 
 /** The brackets around a bracketed button's text, faint until the pointer is over it. They and what's between them
  * are what answers a click, not the button's room around them (index.css, `[data-brackets]`). */
 export function Brackets({ children }: { children: ReactNode }) {
-  const bracket = "text-faint transition-colors group-hover/b:text-accent-ink";
+  const bracket = "text-faint transition-colors group-hover/b:text-ink group-focus-visible/b:text-ink group-disabled/b:text-faint";
   return (
-    <span data-brackets className="inline-flex items-center gap-2">
+    <span data-brackets className="relative inline-flex items-center gap-2">
       <span aria-hidden className={bracket}>[</span>{children}<span aria-hidden className={bracket}>]</span>
     </span>
   );
 }
 
-/** Primary: ink, orange under the pointer. Accent: orange, ink under the pointer, for the one button that starts
- * something live (Record). Secondary: an ink outline that inverts. Ghost and danger: text in
- * brackets, [ like this ], that turns orange under the pointer. */
+/** A button, by what it does (`Variant`). Under the pointer it turns over, ink to panel and panel to ink; a bracketed
+ * one keeps still. Pressed, it goes down a pixel. Off, its edge is dashed and its words are mute; busy, it keeps its
+ * look and has a spinner. `small`: in a row or a box's title. */
 export function Button({
   variant = "secondary",
   busy = false,
+  small = false,
   className,
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
-  const styles: Record<Variant, string> = {
-    primary: "border border-ink bg-ink text-paper hover:border-accent hover:bg-accent hover:text-white disabled:border-faint disabled:bg-faint disabled:text-paper",
-    accent: "border border-accent bg-accent text-white hover:border-ink hover:bg-ink hover:text-paper disabled:border-faint disabled:bg-faint disabled:text-paper",
-    secondary: "border border-ink bg-panel text-ink hover:bg-ink hover:text-paper",
-    ghost: cx(BRACKETED, "px-1.5"),
-    danger: cx(BRACKET_SHAPE, "px-1.5 text-accent-ink"),
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean; small?: boolean }) {
+  const outline = "border border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper";
+  const looks: Record<Variant, string> = {
+    primary: "border border-ink bg-ink text-paper enabled:hover:bg-panel enabled:hover:text-ink",
+    record: "border border-accent bg-accent font-bold text-on-accent enabled:hover:border-ink enabled:hover:bg-ink enabled:hover:text-paper",
+    secondary: outline,
+    quiet: BRACKETED,
+    away: BRACKETED,
+    sure: outline,
   };
-  const bracketed = variant === "ghost" || variant === "danger";
+  const bracketed = variant === "quiet" || variant === "away";
+  const off = !!rest.disabled && !busy;
+  const size = variant === "record" ? "h-record px-5 text-lg" : small ? "h-small text-xs" : "h-control text-sm";
   return (
     <button
+      data-variant={variant}
+      data-away={variant === "away" ? "" : undefined}
       className={cx(
-        "inline-flex h-8 shrink-0 items-center justify-center gap-2 px-3 text-sm whitespace-nowrap transition-colors select-none",
-        "disabled:cursor-not-allowed disabled:opacity-50",
-        styles[variant],
+        "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap transition-colors select-none enabled:active:translate-y-px",
+        size,
+        bracketed ? "px-1.5" : variant === "sure" ? "pr-3" : variant === "record" ? undefined : small ? "px-2" : "px-3",
+        off ? (bracketed ? cx(BRACKET_SHAPE, "text-mute") : "border border-dashed border-faint bg-panel text-mute") : looks[variant],
         className,
       )}
       disabled={busy || rest.disabled}
       {...rest}
     >
-      {bracketed ? <Brackets>{busy && <Spinner />}{children}</Brackets> : <>{busy && <Spinner />}{children}</>}
+      {variant === "sure" && <span aria-hidden className={cx("tape mr-1 w-3.5 self-stretch border-r border-ink", off && "invisible")} />}
+      {bracketed
+        ? <Brackets>{busy ? <Spinner /> : variant === "away" && <Icon name="trash" className="size-3.5" />}{children}</Brackets>
+        : <>{busy && <Spinner />}{children}</>}
     </button>
   );
 }
@@ -94,6 +112,7 @@ const paths = {
   sidebar: "M2.5 3.5h11v9h-11zM6.5 3.5v9",
   plus: "M8 3v10M3 8h10",
   chevron: "M4 6.5l4 4 4-4",
+  trash: "M2.5 4.5h11M6 4.5v-2h4v2M4 4.5v9h8v-9M6.75 7v4M9.25 7v4",
   headphones: "M2.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M2.5 9.5h2.5v4h-2.5zM11 9.5h2.5v4H11z",
 } as const;
 
@@ -330,21 +349,30 @@ function DitheredCover({ url, develop, onError, className }: {
   );
 }
 
-const WAITING = "border-dashed border-line-strong text-mute";
-const WORKING = "border-accent text-accent-ink";
-const YOUR_TURN_LOOK = "border-ink bg-ink text-paper";
+/** How a label looks, which says what it means before its words or its colour do: solid ink, your turn; a dot on
+ * orange at its left, recording; an orange edge and a spinner, working by itself; an ink edge, done; a dashed one,
+ * waiting, or stopped; hazard tape at its left, failed. (`Chip` draws them.) */
+type Look = "turn" | "live" | "working" | "done" | "waiting" | "failed";
+const LOOKS: Record<Look, string> = {
+  turn: "border-ink bg-ink text-paper",
+  live: "border-ink bg-panel text-ink",
+  working: "border-accent bg-panel text-ink",
+  done: "border-ink bg-panel text-ink",
+  waiting: "border-dashed border-faint bg-panel text-mute",
+  failed: "border-ink bg-panel text-ink",
+};
 // A new rip (no recording yet) has no chip: it's New rip with its release info filled in.
-const statusLook: Record<Exclude<Status, "new">, [string, string]> = {
-  recording: ["Recording", "border-accent bg-accent text-white"],
-  recorded: ["Recorded", YOUR_TURN_LOOK],
-  queued: ["Waiting", WAITING],
-  analysing: ["ID'ing tracks", WORKING],
-  review: ["Ready to review", YOUR_TURN_LOOK],
-  rendering: ["Making files", WORKING],
-  done: ["Done", "border-ink text-ink"],
-  failed: ["Failed", "border-accent bg-accent text-white"],
-  cancelled: ["Stopped", WAITING],
-  interrupted: ["Interrupted", "border-dashed border-accent text-accent-ink"],
+const statusLook: Record<Exclude<Status, "new">, [string, Look]> = {
+  recording: ["Recording", "live"],
+  recorded: ["Recorded", "turn"],
+  queued: ["Waiting", "waiting"],
+  analysing: ["ID'ing tracks", "working"],
+  review: ["Ready to review", "turn"],
+  rendering: ["Making files", "working"],
+  done: ["Done", "done"],
+  failed: ["Failed", "failed"],
+  cancelled: ["Stopped", "waiting"],
+  interrupted: ["Interrupted", "waiting"],
 };
 
 /** Whether a rip waits on you (its chip is a "your turn" one): it needs release info or a look, or it's ready to
@@ -357,15 +385,10 @@ export function yourTurn(job: Pick<Job, "status">): boolean {
  * recording, and the recorder is stopping or saving (the server's status is still `recording`). */
 export function StatusChip({ job, saving = false }: { job: Pick<Job, "status" | "tracklist" | "take_problem">; saving?: boolean }) {
   if (job.status === "new") return null;
-  const [shown, look] = saving && job.status === "recording" ? ["Saving", WORKING] : statusLook[job.status];
+  const [shown, look] = saving && job.status === "recording" ? ["Saving", "working" as const] : statusLook[job.status];
   const label = job.status !== "recorded" ? shown
     : job.take_problem ? "Check the recording" : !job.tracklist ? "Needs release info" : shown;
-  return (
-    <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.68rem] font-medium tracking-[0.14em] uppercase", look)}>
-      {(job.status === "analysing" || job.status === "rendering" || saving) && <Spinner />}
-      <Decode text={label} />
-    </span>
-  );
+  return <Chip look={look} spinner>{label}</Chip>;
 }
 
 const DECODE_STEPS = 5;
@@ -412,13 +435,21 @@ function Decode({ text }: { text: string }) {
   );
 }
 
-/** A word in a chip shaped as a status chip is, for a part of something: a track "Made", "Cleaning", "Waiting";
- * the recording's REC ("live": filled orange, as the Recording chip). */
-export function Chip({ look, children }: { look: "working" | "waiting" | "done" | "live"; children: ReactNode }) {
-  const looks = { working: WORKING, waiting: WAITING, done: "border-ink text-ink", live: statusLook.recording[1] };
+/** A word or two in a box whose shape says what they mean (`Look`): a rip's status, and for a part of something, a
+ * track "Made", "Cleaning", "Waiting", or the recording's REC. `spinner`: working, it has one. */
+export function Chip({ look, spinner = false, children }: { look: Look; spinner?: boolean; children: ReactNode }) {
   return (
-    <span className={cx("inline-flex h-6 shrink-0 items-center gap-1.5 border px-2 text-[0.62rem] font-medium tracking-[0.14em] uppercase", looks[look])}>
-      {typeof children === "string" ? <Decode text={children} /> : children}
+    <span data-look={look} className={cx("caps inline-flex h-small shrink-0 items-stretch border", LOOKS[look])}>
+      {look === "live" && (
+        <span aria-hidden className="grid w-5 shrink-0 place-items-center border-r border-ink bg-accent">
+          <span className="size-2 rounded-full bg-on-accent" />
+        </span>
+      )}
+      {look === "failed" && <span aria-hidden className="tape w-3 shrink-0 border-r border-ink" />}
+      <span className="inline-flex items-center gap-1.5 px-2">
+        {spinner && look === "working" && <Spinner className="text-accent-ink" />}
+        {typeof children === "string" ? <Decode text={children} /> : children}
+      </span>
     </span>
   );
 }
@@ -508,7 +539,7 @@ export function Note({ children, className }: { children: ReactNode; className?:
 export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} {...help(title)}
-      className="grid size-7 shrink-0 place-items-center text-faint transition-colors hover:text-accent-ink">
+      className="grid size-7 shrink-0 place-items-center text-mute transition-colors hover:text-ink">
       <Icon name="close" className="size-3.5" />
     </button>
   );
@@ -519,7 +550,7 @@ export function RemoveButton({ label, title, onClick }: { label: string; title: 
 export function Row({ label, tip, children, className }: { label: string; tip?: string; children: ReactNode; className?: string }) {
   return (
     <div className="grid gap-1.5 sm:contents">
-      <div className="text-xs tracking-[0.15em] text-mute uppercase"><Tip tip={tip}>{label}</Tip></div>
+      <div className="caps text-mute"><Tip tip={tip}>{label}</Tip></div>
       <div className={cx("min-w-0", className)}>{children}</div>
     </div>
   );
@@ -528,7 +559,7 @@ export function Row({ label, tip, children, className }: { label: string; tip?: 
 /** A small label in its own cell at the start of a boxed control, such as POS before the playhead's time. */
 export function Tag({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <span aria-hidden className={cx("grid shrink-0 place-items-center border-r border-ink px-1.5 text-[0.62rem] tracking-[0.15em] text-mute uppercase", className)}>
+    <span aria-hidden className={cx("grid shrink-0 place-items-center border-r border-ink px-1.5 caps text-mute", className)}>
       {children}
     </span>
   );
@@ -558,11 +589,11 @@ export function Segmented<T extends string>({
           disabled={!!o.disabled} {...help(o.disabled ?? o.hint)}
           onClick={() => onChange(o.value)}
           className={cx(
-            "whitespace-nowrap transition-colors", small ? "h-6 px-2 text-xs" : "h-[calc(2rem-2px)] px-3 text-sm",   // as tall as a Button, border and all
+            "whitespace-nowrap transition-colors", small ? "h-small px-2 text-xs" : "h-[30px] px-3 text-sm",   // as tall as a Button, border and all
             i > 0 && "border-l border-ink",
             value === o.value ? "bg-ink text-paper"
-              : o.disabled ? "cursor-not-allowed text-faint"
-              : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink",
+              : o.disabled ? "cursor-not-allowed text-mute"
+              : "text-ink-2 hover:bg-hover hover:text-ink",
           )}>
           {o.label}
         </button>
@@ -580,9 +611,9 @@ export function Tabs({ label, tabs, current }: {
     <nav aria-label={label} className="inline-flex items-stretch border border-ink bg-panel">
       {tabs.map((t, i) => (
         <a key={t.id} href={t.href} aria-current={t.id === current ? "page" : undefined}
-          className={cx("grid h-[calc(2rem-2px)] place-items-center px-3.5 text-sm whitespace-nowrap transition-colors",
+          className={cx("grid h-[30px] place-items-center px-3.5 text-sm whitespace-nowrap transition-colors",
             i > 0 && "border-l border-ink",
-            t.id === current ? "bg-ink text-paper" : "text-ink-2 hover:bg-ink/[0.07] hover:text-ink")}>
+            t.id === current ? "bg-ink text-paper" : "text-ink-2 hover:bg-hover hover:text-ink")}>
           {t.label}
         </a>
       ))}
@@ -597,10 +628,10 @@ export function Switch({ checked, onChange, label, disabled }: {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
       disabled={disabled}
-      className={cx("relative h-[1.125rem] w-9 shrink-0 border border-ink transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-        checked ? "bg-ink" : "bg-panel enabled:hover:bg-ink/[0.07]")}>
-      <span className={cx("absolute top-[2px] left-[2px] size-3 transition-transform",
-        checked ? "translate-x-[1.125rem] bg-paper" : "border border-ink bg-panel")} />
+      className={cx("relative h-[18px] w-[36px] shrink-0 border transition-colors disabled:cursor-not-allowed",
+        disabled ? "border-dashed border-faint bg-panel" : checked ? "border-ink bg-ink" : "border-ink bg-panel hover:bg-hover")}>
+      <span className={cx("absolute top-[2px] left-[2px] size-[12px] transition-transform",
+        checked && "translate-x-[18px]", disabled ? "border border-faint bg-panel" : checked ? "bg-paper" : "border border-ink bg-panel")} />
     </button>
   );
 }
@@ -909,10 +940,10 @@ export function TitleBar({ title, aside, className, squeeze = false }: {
   title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean;
 }) {
   return (
-    <div className={cx("flex h-8 items-center gap-2 border-b border-ink px-2", className)}>
+    <div className={cx("flex h-control items-center gap-2 border-b border-ink px-2", className)}>
       <span aria-hidden className="grid size-3 shrink-0 place-items-center border border-ink"><span className="size-1 bg-ink" /></span>
       <Stripes className="max-w-24 sm:max-w-none" />
-      <h2 className="shrink-0 px-1 text-xs font-medium tracking-[0.3em] uppercase">{title}</h2>
+      <h2 className="caps-wide shrink-0 px-1">{title}</h2>
       <Stripes />
       {aside && <div className={cx("flex min-w-0 items-center gap-2 pl-1 text-xs text-mute", !squeeze && "shrink-0")}>{aside}</div>}
     </div>
@@ -938,7 +969,7 @@ export function Group({ legend, aside, children, className, id }: {
   return (
     <div id={id} className={cx("relative min-w-0 scroll-mt-14 scroll-mb-20 border border-dashed border-line-strong px-3 pt-5 pb-3 sm:px-4", className)}>
       <div className="absolute inset-x-2 top-0 flex -translate-y-1/2 items-center justify-between gap-2 leading-5">
-        <span className="bg-panel px-1.5 text-xs tracking-[0.2em] uppercase">{legend}</span>
+        <span className="caps bg-panel px-1.5">{legend}</span>
         {aside && <span className="min-w-0 bg-panel px-1.5 text-xs text-mute">{aside}</span>}
       </div>
       {children}
@@ -949,7 +980,7 @@ export function Group({ legend, aside, children, className, id }: {
 /** A numbered step of a page, and what it's for: "1 Recording // make one now, or use one you already have". */
 export function Step({ n, title, aside, className }: { n: number; title: string; aside?: string; className?: string }) {
   return (
-    <h2 className={cx("flex items-center gap-2.5 text-[0.68rem] tracking-[0.18em] uppercase", className)}>
+    <h2 className={cx("caps flex items-center gap-2.5", className)}>
       <span aria-hidden className="tabular grid h-4 min-w-4 place-items-center bg-ink px-1 tracking-normal text-paper">{n}</span>
       <span className="font-medium">{title}</span>{" "}
       {aside && <span className="text-mute"><span className="text-faint">//</span> {aside}</span>}
@@ -1033,19 +1064,19 @@ export function Select<T extends string | number>({ label, value, options, onCha
             show();
           }
         }}
-        className={cx("flex h-8 w-full items-center justify-between gap-2 border border-ink pr-2 pl-2.5 text-left text-sm transition-colors",
-          "disabled:cursor-not-allowed disabled:opacity-50", open ? "bg-accent-soft" : "bg-panel enabled:hover:bg-ink/[0.04]")}>
+        className={cx("flex h-control w-full items-center justify-between gap-2 border bg-panel pr-2 pl-2.5 text-left text-sm transition-colors",
+          disabled ? "cursor-not-allowed border-dashed border-faint text-mute" : open ? "border-ink bg-hover" : "border-ink hover:bg-hover")}>
         <span className={cx("truncate", !current && "text-mute")}>{current ? current.short ?? current.label : placeholder}</span>
         <Icon name="chevron" className="size-3.5 shrink-0" />
       </button>
       {open && (
         <ul ref={list} id={id} role="listbox" aria-label={label} tabIndex={-1} onKeyDown={onListKey}
           aria-activedescendant={options.length ? `${id}-${at}` : undefined}
-          className="absolute top-full left-0 z-30 max-h-64 w-max max-w-[min(26rem,80vw)] min-w-full overflow-y-auto border border-ink bg-panel py-1 shadow-[3px_3px_0_var(--ink)] outline-none">
+          className="absolute top-full left-0 z-30 max-h-64 w-max max-w-[min(26rem,80vw)] min-w-full overflow-y-auto border border-ink bg-panel py-1 shadow-[2px_2px_0_var(--ink)] outline-none">
           {options.map((o, i) => (
             <li key={String(o.value)} id={`${id}-${i}`} role="option" aria-selected={i === chosen}
               onPointerEnter={() => setAt(i)} onClick={() => pick(i)}
-              className={cx("flex items-start gap-1.5 py-1.5 pr-3 pl-2 text-sm", i === at && "bg-ink/[0.07]")}>
+              className={cx("flex items-start gap-1.5 py-1.5 pr-3 pl-2 text-sm", i === at && "bg-hover")}>
               <span className="w-4 shrink-0">{i === chosen && <Icon name="check" className="size-3.5 translate-y-0.5" />}</span>
               <span className={cx("min-w-0", i === chosen && "font-bold")}>
                 {o.label}{o.note && <span className="font-normal text-mute"> <span className="text-faint">//</span> {o.note}</span>}
@@ -1060,7 +1091,7 @@ export function Select<T extends string | number>({ label, value, options, onCha
 
 /** A small label, spaced out in capitals. */
 export function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx("text-[0.68rem] tracking-[0.18em] text-mute uppercase", className)}>{children}</div>;
+  return <div className={cx("caps text-mute", className)}>{children}</div>;
 }
 
 /** Something to know: amber (orange) to look at, red (orange, filled) gone wrong, zinc (grey) just so. */
@@ -1146,7 +1177,7 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
         "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
       <TitleBar title={title} className="shrink-0" aside={
         <button type="button" onClick={onClose} aria-label="Close" {...help("Close (Esc)")}
-          className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-accent-ink">
+          className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-ink">
           <Icon name="close" className="size-3.5" />
         </button>
       } />
@@ -1175,8 +1206,8 @@ export function useConfirmDelete() {
   const close = () => setAsked(null);
   const element = (
     <Modal open={asked !== null} onClose={close} title="Delete rip" footer={<>
-      <Button variant="ghost" onClick={close}>Cancel</Button>
-      <Button variant="danger" onClick={() => { const run = asked!.run; close(); run(); }}>Delete</Button>
+      <Button variant="quiet" onClick={close}>Cancel</Button>
+      <Button variant="sure" onClick={() => { const run = asked!.run; close(); run(); }}>Delete</Button>
     </>}>
       <p className="text-sm leading-relaxed">
         Delete <span className="font-medium">{asked?.name}</span>? {asked && whatGoes(asked.job)} Any files made stay where
@@ -1199,7 +1230,7 @@ export function Part({ title, children, className }: { title: string; children: 
 
 /** A track's length against the release's: in orange when it's far enough off to be worth a look. */
 export function VsRelease({ diff }: { diff: number | null }) {
-  if (diff === null) return <span className="text-faint">unknown</span>;
+  if (diff === null) return <span className="text-mute">unknown</span>;
   const off = Math.abs(diff) > 6;
   return <span className={cx("tabular", off ? "font-medium text-accent-ink" : "text-mute")}>{signed(diff)} s</span>;
 }

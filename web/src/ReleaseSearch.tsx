@@ -142,7 +142,7 @@ function Found({ answer, late, onPick }: { answer: SearchAnswer; late: boolean; 
         {answer.albums.map((a) => <AlbumRows key={`${a.artist}\n${a.title}`} album={a} onPick={onPick} />)}
       </div>
       {answer.albums.some((a) => a.pressings.some((p) => p.discogs)) && (
-        <p className="mt-3 text-right text-[0.68rem] text-mute">
+        <p className="mt-3 text-right text-xs text-mute">
           <a href="https://www.discogs.com" target="_blank" rel="noreferrer"
             className="underline decoration-dotted underline-offset-4 hover:text-ink">Data provided by Discogs</a>
         </p>
@@ -199,7 +199,7 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
         {rows.map((p) => <PressingRow key={p.link} pressing={p} shared={shared(p)} onPick={() => onPick(p)} />)}
       </ul>
       {!open && more > 0 && (
-        <button type="button" onClick={openAll} className="mt-1 ml-6 flex items-center gap-3 py-1.5 text-sm hover:text-accent-ink">
+        <button type="button" onClick={openAll} className="mt-1 ml-6 flex items-center gap-3 py-1.5 text-sm hover:underline hover:underline-offset-4">
           <span aria-hidden className="text-mute">+</span>{count(more, "more pressing")}
         </button>
       )}
@@ -264,12 +264,12 @@ function PressingRow({ pressing: p, album, shared, onPick }: {
           <Cover url={p.cover} className="row-span-3 size-9 @2xl:row-span-1" />
           {album ? (
             <span className="min-w-0">
-              <span className="block truncate"><span className="font-bold group-hover:text-accent-ink">{album.title}</span> // {album.artist}</span>
+              <span className="block truncate"><span className="font-bold group-hover:underline group-hover:underline-offset-4">{album.title}</span> // {album.artist}</span>
               <span className="block truncate text-mute">{[p.catno, p.label].filter(Boolean).join(" · ")}</span>
             </span>
           ) : (
             <span className="min-w-0">
-              <span className="block truncate font-bold group-hover:text-accent-ink">{p.catno || p.title}</span>
+              <span className="block truncate font-bold group-hover:underline group-hover:underline-offset-4">{p.catno || p.title}</span>
               <span className="block truncate text-mute">{p.label || p.artist}</span>
             </span>
           )}
@@ -290,7 +290,7 @@ function Format({ pressing: p, country = false, shared }: { pressing: Pressing; 
   const rest = [formats, country && p.country, p.tracks !== null && count(p.tracks, "track")].filter(Boolean).join(" · ");
   return (
     <span className="flex min-w-0 items-center gap-2">
-      {p.vinyl && <span className="shrink-0 border border-ink px-1 text-[0.62rem] tracking-[0.15em] uppercase">Vinyl</span>}
+      {p.vinyl && <span className="shrink-0 border border-ink px-1 caps">Vinyl</span>}
       <span className="truncate text-ink-2">{rest}</span>
     </span>
   );
@@ -304,7 +304,7 @@ export function Credit({ pressing: p, className, full = false }: {
 }) {
   const link = "inline-flex items-center gap-1 whitespace-nowrap underline decoration-dotted underline-offset-4 hover:text-ink";
   return (
-    <span className={cx("flex shrink-0 gap-3 text-[0.68rem] text-mute", className)}>
+    <span className={cx("flex shrink-0 gap-3 text-xs text-mute", className)}>
       {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>{full ? "Data provided by Discogs" : "Discogs"}<Icon name="external" className="size-3" /></a>}
       {p.musicbrainz && <a href={p.musicbrainz} target="_blank" rel="noreferrer" className={link}>MusicBrainz<Icon name="external" className="size-3" /></a>}
     </span>
@@ -342,7 +342,7 @@ export function PickedCard({ pressing: p, onBack, children }: { pressing: Pressi
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-baseline gap-4">
           <p className="min-w-0 flex-1 truncate text-sm font-bold">{p.title}</p>
-          {onBack && <button type="button" onClick={onBack} className="shrink-0 text-ink-2 hover:text-accent-ink"><Brackets> Back to the results </Brackets></button>}
+          {onBack && <button type="button" onClick={onBack} className="group/b shrink-0"><Brackets> Back to the results </Brackets></button>}
         </div>
         <p className="truncate text-sm">{p.artist}</p>
         <p className="truncate text-mute">{[p.label, p.catno, p.year].filter(Boolean).join(" // ")}</p>
@@ -392,7 +392,7 @@ export function FitWarning({ fit, onBack, backLabel = "Back to the results", onK
       {error && <p className="mt-2 text-accent-ink">{error}</p>}
       <div className="mt-3 flex flex-wrap items-center gap-4">
         <Button onClick={onBack}>{backLabel}</Button>
-        <Button variant="ghost" onClick={keep} busy={busy}>Keep it</Button>
+        <Button variant="quiet" onClick={keep} busy={busy}>Keep it</Button>
       </div>
     </Callout>
   );
@@ -434,7 +434,7 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
         </div>
       </div>
       {!others ? (
-        <button type="button" onClick={() => setOthers(true)} className="text-ink-2 hover:text-accent-ink">
+        <button type="button" onClick={() => setOthers(true)} className="group/b">
           <Brackets> Not this one?{more ? ` ${more} more` : ""} </Brackets>
         </button>
       ) : searching && (

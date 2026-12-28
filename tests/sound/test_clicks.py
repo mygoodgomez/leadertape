@@ -11,6 +11,7 @@ from scipy.signal import butter, sosfiltfilt
 from leadertape.sound import audio
 from leadertape.sound.cleanup import clean, clicks
 
+from takes import big_pop
 from test_crackle import synth
 
 RATES = [44100, 48000, 96000]
@@ -114,16 +115,6 @@ def test_a_click_among_evenly_spaced_spikes_is_repaired(sr, spacing_ms):
     add_click(x, sr, p, 0, 0.6)
     found = clicks.detect(x.astype(np.float32), sr, clicks.LEVELS["strong"])
     assert [c.channels for c in found if c.start <= p < c.end] == [(0,)]
-
-
-def big_pop(sr: int, seed: int) -> np.ndarray:
-    """A pop from a scratch, 1.6 ms long: big swings either way, then a noisy tail that dies away."""
-    rng = np.random.default_rng(seed)
-    n = int(1.6e-3 * sr)
-    w = 0.03 * np.exp(-np.arange(n) / sr / 0.53e-3) * rng.normal(0, 1, n)
-    head = np.repeat([-0.06, -0.24, -0.1, 0.2, 0.05, 0.07], max(1, round(sr / 48000)))
-    w[:len(head)] += head
-    return w
 
 
 @pytest.mark.parametrize("sr", RATES)

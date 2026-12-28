@@ -188,9 +188,9 @@ function Delete({ job, name, onDelete, className }: { job: Job; name: string; on
   if (ACTIVE.includes(job.status) || job.status === "recording") return null;
   return (
     <span className={cx("hidden shrink-0 group-focus-within:block group-hover:block", className)}>
-      <Button variant="danger" onClick={onDelete} aria-label={`Delete ${name}`} className="bg-panel"
+      <Button small onClick={onDelete} aria-label={`Delete ${name}`}
         {...help(`Delete this rip. ${whatGoes(job)} Any files made stay where they are.`)}>
-        Delete
+        <Icon name="trash" className="size-3.5" /> Delete
       </Button>
     </span>
   );

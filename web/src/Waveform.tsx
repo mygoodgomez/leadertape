@@ -692,7 +692,7 @@ function Names({ tracks, duration, current, onPick }: {
   }
   if (from < duration) gaps.push([from, duration]);
   return (
-    <div className="relative h-[18px] overflow-hidden border-b border-ink text-[0.62rem] tracking-[0.1em]">
+    <div className="relative h-[18px] overflow-hidden border-b border-ink text-scale">
       {gaps.map(([a, b]) => (
         <span key={a} aria-hidden className="absolute inset-y-0" style={{ left: at(a), width: span(a, b), backgroundImage: HATCH }} />
       ))}
@@ -701,7 +701,7 @@ function Names({ tracks, duration, current, onPick }: {
           aria-label={`Show the start of ${trackNumber(tr)}`}
           className={cx("absolute inset-y-0 truncate px-1 text-left",
             tr.starts_at > 0 && "border-l border-ink", tr.ends_at < duration && "border-r border-ink",
-            tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-ink/[0.07]")}
+            tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-hover")}
           style={{ left: at(tr.starts_at), width: span(tr.starts_at, tr.ends_at) }}>
           {trackNumber(tr)}
         </button>

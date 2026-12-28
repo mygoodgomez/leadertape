@@ -120,8 +120,8 @@ export function RecordingBox({ job }: { job: Job }) {
     <Section title="Recording" aside={aside || undefined} bodyClassName="flex">
       <button type="button" onClick={toggle} disabled={!length} aria-label={on ? "Pause" : "Play"}
         {...help(state.error && mine.current ? state.error : on ? "Pause" : "Play the recording")}
-        className={cx("group grid w-11 shrink-0 place-items-center border-r border-ink transition-colors disabled:opacity-50",
-          on ? "bg-ink text-paper" : "hover:bg-ink hover:text-paper")}>
+        className={cx("group grid w-11 shrink-0 place-items-center border-r border-ink transition-colors disabled:text-mute",
+          on ? "bg-ink text-paper" : "enabled:hover:bg-ink enabled:hover:text-paper")}>
         {bars ? <MeterBars bars={bars} /> : <Icon name={on ? "pause" : "play"} className="size-3" />}
       </button>
       <div ref={box} onClick={seek} data-testid="recording-wave" className="relative min-w-0 flex-1 cursor-pointer"

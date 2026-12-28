@@ -386,7 +386,7 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
           }} />
       </div>
       {/* What it does, under the curve: the band under the pointer, or all three. Reset goes back to where it starts. */}
-      <p className={cx("tabular mt-2 min-h-10 text-xs leading-5", on ? "text-mute" : "text-faint")}
+      <p className={"tabular mt-2 min-h-10 text-xs leading-5 text-mute"}
         {...help(on && !active ? fullSummary(draft) : undefined, true)}>
         {!on ? "Off: the recording as it is." : active ? describe(active, draft) : <Bands eq={draft} />}
         {eq && changed && !active && (

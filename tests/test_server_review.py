@@ -212,7 +212,7 @@ def test_a_click_marked_by_hand_is_found_kept_and_cleaned(client, tmp_path):
     off, cleaned out of the review's slices at Only marked, and taken off again. Marks outside every track, or
     looking in more than 2 s, are refused; one where nothing stands out is kept, with nothing found."""
     from conftest import SR, TRACKS
-    from test_clicks import big_pop
+    from takes import big_pop
     # The TEST recording, its tones with a quieter hiss (a click stands out from the music, not the hiss), and a pop.
     rec = tmp_path / "inbox" / "TEST recording.aif"
     rng = np.random.default_rng(0)

@@ -117,7 +117,7 @@ function Panel() {
   };
   return (
     <Modal open={!!question} onClose={() => close(null)} title={question?.title ?? ""} footer={<>
-      <Button variant="ghost" onClick={() => close(null)}>Cancel</Button>
+      <Button variant="quiet" onClick={() => close(null)}>Cancel</Button>
       <Button type="submit" form="fake-host-panel" variant="primary" disabled={!typed.trim()}>Choose</Button>
     </>}>
       <form id="fake-host-panel" className="space-y-3"
@@ -127,7 +127,7 @@ function Panel() {
         </p>
         <input ref={field} value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Path" spellCheck={false}
           autoComplete="off" placeholder="~/Music/…"
-          className="h-8 w-full border border-ink bg-panel px-2.5 font-mono text-xs placeholder:text-faint focus:bg-paper focus:outline-none" />
+          className="h-control w-full border border-ink bg-panel px-2.5 font-mono text-xs placeholder:text-mute focus:bg-paper focus:outline-none" />
       </form>
     </Modal>
   );

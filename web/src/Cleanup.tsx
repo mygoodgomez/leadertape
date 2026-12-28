@@ -163,7 +163,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
             <NumberField label="Max limit dB" value={loud.max_gr_db} step={0.5} min={0} max={12}
               onCommit={(v) => onEdit({ loud: { target_lufs: loud.target_lufs, max_gr_db: v } })} />
           </div>
-        ) : <div aria-hidden className="h-8" />}
+        ) : <div aria-hidden className="h-control" />}
       </div>
     </Group>
   );
@@ -173,7 +173,7 @@ function NumberField({ label, value, step, min, max, onCommit }: {
   label: string; value: number; step: number; min: number; max: number; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex h-8 items-stretch border border-ink text-xs">
+    <label className="flex h-control items-stretch border border-ink text-xs">
       <input type="number" defaultValue={value} key={value} step={step} min={min} max={max}
         onBlur={(e) => {
           const v = Number(e.target.value);
@@ -236,19 +236,19 @@ function MarkedClicks({ plan, marking, onShow, onListen, onRemove }: {
                 <span className="w-8 shrink-0 font-medium" {...help(tr ? `${trackNumber(tr)}: ${tr.title}` : "Outside the tracks")}>
                   {tr ? trackNumber(tr) : "–"}
                 </span>
-                <button type="button" className="tabular hover:text-accent-ink" onClick={() => onShow?.(m)}
+                <button type="button" className="tabular hover:underline hover:underline-offset-4" onClick={() => onShow?.(m)}
                   {...help("Show it on the waveform")}>{at}</button>
                 <span className="min-w-0 flex-1 truncate text-xs text-mute">
                   {m.found === null ? <Tip tip={NOTHING_TIP}>nothing found</Tip> : m.track === null ? "outside the tracks" : ""}
                 </span>
                 {m.found !== null && (
                   <button type="button" aria-label={`Listen to the click at ${at}`} {...help("Listen")}
-                    className="grid size-6 place-items-center hover:bg-ink hover:text-paper" onClick={() => onListen?.(m)}>
+                    className="grid size-small place-items-center hover:bg-ink hover:text-paper" onClick={() => onListen?.(m)}>
                     <Icon name="play" className="size-3" />
                   </button>
                 )}
                 <button type="button" aria-label={`Remove the mark at ${at}`} {...help("Remove the mark")}
-                  className="grid size-6 place-items-center hover:bg-ink hover:text-paper" onClick={() => onRemove?.(m)}>
+                  className="grid size-small place-items-center hover:bg-ink hover:text-paper" onClick={() => onRemove?.(m)}>
                   <Icon name="close" className="size-3.5" />
                 </button>
               </li>

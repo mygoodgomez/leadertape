@@ -39,7 +39,7 @@ function ReportView({ report: r }: { report: Report }) {
   return (
     <div className="space-y-7 text-sm">
       <header className="space-y-1.5">
-        <p className="text-base font-medium break-words">{r.recording}</p>
+        <p className="text-lg break-words">{r.recording}</p>
         <p className="text-ink-2">
           Made as {r.making}{r.subfolders ? ", each format in its own folder" : ""}.
           {r.as_recorded && " Volume as recorded, with no gain."}
@@ -97,7 +97,7 @@ function List({ items }: { items: string[] }) {
 /** A small word in a dashed box: a format, "not cleaned". */
 function Chip({ children, accent = false }: { children: ReactNode; accent?: boolean }) {
   return (
-    <span className={cx("inline-block shrink-0 border border-dashed px-1 text-[0.65rem] leading-4 whitespace-nowrap",
+    <span className={cx("inline-block shrink-0 border border-dashed px-1 text-scale leading-4 whitespace-nowrap",
       accent ? "border-accent text-accent-ink" : "border-line-strong text-mute")}>
       {children}
     </span>
@@ -111,7 +111,7 @@ function Table({ head, children }: { head: ReactNode; children: ReactNode }) {
     <div className="-mx-4 overflow-x-auto px-4 sm:-mx-5 sm:px-5">
       <table className="w-full border-collapse text-left whitespace-nowrap">
         <thead>
-          <tr className="border-b border-ink text-[0.68rem] tracking-[0.12em] text-mute uppercase">{head}</tr>
+          <tr className="border-b border-ink caps text-mute">{head}</tr>
         </thead>
         <tbody>{children}</tbody>
       </table>
