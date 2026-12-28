@@ -212,7 +212,68 @@ def test_bandcamp_title_lines():
     assert [(r.position, r.title, r.time) for r in b.rows] == [("1", "Modem", "5:41"), ("2", "Second", "6:02")]
 
 
+MIX = """Delmar Quist – Live at Ferric
+0:00 Halden Ross – Tannoy
+5:48 Mira Okonjo – Glass Elevator
+12:09 Halden Ross – Quiet Hours
+18:11 Tessel & Vane – Night Bus
+"""
+
+
+def starts(text):
+    [b] = tracklist.parse(text).blocks
+    return [(r.starts, r.position, r.artist, r.title, r.time) for r in b.rows]
+
+
+def test_a_mix_with_the_time_each_track_starts():
+    t = tracklist.parse(MIX)
+    assert (t.blocks[0].artist, t.blocks[0].album, t.notes) == ("Delmar Quist", "Live at Ferric", [])
+    assert starts(MIX) == [("0:00", "", "Halden Ross", "Tannoy", ""), ("5:48", "", "Mira Okonjo", "Glass Elevator", ""),
+                           ("12:09", "", "Halden Ross", "Quiet Hours", ""), ("18:11", "", "Tessel & Vane", "Night Bus", "")]
+    assert tracklist.describe(t) == ["Delmar Quist – Live at Ferric: 4 tracks, each with the time it starts"]
+    # From an hour, with a length, in a table's columns, and one who's by the mix's own artist; and with no first line.
+    assert starts("X – Y\n0:00\tHalden Ross\tTannoy\t5:48\n1:02:03 Interlude\n1:09:00 X – Last\n") == [
+        ("0:00", "", "Halden Ross", "Tannoy", "5:48"), ("1:02:03", "", "", "Interlude", ""), ("1:09:00", "", "", "Last", "")]
+    assert starts(MIX.split("\n", 1)[1]) == starts(MIX)
+    assert starts("Live at Ferric\n" + MIX.split("\n", 1)[1]) == starts(MIX)          # (a name on its own is the mix's)
+
+
+def test_a_length_stays_at_the_end_of_a_line():
+    assert starts("A1 Artist – Title 5:48") == [("", "A1", "Artist", "Title", "5:48")]
+    assert starts("X – Y\n4:33  5:00\nOther 3:00") == [("", "", "", "4:33", "5:00"), ("", "", "", "Other", "3:00")]
+
+
+@pytest.mark.parametrize("was, now, says", [
+    ("12:09", "2:09", "2:09 comes after 5:48"),
+    ("12:09", "5:48", "5:48 comes after 5:48"),
+    ("0:00", "0:30", "the first is 0:30, not 0:00"),
+])
+def test_times_that_cant_be_start_times_are_asked_about(was, now, says):
+    """They're not read as start times, nor as anything else, till the person says what they are."""
+    text = "# mine\n" + MIX.replace(was, now).replace("18:11", "\n18:11")
+    with pytest.raises(Unreadable, match=f"These look like start times, but {says}") as e:
+        tracklist.parse(text)
+    *lengths, without = e.value.question.answers
+    left = tracklist.answered(text, without)
+    assert left.startswith("# mine\nDelmar Quist") and "\n\nTessel & Vane – Night Bus" in left and not any(c.isdigit() for c in left)
+    assert bool(lengths) == (was == "0:00")                      # (nothing is 0:00 long)
+    if lengths:
+        [b] = tracklist.parse(tracklist.answered(text, lengths[0])).blocks
+        assert [(r.starts, r.time) for r in b.rows] == [("", "0:30"), ("", "5:48"), ("", "12:09"), ("", "18:11")]
+
+
+def test_a_time_on_some_lines_only_is_part_of_the_title():
+    """And never a track's position ("5:48 Mira" was the 5th, by "48 Mira")."""
+    t = tracklist.parse("Artist: X\nAlbum: Y\n7:30 News\nOther\n")
+    assert [(r.position, r.title, r.starts) for r in t.blocks[0].rows] == [("", "7:30 News", ""), ("", "Other", "")]
+    assert t.notes == ["“7:30 News” starts with a time, read as part of its title: in a mix's list, every track has the time it starts."]
+    t = tracklist.parse(MIX.replace("5:48 ", ""))
+    assert t.blocks[0].album == "Live at Ferric" and not t.blocks[0].mix and t.notes[0].startswith("3 tracks start with a time")
+    assert [r.position for r in tracklist.parse("X – Y\n1: One\n2: Two").blocks[0].rows] == ["1", "2"]
+
+
 @pytest.mark.parametrize("text, problem", [
+    (MIX + "Album: Other\nA1 Z – One\n", "a mix in a rip of its own"),
     ("", "empty"),
     ("1. Modem 5:41\n2. Second 6:02", "Line 1 has no artist"),
     ("Album: Comp\nA1 No Artist Here", "Line 2 has no artist"),

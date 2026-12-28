@@ -65,7 +65,7 @@ WORKED_OUT = ("cut_off", "overlap")     # the kinds of check that follow from wh
 NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
 # What a track (`Item`) has from ID'ing it (with its release's own track), and from the last make of its files.
 MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side", "change",
-            "split")
+            "split", "starts")
 MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter", "limiting_db",
         "cap_hit", "made_as")
 MADE_REPORT = ("checks", "notes", "chain", "cleanup_notes")
@@ -126,7 +126,9 @@ class Item:
     side: str | None = None         # the side it's on: its id
     change: float | None = None     # where the change after it was found (s, analysed audio), when it's kept there: on a
     #                                 record that isn't released (unreleased.py), or where a split set while recording says
-    #                                 it is (sound/splits.py). None: it's found again from the lengths
+    #                                 it is (sound/splits.py), or a mix's tracklist does (mixes.py). None: it's found again
+    #                                 from the lengths
+    starts: float | None = None     # when it starts in its mix (s), as the tracklist gives it, if it does (mixes.py)
     split: float | None = None      # when the split that led to its start was set (s, analysed audio), if one was
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand

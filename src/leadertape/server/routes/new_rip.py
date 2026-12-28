@@ -117,7 +117,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         return out(job)
 
     def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
-        return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time}
+        return [{"position": r.position, "title": r.title, "artist": r.artist, "time": r.time, "starts": r.starts}
                 for b in t.blocks for r in b.rows]
 
     @app.post("/api/tracklist/check")
@@ -193,7 +193,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         rel = release_info.read_link(body.link, rip_services(None))
         lengths = [t.duration for t in rel.tracks]
         listed = [{"position": t.position, "title": t.title, "artist": "" if t.artist == rel.artist else t.artist,
-                   "time": inputs.format_length(t.duration) if t.duration else ""} for t in rel.tracks]
+                   "time": inputs.format_length(t.duration) if t.duration else "", "starts": ""} for t in rel.tracks]
         return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None, "listed": listed,
                 "found": release_found(rel)}
 

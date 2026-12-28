@@ -54,8 +54,8 @@ def test_tracklist_check(client):
                  "read": [{"artist": "TEST Artist", "album": "TEST EP", "label": "", "catno": "", "year": "",
                            "read": "read as 2 tracks"}],
                  "problem": "", "question": None,
-                 "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35"},
-                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}], "lookup": True}
+                 "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35", "starts": ""},
+                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20", "starts": ""}], "lookup": True}
     r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
     assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
     assert r["read"][0]["read"] == r["releases"][0] and not r["read"][0]["artist"]    # a link on its own: no name yet
@@ -68,6 +68,18 @@ def test_tracklist_check(client):
     assert client.post("/api/tracklist/lookup", json={"text": f"Lookup: none\n{TRACKLIST}"}).json()["found"] is None
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
     assert not r["readable"] and "no artist" in r["problem"] and r["question"] is None
+
+
+def test_a_mix_with_the_time_each_track_starts_is_checked(client):
+    """Each start is told apart from a length, and times that can't be start times are asked about."""
+    mix = "TEST DJ – TEST Mix\n0:00 A – One\n5:48 B – Two  4:10\n"
+    r = client.post("/api/tracklist/check", json={"text": mix}).json()
+    assert r["read"][0]["read"] == "read as 2 tracks, each with the time it starts" and not r["notes"]
+    assert [(t["starts"], t["time"], t["artist"], t["title"]) for t in r["listed"]] == [("0:00", "", "A", "One"), ("5:48", "4:10", "B", "Two")]
+    r = client.post("/api/tracklist/check", json={"text": mix.replace("0:00", "6:00")}).json()
+    assert not r["readable"] and r["question"]["ask"] == "These look like start times, but the first is 6:00, not 0:00."
+    assert [a["label"] for a in r["question"]["answers"]] == ["They're lengths", "Leave them out"]
+    assert r["question"]["answers"][0]["text"] == "TEST DJ – TEST Mix\nA – One  6:00\nB – Two  4:10  5:48\n"
 
 
 def test_tracklist_check_asks_when_an_answer_would_do(client):

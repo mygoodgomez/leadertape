@@ -288,10 +288,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
     floor = noise_floor(db)
     music_thr = max(floor + 20, -55.0)
     half = smooth_db(db, FPS // 2)
-    first = onset_after(smooth_db(db, 5), 0, music_thr)
-    if first is None:
-        raise LeadertapeError("The recording is silent after the start point.")
-    first = skip_lead_in(db, first, n)
+    first = first_music(db)
     count = len(references)
     med = median_filter(db, size=FPS // 2, mode="nearest")
     clear = max(floor + CLEAR_DB, float(np.median(med[first:])) - CLEAR_UNDER)
@@ -393,6 +390,14 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
+
+
+def first_music(db: np.ndarray) -> int:
+    """The frame the recording's music starts at."""
+    first = onset_after(smooth_db(db, 5), 0, max(noise_floor(db) + 20, -55.0))
+    if first is None:
+        raise LeadertapeError("The recording is silent after the start point.")
+    return skip_lead_in(db, first, len(db))
 
 
 def _hinted(quietest: Candidate, hints: list[Candidate], expected: float, clear: float) -> Candidate | None:

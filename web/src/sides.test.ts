@@ -19,6 +19,9 @@ test("a release's sides, and how long each is", () => {
   expect(sidesOf([track("A1", "One", "5:00"), track("A2", "Two"), track("B1", "Three", "1:00:00")])!.map((s) => s.seconds)).toEqual([null, 3600]);
   expect(sidesOf([track("A1", "One"), track("2", "Two")])).toBeNull();
   expect(sidesOf([])).toBeNull();
+  // (When a mix's track starts isn't how long it is.)
+  const mix = [{ ...track("A1", "One"), starts: "0:00" }, { ...track("A2", "Two"), starts: "5:48" }];
+  expect(sidesOf(mix)!.map((s) => s.seconds)).toEqual([null]);
 });
 
 describe("which side", () => {

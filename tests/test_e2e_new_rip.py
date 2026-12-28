@@ -949,3 +949,44 @@ def test_what_a_new_rip_will_make_in_the_browser(server, tmp_path, page):
     page.goto(server + "#/")
     expect(cleanup).to_have_text("CleanupOff")
     expect(volume).to_have_text("VolumePeak −1 dB")
+
+
+def test_a_mix_s_list_with_the_time_each_track_starts_in_the_browser(server, page):
+    """What the box says of it: how many tracks, when each starts, and what ID tracks does with that. Times that can't be
+    start times are asked about, with what they could be; and the forms are in "How to type them"."""
+    from playwright.sync_api import expect
+    page.goto(server)
+    page.get_by_role("button", name="How to type them").click()
+    guide = page.get_by_role("dialog", name="Release Info input")
+    expect(guide.get_by_text("A mix, with the time each track starts")).to_be_visible()
+    guide.get_by_text("A mix, with the time each track starts").scroll_into_view_if_needed()
+    shoot(page, "100-how-to-type-a-mix")
+    guide.get_by_role("button", name="Close", exact=True).last.click()
+
+    box = page.get_by_label("Release info")
+    mix = "Delmar Quist – Live at Ferric\n0:00 Halden Ross – Tannoy\n5:48 Mira Okonjo – Glass Elevator\n12:09 Halden Ross – Quiet Hours\n18:11 Tessel & Vane – Night Bus"
+    says = page.get_by_text("Read as a mix: ID tracks starts each track at its time, with no gap or fade between them. You can move any start in the review.")
+    box.fill(mix)
+    expect(page.get_by_text("read as 4 tracks, each with the time it starts", exact=True)).to_be_visible()
+    expect(says).to_be_visible()
+    listed = page.get_by_role("list", name="Tracks").get_by_role("listitem")
+    expect(listed).to_have_text(["Halden Ross – Tannoystarts 0:00", "Mira Okonjo – Glass Elevatorstarts 5:48",
+                                 "Halden Ross – Quiet Hoursstarts 12:09", "Tessel & Vane – Night Busstarts 18:11"])
+    shoot(page, "100-a-mix")
+    box.fill(mix.replace("Ferric", "Ferric\nLookup: none"))                             # (its card says something else)
+    expect(page.get_by_text("your list as typed")).to_be_visible()
+    expect(page.get_by_text("read as 4 tracks, each with the time it starts", exact=True)).to_be_visible()
+    expect(says).to_be_visible()
+
+    box.fill(mix.replace("0:00", "4:10"))
+    expect(page.get_by_text("These look like start times, but the first is 4:10, not 0:00.")).to_be_visible()
+    expect(says).to_have_count(0)
+    shoot(page, "100-not-start-times")
+    page.get_by_role("button", name="They're lengths").click()
+    expect(box).to_have_value(re.compile(r"\nHalden Ross – Tannoy  4:10\n"))
+    expect(page.get_by_text("read as 4 tracks", exact=True)).to_be_visible()
+    box.fill(mix.replace("12:09", "2:09"))
+    expect(page.get_by_text("These look like start times, but 2:09 comes after 5:48.")).to_be_visible()
+    expect(page.get_by_role("button", name="They're lengths")).to_have_count(0)
+    page.get_by_role("button", name="Leave them out").click()
+    expect(box).to_have_value(mix.replace("0:00 ", "").replace("5:48 ", "").replace("12:09 ", "").replace("18:11 ", ""))

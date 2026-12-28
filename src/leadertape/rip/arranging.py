@@ -139,7 +139,7 @@ def place_tracks(plan: Plan) -> None:
     """Work out the list, and where each of its tracks starts and ends by itself: a found one as ID tracks has it, and
     either side of a split as any track's are, by where the music stops before it and starts after it. Each recording's
     are placed by themselves, in it."""
-    from .sound_code import track_edges
+    from .sound_code import mixes, track_edges
     every, found = plan.sources, found_tracks(plan.items)
     placed: dict[str, Segment] = {}                      # (in their own recording's time)
     for on in every:
@@ -149,7 +149,7 @@ def place_tracks(plan: Plan) -> None:
         sound, upper = on.sound_db()
         # (Those of a record that isn't released stay where they were found: with no lengths, any other gap could be one.)
         moved = {i: at - on.base for i, it in enumerate(here) if (at := plan.overrides.get(it.id, it.change)) is not None}
-        placed |= zip((it.id for it in here), track_edges.find_segments(
+        placed |= zip((it.id for it in here), (mixes.find_segments if mixes.is_mix(here) else track_edges.find_segments)(
             sound, [it.length_as_found for it in here], overrides=moved, upper=upper, offset=plan.offset + on.base))
     segments = up_to_the_next(every, [(plan.source_of(it).n, it.id, placed[it.id]) for it in found])
     plan.items = arranged(plan.items, segments)

@@ -358,7 +358,7 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     was["measured"]["faults"] = []
     was["measured"]["recorded"] = None                                         # (when it was made is known to the day)
     for t in was["measured"]["tracks"]:
-        t["change"] = t["split"] = None                                        # (every record was a release, with no splits)
+        t["change"] = t["split"] = t["starts"] = None           # (every record was a release, with no splits or start times)
     assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
     plan = Plan.from_dict(fixture("plan-v9.json"))
     assert [it.make for it in plan.items] == [True, True]
