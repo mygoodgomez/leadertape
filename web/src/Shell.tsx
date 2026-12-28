@@ -17,7 +17,8 @@
 // (`Rail`). Narrower than 1100px, it's the strip, and the toggle opens it full over the page.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { doing, refreshActivity, useActivity, useTakeSeconds, useTurning } from "./activity";
+import { refreshActivity, useActivity, useTakeSeconds, useTurning } from "./activity";
+import { doing } from "./progress";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
 import { Cover } from "./Cover";
 import { duration } from "./format";

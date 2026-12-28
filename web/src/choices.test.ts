@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { AppSettings } from "./api";
 import { choices, choose, cleanups, formats, formatText, volumes, willMake } from "./choices";
 
-const OUTPUT = { formats: ["mp3"], mp3: "320", bits: 24, rate: "source", level: "peak", name: "{title}", folder: "{album}", archive: false };
+const OUTPUT = { formats: ["mp3"], mp3: "320", bits: 24, rate: "source", level: "peak", name: "{title}", folder: "{album}", archive: false, one_file: false };
 const settings = (over: object = {}, output: object = {}) =>
   ({ clean: "none", derumble: null, mono_bass: null, loud: false, loud_target: -9.5, loud_max_gr_db: 4, ...over, output: { ...OUTPUT, ...output } }) as unknown as AppSettings;
 

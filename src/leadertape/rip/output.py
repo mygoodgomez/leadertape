@@ -50,6 +50,7 @@ class OutputSpec:
     name: str = DEFAULT_NAME
     folder: str = DEFAULT_FOLDER
     archive: bool = False                # also write a cue sheet beside the recording (see archive.py)
+    one_file: bool = False               # also make the whole rip as one file, beside the tracks (see one_file.py)
 
     def check(self) -> "OutputSpec":
         """Itself, with every setting checked (a LeadertapeError says what's wrong) and the formats in a
@@ -139,6 +140,14 @@ def folders(template: str, values: dict[str, str]) -> list[str]:
 def file_name(template: str, values: dict[str, str]) -> str:
     """A file's name (without its extension), from the template."""
     return (render(template, values) or ["Untitled"])[0]
+
+
+def free_name(base: str, taken: set[str]) -> str:
+    """`base`, or that with ' (2)' and so on, if a file has it (`taken`: the names in its folder, in lower case)."""
+    name, n = base, 2
+    while name.lower() in taken:
+        name, n = f"{base} ({n})", n + 1
+    return name
 
 
 def _fill(part: str, values: dict[str, str]) -> str:

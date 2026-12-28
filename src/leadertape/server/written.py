@@ -9,11 +9,13 @@ import contextlib
 import json
 from pathlib import Path
 
+from ..rip import one_file
 from ..rip.finished import Finished, Kept
 from ..rip.finished import forget as forget_kept
 from ..rip.plan import Plan
 
 WRITTEN = "written.json"
+ONE_FILE = "one-file.json"
 
 Stamp = list[int]           # a file as it was: its size and when it was written
 
@@ -29,7 +31,7 @@ def stamp(path: Path) -> Stamp | None:
 
 def would_write(plan: Plan) -> tuple[list[list[Path]], Path]:
     """Every file a make of `plan` writes where the files go: each track's, in each format (and its removed noise, when
-    that's kept); and the report. Only the tracks' are asked about before they're replaced. Any file at the report's
+    that's kept), and after them, when it's made too, the whole rip's as one file, each with its cue sheet; and the report. Only the tracks' are asked about before they're replaced. Any file at the report's
     name is Leadertape's, whoever wrote it (nobody else names a file "<release> - Leadertape report.md"), and is written
     over without asking, as the cue sheet beside the recording is (see archive.py)."""
     tracks = []
@@ -39,7 +41,25 @@ def would_write(plan: Plan) -> tuple[list[list[Path]], Path]:
         if keep and clean and (not clean.tracks or pos in clean.tracks) and made:
             files.append(plan.folder_of(it) / "removed" / f"{files[0].stem} (removed).wav")
         tracks.append(files)
+    if whole := one_file.files(plan):
+        tracks.append([f for file in whole.values() for f in (file, one_file.cue_of(file))])
     return tracks, plan.report_file
+
+
+def keep_one_file(folder: Path, plan: Plan) -> None:
+    """The files of the rip whose folder this is are made: the whole rip's as one file, and its cue sheets, are kept as they are
+    now, for the next make."""
+    files = plan.one_file.files.values() if plan.one_file else ()
+    (folder / ONE_FILE).write_text(json.dumps({str(f): stamp(f) for file in files for f in (file, one_file.cue_of(file))}))
+
+
+def own_one_file(folder: Path) -> dict[str, Stamp]:
+    """Those files as the rip's last make left them: a make replaces its own without asking, and asks about one that has changed
+    since."""
+    try:
+        return json.loads((folder / ONE_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
 
 
 class Written:
@@ -88,11 +108,12 @@ class Written:
         if not self.figures or self.plan != plan.fingerprint():
             return {}
         store, out = Kept(self.folder), {}
-        for it, files in zip(plan.items, would_write(plan)[0]):
-            figures = self.figures.get(it.id)
-            if it.make and figures and files and all((was := self.made.get(str(f))) and stamp(f) == was for f in files):
+        tracks = [(it.id if it.make else None) for it in plan.items]
+        for i, files in zip([*tracks, one_file.ID], would_write(plan)[0]):
+            figures = self.figures.get(i)
+            if figures and files and all((was := self.made.get(str(f))) and stamp(f) == was for f in files):
                 if store.whole(one := Finished.from_dict(figures)):
-                    out[it.id] = one
+                    out[i] = one
         return out
 
     def again(self, on: int | None) -> None:

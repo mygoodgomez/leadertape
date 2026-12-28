@@ -103,6 +103,7 @@ class OutputEdit(BaseModel):
     name: str = Field(output.DEFAULT_NAME, max_length=300)
     folder: str = Field(output.DEFAULT_FOLDER, max_length=300)
     archive: bool = False
+    one_file: bool = False
 
     def spec(self) -> output.OutputSpec:
         return output.OutputSpec(**self.model_dump()).check()
@@ -270,6 +271,7 @@ class OutputSettings(Out):
     name: str
     folder: str
     archive: bool
+    one_file: bool
 
 
 class NameExampleResult(Out):
@@ -988,6 +990,19 @@ class PlanMark(Out):
     joined: bool = False             # (on the edit that made it) it found a click another mark had: none was added
 
 
+class PlanOneFile(Out):
+    """The whole rip as one file, beside its tracks."""
+    title: str
+    files: int                       # how many it comes to: one for each format that can hold it
+    length: float                    # (s)
+    length_text: str
+    left_in: list[str]               # the tracks that are left out, but are in it: between two that are made
+    why_not: str | None              # why there's a format it isn't made in, when there is
+    file: str | None                 # once made, as PlanTrack's are
+    size: int
+    lufs: float | None
+
+
 class Plan(Out):
     """What the page shows about a rip's plan (and, after rendering, the results)."""
     recording: str
@@ -1000,7 +1015,8 @@ class Plan(Out):
     made: bool                       # the files the last make wrote are where it wrote them (for the success
                                      # screen, which plays them; nothing else looks at them)
     kept: list[int]                  # the tracks (index) a make that stopped had finished, their files as it left them:
-                                     # going on with it makes only the others
+                                     # going on with it makes only the others. The whole rip as one file is after the last
+    one_file: PlanOneFile | None     # when it's made too (settings.output.one_file)
     files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
     making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
     first_file: str | None           # where the first track's file goes if it's made now: its whole path

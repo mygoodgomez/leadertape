@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { PlanTrack, ProgressEvent } from "./api";
-import { doneBefore, failedWords, foundTracks, goOnLabel, idingLine, keepsGoing, landed, plainDetail, queueWords, rowsOf, steps, stopLabel, stoppedWords, timeLeft, unexpected } from "./progress";
+import type { PlanOneFile, PlanTrack, ProgressEvent } from "./api";
+import { doing, doneBefore, failedWords, filesMade, foundTracks, goOnLabel, idingLine, keepsGoing, landed, plainDetail, queueWords, rowsOf, steps, stopLabel, stoppedWords, timeLeft, unexpected } from "./progress";
 
 const event = (kind: string, text = "", more: Partial<ProgressEvent> = {}) =>
   ({ kind, text, step: null, fraction: null, at: 1, track: null, overall: null, lufs: null, clicks: null, tracks: null, ...more }) as ProgressEvent;
@@ -86,22 +86,37 @@ describe("a make", () => {
   const states = (r: ReturnType<typeof rowsOf>) => r.rows.map((x) => `${x.track.index} ${x.state}`);
 
   it("has a row for each track that's made, by what the make has said", () => {
-    const r = rowsOf({ status: "rendering", track: 3 }, { tracks, kept: [] }, [event("stage"), on(1), made(1), on(3)]);
+    const r = rowsOf({ status: "rendering", track: 3 }, { tracks, kept: [], one_file: null }, [event("stage"), on(1), made(1), on(3)]);
     expect(states(r)).toEqual(["0 made", "2 current", "3 waiting"]);
     expect([r.count, r.on]).toEqual([1, 2]);
   });
   it("has those kept as made from the start, with their figures, while it waits to go on", () => {
     const before = [event("stage"), on(1), made(1, -9.5), on(3), event("log", "Stopped.")];
-    const r = rowsOf({ status: "queued", track: null }, { tracks, kept: [0] }, [...before, event("stage")]);
+    const r = rowsOf({ status: "queued", track: null }, { tracks, kept: [0], one_file: null }, [...before, event("stage")]);
     expect(states(r)).toEqual(["0 made", "2 waiting", "3 waiting"]);
     expect(r.rows[0].made?.lufs).toBe(-9.5);
     // Not kept (the review changed): it's made again.
-    expect(states(rowsOf({ status: "queued", track: null }, { tracks, kept: [] }, [...before, event("stage")]))[0]).toBe("0 waiting");
+    expect(states(rowsOf({ status: "queued", track: null }, { tracks, kept: [], one_file: null }, [...before, event("stage")]))[0]).toBe("0 waiting");
   });
   it("counts what was made before it started, each track for its length", () => {
-    expect(doneBefore(tracks, [event("stage"), on(1), made(1), on(3)])).toBe(0);
-    expect(doneBefore(tracks, [event("stage"), made(1), event("step", "…", { step: "encode" }), made(3), on(4)])).toBeCloseTo(400 / 600);
-    expect(doneBefore([], [event("stage")])).toBe(0);
+    expect(doneBefore({ tracks, one_file: null }, [event("stage"), on(1), made(1), on(3)])).toBe(0);
+    expect(doneBefore({ tracks, one_file: null }, [event("stage"), made(1), event("step", "…", { step: "encode" }), made(3), on(4)])).toBeCloseTo(400 / 600);
+    expect(doneBefore({ tracks: [], one_file: null }, [event("stage")])).toBe(0);
+  });
+  it("has the whole rip as one file after the tracks, one more to make, kept by itself", () => {
+    const one_file = { files: 1, title: "TEST EP, as one file", length_text: "24:12" } as PlanOneFile;
+    const events = [event("stage"), on(1), made(1), on(3), made(3), on(4), made(4), on(5)];
+    const r = rowsOf({ status: "rendering", track: 5 }, { tracks, kept: [], one_file }, events);
+    expect(states(r)).toEqual(["0 made", "2 made", "3 made", "4 current"]);
+    expect([r.count, r.on, r.rows[3].track.title]).toEqual([3, 4, "TEST EP, as one file"]);
+    expect([filesMade(r.rows, 1, 1), filesMade(r.rows, 2, 2)]).toEqual([3, 6]);
+    // Stopped, with a track to make again: it's made, and that isn't.
+    const after = rowsOf({ status: "cancelled", track: null }, { tracks, kept: [0, 2, 4], one_file }, [event("stage")]);
+    expect(states(after)).toEqual(["0 made", "2 made", "3 waiting", "4 made"]);
+    expect(filesMade(after.rows, 2, 1)).toBe(5);                      // (in one of the two formats, it's too long)
+    // It's half as much work again as the tracks. In no format, it isn't there.
+    expect(doneBefore({ tracks, one_file }, [event("stage"), made(1), made(3), on(4)])).toBeCloseTo(400 / 900);
+    expect(rowsOf({ status: "queued", track: null }, { tracks, kept: [], one_file: { ...one_file, files: 0 } }, []).rows).toHaveLength(3);
   });
   it("says how long is left, by how fast it has gone since it started", () => {
     expect(timeLeft(null, 0, 60)).toBeNull();
@@ -128,6 +143,7 @@ describe("a make", () => {
     expect(goOnLabel(2, 2, 4, "4 MP3s")).toBe("Make the other 2");
     expect(goOnLabel(3, 3, 4, "4 MP3s")).toBe("Make the other one");
     expect(goOnLabel(2, 0, 4, "4 MP3s")).toBe("Make all 4 again");
+    expect(goOnLabel(4, 4, 4, "4 MP3s")).toBe("Finish");
     expect(goOnLabel(2, 1, 4, "4 MP3s")).toBe("Make the other 3");
     expect(goOnLabel(1, 0, 1, "1 MP3")).toBe("Make it again");
     expect(goOnLabel(0, 0, 4, "4 MP3s")).toBe("Make 4 MP3s");
@@ -155,4 +171,14 @@ describe("a rip that failed", () => {
     expect(unexpected({ status: "failed", error: "the disk filled up" })).toBe(false);
     expect(unexpected({ status: "failed", error: null })).toBe(false);
   });
+});
+
+it("what a running rip is doing says which track it's on, or that it's the whole rip", () => {
+  const making = { status: "rendering", step: "encode", tracks: 12 } as const;
+  expect(doing({ ...making, status: "analysing", track: null })).toBe("ID'ing tracks");
+  expect(doing({ ...making, status: "review", track: null })).toBe("");
+  expect(doing({ ...making, track: null })).toBe("Making files");
+  expect(doing({ ...making, track: 3 })).toBe("Making files // 3 of 12");
+  expect(doing({ ...making, step: "clean", track: 3 })).toBe("Cleaning // 3 of 12");
+  expect(doing({ ...making, track: 13 })).toBe("Making files // the whole rip");
 });

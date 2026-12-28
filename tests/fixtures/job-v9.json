@@ -55,7 +55,8 @@
       "level": "peak",
       "name": "{artist} - {title}",
       "folder": "Vinyl Rips {date}",
-      "archive": false
+      "archive": false,
+      "one_file": false
     }
   },
   "status": "review",

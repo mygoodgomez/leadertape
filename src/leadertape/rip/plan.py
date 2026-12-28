@@ -349,6 +349,7 @@ class Plan:
     release_edits: dict[str, dict[str, str]] = field(default_factory=dict)   # what was changed of a release: its key →
     #                                                             artist, album, year, genre, or art_file (a cover chosen)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
+    one_file: Item | None = None    # the whole rip as one file (one_file.py), as last made: its files and how they came out
     noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
     # What's wrong with the turntable or what recorded it that can be fixed in the files (rig.py): none for a rip whose
@@ -520,21 +521,25 @@ class Plan:
         return Path(os.path.commonpath(self.folders))
 
     def plan_files(self) -> list[dict[str, Path]]:
-        """Each track's file per format, as the templates name them; none for one that's left out. Names that collide
-        in a folder get ' (2)' and so on, one left out counting too: leaving it out renames no other."""
+        """Each track's file per format, as the templates name them; none for one that's left out."""
         spec = self.options.output
-        used: set[tuple[str, str]] = set()
+        return [{f: spec.path(folder, name, f) for f in spec.formats} if it.make else {}
+                for it, (folder, name) in zip(self.items, self.file_names())]
+
+    def file_names(self) -> list[tuple[Path, str]]:
+        """The folder each track's files go in, and what they're called there. Names that collide in a folder get ' (2)' and
+        so on, one left out counting too: leaving it out renames no other."""
+        spec = self.options.output
+        used: dict[str, set[str]] = {}
         out = []
         for it in self.items:
             folder, values = self.folder_of(it), self.values(it)
             if it.unlisted and values["title"] == values["position"] and "{title}" in spec.name:
                 values["position"] = ""                  # (its place is its title: once will do)
-            base = output.file_name(spec.name, values)
-            name, n = base, 2
-            while (str(folder).lower(), name.lower()) in used:
-                name, n = f"{base} ({n})", n + 1
-            used.add((str(folder).lower(), name.lower()))
-            out.append({f: spec.path(folder, name, f) for f in spec.formats} if it.make else {})
+            taken = used.setdefault(str(folder).lower(), set())
+            name = output.free_name(output.file_name(spec.name, values), taken)
+            taken.add(name.lower())
+            out.append((folder, name))
         return out
 
     # --- the recording's cached files ---------------------------------------------------------------
@@ -1184,6 +1189,7 @@ class Plan:
                 "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
             "made": {
                 "tracks": {it.id: {name: getattr(it, name) for name in MADE} for it in every},
+                "one_file": self.one_file and {name: getattr(self.one_file, name) for name in MADE},
                 "report": self.result and {name: getattr(self.result, name) for name in MADE_REPORT},
             } if self.result or any(it.files for it in every) else None,
         })
@@ -1203,6 +1209,7 @@ class Plan:
         from .archive import leadertape_version
         d = self.to_dict()
         del d["made"], d["decided"]["settled"]
+        del d["decided"]["options"]["output"]["one_file"]       # (the tracks are the same with it or without)
         return hashlib.sha256(json.dumps([leadertape_version(), d], sort_keys=True).encode()).hexdigest()[:16]
 
     @classmethod
@@ -1236,6 +1243,8 @@ class Plan:
         for c in derived["checks"]:
             report.checks.insert(c["place"], as_json.load(Check, c))
         result = as_json.load(Report, made["report"]) if made else None
+        whole = made and made["one_file"] and as_json.load(Item, {"title": "", "artist": "", "album": "", "listed": None,
+                                                                  **made["one_file"]})
         if result:
             result.settled = report.settled
         return cls(recordings=recordings, date=measured["date"], options=options, items=items, found=found,
@@ -1244,6 +1253,7 @@ class Plan:
                    faults=as_json.load(list[Fault], measured["faults"]),
                    overrides=as_json.load(dict[str, float], decided["splits"]),
                    release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
+                   one_file=whole or None,
                    noise=as_json.load(NoiseMap, derived["noise"]), marks=as_json.load(list[Mark], decided["marks"]),
                    recorded=measured["recorded"], started=measured["started"])
 

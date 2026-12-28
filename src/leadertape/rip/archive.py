@@ -7,13 +7,14 @@ copied. The two are Leadertape's own, so making the files again replaces them wi
 takes them with the recording; a file of the same name that Leadertape didn't write is left alone.
 """
 
+import contextlib
 import functools
 import json
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from ..folders import NotAllowed, refused, shown
-from .plan import Plan, Report, relative
+from .plan import Item, Plan, Report, relative
 
 FORMAT = 1               # the splits' format, for what reads them: raised when what's in them changes meaning. (Those
                          # that Leadertape 1.2 and before wrote are this one, without saying so.)
@@ -52,31 +53,33 @@ def write(plan: Plan, report: Report) -> list[Path]:
     Leadertape can't write to) is a warning: the files are made either way."""
     cue, splits = names(plan.recording)
     ours, out = written(plan.recording), []
-    for path, text in ((cue, cue_sheet(plan)), (splits, json.dumps(splits_doc(plan), indent=1, ensure_ascii=False) + "\n")):
+    tracks = [(it, plan.offset + it.segment.cut_start) for it in plan.items]
+    sheet = cue_sheet(plan, plan.recording, tracks, plan.releases[plan.items[0].release_id].album or plan.rip_name)
+    for path, text in ((cue, sheet), (splits, json.dumps(splits_doc(plan), indent=1, ensure_ascii=False) + "\n")):
         if path.exists() and path not in ours:
             report.notes.append(f"There's a “{path.name}” beside the recording that Leadertape didn't write for it, so it "
                                 "was left as it is.")
             continue
-        tmp = path.with_name(f".{path.name}.tmp")
         try:
-            tmp.write_text(text)
-            tmp.replace(path)
+            write_text(path, text)
         except OSError as e:
             report.warn(f"The cue sheet couldn't be written beside the recording: {NotAllowed(path.parent)}" if refused(e)
                         else f"The cue sheet couldn't be written beside the recording, in {shown(path.parent)}: "
                              f"{e.strerror or e}.", about="cue sheet")
             break
-        finally:
-            _gone(tmp)
         out.append(path)
     return out
 
 
-def _gone(tmp: Path) -> None:
+def write_text(path: Path, text: str) -> None:
+    """Write a file all at once, over what's there."""
+    tmp = path.with_name(f".{path.name}.tmp")
     try:
-        tmp.unlink(missing_ok=True)
-    except OSError:
-        pass
+        tmp.write_text(text)
+        tmp.replace(path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
 
 
 @functools.cache
@@ -97,14 +100,15 @@ def _quote(text: str) -> str:
     return '"' + (text or "").replace('"', "'") + '"'
 
 
-def cue_sheet(plan: Plan) -> str:
-    rel = plan.releases[plan.items[0].release_id]
+def cue_sheet(plan: Plan, file: Path, tracks: list[tuple[Item, float]], title: str) -> str:
+    """A cue sheet for `file`, called `title`: the tracks it has, each with where in it that starts (s)."""
+    rel = plan.releases[tracks[0][0].release_id]
     lines = [f"REM GENRE {_quote(rel.genre)}" if rel.genre else "", f"REM DATE {rel.year}" if rel.year else "",
-             f'REM COMMENT "Leadertape {leadertape_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album or plan.rip_name)}",
-             f"FILE {_quote(plan.recording.name)} {CUE_TYPES.get(plan.recording.suffix.lower(), 'WAVE')}"]
-    for n, it in enumerate(plan.items, 1):
+             f'REM COMMENT "Leadertape {leadertape_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(title)}",
+             f"FILE {_quote(file.name)} {CUE_TYPES.get(file.suffix.lower(), 'WAVE')}"]
+    for n, (it, at) in enumerate(tracks, 1):
         lines += [f"  TRACK {n:02d} AUDIO", f"    TITLE {_quote(it.out_title)}", f"    PERFORMER {_quote(plan.artist_of(it))}",
-                  f"    INDEX 01 {cue_time(plan.offset + it.segment.cut_start)}"]
+                  f"    INDEX 01 {cue_time(at)}"]
     return "\n".join(line for line in lines if line) + "\n"
 
 

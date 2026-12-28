@@ -8,7 +8,7 @@ from pathlib import Path
 from .. import folders
 from ..catalogs import genres
 from ..inputs import format_time
-from ..rip import arranging, output
+from ..rip import arranging, one_file, output
 from ..rip.plan import NO_SPEED, Plan, relative
 from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, FAULTS, PRESETS, CleanSpec
 from .jobs import cover_url
@@ -23,16 +23,37 @@ def first_file(plan: Plan, root: Path) -> str | None:
 
 
 def made_files(plan: Plan) -> dict[str, tuple[int, Path]]:
-    """The files made, by what the page calls each, with its track: its name, with its folder's before it if
-    another file has that name already (the same title on two releases, each in its own folder)."""
+    """The files made, by what the page calls each, with its track (the whole rip as one file is after the last): its name,
+    with its folder's before it if another file has that name already (the same title on two releases, each in its own
+    folder)."""
     out: dict[str, tuple[int, Path]] = {}
-    for i, it in enumerate(plan.items):
+    for i, it in enumerate([*plan.items, *([plan.one_file] if plan.one_file else [])]):
         for f in it.files.values():
             name, above = f.name, f.parent
             while name in out and above.name:
                 name, above = f"{above.name} › {name}", above.parent
             out[name] = i, f
     return out
+
+
+def files_of(plan: Plan, i: int) -> list[Path]:
+    """The files of one of those that are still there, in each format."""
+    it = plan.items[i] if i < len(plan.items) else plan.one_file
+    return [f for f in it.files.values() if folders.there(f)]
+
+
+def whole(plan: Plan, names: dict[Path, str]) -> dict | None:
+    """What the page shows of the whole rip as one file, when it's made too. `names`: what it calls each file."""
+    if not plan.options.output.one_file or not plan.making:
+        return None
+    _, length = one_file.starts(plan)
+    made = plan.one_file.files if plan.one_file else {}
+    there = [key for key, f in made.items() if folders.there(f)]
+    play = next((key for key in PLAY_ORDER if key in there), None)
+    return {"title": one_file.title(plan), "files": len(one_file.files(plan)), "length": length,
+            "length_text": format_time(length)[:-4], "left_in": [it.out_title for it in one_file.left_in(plan)],
+            "why_not": one_file.why_not(plan), "file": names[made[play]] if play else None,
+            "size": made_size(made[key] for key in there), "lufs": plan.one_file.out_lufs if plan.one_file else None}
 
 
 def made_size(files) -> int:
@@ -116,7 +137,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
         "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place[c.id], "at": c.at,
                     "release": c.release, "about": c.about, "fix": plan.fix_for(c)} for c in checks],
         "made": plan.result is not None and made,
-        "kept": [i for i, it in enumerate(plan.items) if it.id in kept],
+        "kept": [i for i, it in enumerate(plan.items) if it.id in kept] + ([len(plan.items)] if one_file.ID in kept else []),
+        "one_file": whole(plan, names),
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
         "first_file": first_file(plan, files_folder),

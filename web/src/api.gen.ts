@@ -411,6 +411,7 @@ export interface OutputEdit {
   name?: string;
   folder?: string;
   archive?: boolean;
+  one_file?: boolean;
 }
 
 export interface OutputSettings {
@@ -422,6 +423,7 @@ export interface OutputSettings {
   name: string;
   folder: string;
   archive: boolean;
+  one_file: boolean;
 }
 
 export interface PickedLink {
@@ -439,6 +441,7 @@ export interface Plan {
   checks: PlanCheck[];
   made: boolean;
   kept: number[];
+  one_file: PlanOneFile | null;
   files_word: string;
   making: string;
   first_file: string | null;
@@ -502,6 +505,19 @@ export interface PlanMark {
   found: number | null;
   track: number | null;
   joined?: boolean;
+}
+
+/** The whole rip as one file, beside its tracks. */
+export interface PlanOneFile {
+  title: string;
+  files: number;
+  length: number;
+  length_text: string;
+  left_in: string[];
+  why_not: string | null;
+  file: string | null;
+  size: number;
+  lufs: number | null;
 }
 
 export interface PlanRelease {

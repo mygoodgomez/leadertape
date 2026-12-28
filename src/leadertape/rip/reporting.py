@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..inputs import format_time
 from ..sound.sound_types import TrackCleanStats, limiter_name
-from . import output
+from . import one_file, output
 from .arranging import name
 from .plan import Plan, Report, relative
 
@@ -123,7 +123,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
             measured=any(it.out_peak is not None for it in plan.items)) if report.chain else None,
         eq=opts.eq.describe() if opts.eq else None,
         to_check=checks, splits_to_check=list(splits), unrecorded=plan.not_recorded,
-        notes=plan.notes(report) + ([f"Left out, so not made: {', '.join(left_out)}."] if left_out else []),
+        notes=plan.notes(report) + one_file.said(plan, dry_run) + ([f"Left out, so not made: {', '.join(left_out)}."] if left_out else []),
         all_clear=None if checks or splits else ALL_CLEAR,
         closing=([f"Started at {format_time(opts.start)}; everything before it was ignored."] if opts.start else [])
         + [UNMODIFIED])

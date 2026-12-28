@@ -43,7 +43,7 @@ You need macOS 14 or later, on a Mac with Apple silicon.
 - **Speed and wow:** correct a turntable that ran a little fast or slow, or a record pressed off-center.
 - **EQ and volume:** a three-band EQ visualized on a live spectrum. Match tracks by peak or loudness, or leave the levels as recorded.
 - **Tags:** title, artist, album, track number, year, genre and cover, ready for your library or DJ software.
-- **File names:** name files and folders your way, and add a cue sheet if you want one.
+- **File names:** name files and folders your way, and add a cue sheet, or the whole rip as one file, if you want them.
 
 The [guide](docs/guide.md) covers all of it, including [what Leadertape can't do](docs/guide.md#limits).
 

@@ -14,7 +14,7 @@ import type {
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, CleanupLevel, Clicks, EqSettings, FilesThere, FolderNow, FoldersNow, InputDevice, InputDevices, Job, LiveState,
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Fix, Format, NameExampleResult, OutputSettings, PlanCheck,
-  JoinedTrack, PlanMark, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
+  JoinedTrack, PlanMark, PlanOneFile, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
   Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, FoundTrack, IdAgain, Lookup, Pressing, ReleaseLength, ReleaseTrack, SearchAnswer,
 } from "./api.gen";

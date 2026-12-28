@@ -317,8 +317,71 @@ def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
     assert first.stat().st_mtime_ns != was
     page.get_by_role("button", name="Make the other one").click()
     go_on.set()
-    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=60_000)
+    expect(page.get_by_role("heading", name="2 MP3s made")).to_be_visible(timeout=60_000)    # (stopped, it has 2 rows too)
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2)
     expect(files_box(page)).to_contain_text("Second (Edit)")
+
+
+def test_the_whole_rip_as_one_file_in_the_browser(server, page, monkeypatch):
+    """Its switch, under Cue sheet, says where it goes, and the line at the foot that there's one. It's one more to make: on
+    the button, in the rows as they're made, on Stop, and among the files, where it plays. New rips have the switch in
+    Settings."""
+    import threading
+    from playwright.sync_api import expect
+    from leadertape import events
+    from leadertape.rip import encoding
+    go_on, encode = threading.Event(), encoding.encode_track
+
+    def held(it, *a, **k):
+        deadline = time.monotonic() + 60               # (should the test fail before it lets go)
+        while "one file" in it.out_title and not go_on.wait(0.05) and time.monotonic() < deadline:
+            events.checkpoint()
+        return encode(it, *a, **k)
+    monkeypatch.setattr(encoding, "encode_track", held)
+    analysed(page, server)
+    out = page.locator("#output")
+    foot = out.get_by_role("button", name=re.compile("^Output"))
+    foot.click()
+    where = out.get_by_text("In the same folder, named after the album, with a cue sheet of the tracks.")
+    on = out.get_by_role("switch", name="Also make the whole rip as one file")
+    expect(on).to_have_attribute("aria-checked", "false")
+    expect(where).to_have_count(0)
+    on.click()
+    expect(foot).to_have_text("OutputMP3 · 320 kbps + one file")
+    expect(where).to_be_visible()
+    shoot(page, "one-file-switch")
+    page.get_by_role("button", name="Make 3 MP3s").click()
+
+    making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
+    rows = making.get_by_role("listitem")
+    expect(rows).to_have_count(3)
+    expect(rows.nth(2)).to_contain_text(re.compile("TEST EP, as one file.*Making"), timeout=60_000)
+    expect(making.get_by_text("The whole rip", exact=True)).to_be_visible()
+    expect(making.get_by_text("2 of 3", exact=True)).to_be_visible()
+    expect(page.get_by_text("Making files // the whole rip", exact=True)).to_be_visible()
+    shoot(page, "one-file-making")
+    page.get_by_role("button", name="Stop, keep 2 files", exact=True).click()
+    expect(page.get_by_text("Stopped. 2 of 3 are made and kept.")).to_be_visible(timeout=10_000)
+    go_on.set()
+    page.get_by_role("button", name="Make the other one").click()
+
+    files = files_box(page)
+    expect(page.get_by_role("heading", name="3 MP3s made")).to_be_visible(timeout=60_000)    # (stopped, it has 3 rows too)
+    expect(files.get_by_role("listitem")).to_have_count(3)
+    expect(files.get_by_role("listitem").last).to_contain_text(re.compile("TEST EP.mp3.*0:5.*LUFS"))
+    files.get_by_role("button", name="Play “TEST EP, as one file”").click()
+    page.wait_for_function("() => document.querySelector('audio[data-file]').currentTime > 0.2", timeout=10_000)
+    files.get_by_role("button", name="Pause “TEST EP, as one file”").click()
+    shoot(page, "one-file-made")
+
+    page.goto(f"{server}#/settings/files-and-output")
+    new = page.get_by_role("switch", name="Also make the whole rip as one file")
+    with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/api/settings")):
+        new.click()
+    expect(new).to_have_attribute("aria-checked", "true")
+    expect(page.get_by_text("In the same folder, named after the album, with a cue sheet of the tracks.")).to_be_visible()
+    assert page.request.get(f"{server}api/settings").json()["output"]["one_file"] is True
+    shoot(page, "one-file-settings")
 
 
 def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):

@@ -143,19 +143,20 @@ function useFileMeter(audio: RefObject<HTMLAudioElement | null> | undefined, ban
   return useMeter(a && bands, sounding);
 }
 
-/** The make, a track at a time: while the files are made, and as it was left when it stopped. Made tracks can be played
+/** The make, a track at a time, and then the whole rip as one file, when that's made too: while the files are made, and as it was left when it stopped. Made tracks can be played
  * while the rest are made. Stopped by the person, it's the files as they are, with no bar: nothing's under way, and
  * nothing went wrong. */
 export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events: ProgressEvent[] }) {
   const player = useFilePlayer();
   const { rows, count, on } = rowsOf(job, plan, events);
-  const n = rows.length;
+  const n = rows.length, whole = rows.at(-1)?.whole ?? false, tracks = whole ? n - 1 : n;
   const running = job.status === "rendering";
+  const at = on ?? Math.min(count + 1, n);
   const queued = job.status === "queued";
   const stopped = job.status === "cancelled";
   const aside = stopped ? undefined : queued ? "waiting" : job.status === "failed" ? `stopped at ${count} of ${n}` : `${count} of ${n}`;
   const started = lastRun(events).length < events.length ? events.filter((e) => e.kind === "stage").at(-1)!.at : null;
-  const left = running && started ? timeLeft(job.overall, doneBefore(plan.tracks, events), Date.now() / 1000 - started) : null;
+  const left = running && started ? timeLeft(job.overall, doneBefore(plan, events), Date.now() / 1000 - started) : null;
   return (
     <Section title={stopped ? "Files" : "Making files"} aside={aside} bodyClassName="">
       {!stopped && (
@@ -164,7 +165,7 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
             fraction={running ? (job.overall ?? 0) : (job.overall ?? count / n)} />
           {running && (
             <div className="mt-2 flex justify-between gap-3 caps text-mute">
-              <span>{`Track ${on ?? Math.min(count + 1, n)} of ${n}`}</span>
+              <span>{at > tracks ? "The whole rip" : `Track ${at} of ${tracks}`}</span>
               {left && <span>{left}</span>}
             </div>
           )}
@@ -179,13 +180,13 @@ export function MakingBox({ job, plan, events }: { job: Job; plan: Plan; events:
           return (
             <li key={t.index} className="flex min-h-[38px] items-center gap-3 border-b border-line py-1 text-sm last:border-b-0">
               <RowMark state={r.state} />
-              <span className="tabular w-6 shrink-0 text-mute">{t.position || t.called.padStart(2, "0")}</span>
+              <span className="tabular w-6 shrink-0 text-mute">{r.whole ? "" : t.position || t.called.padStart(2, "0")}</span>
               <span className={cx("min-w-0 flex-1 truncate font-medium", not && "text-mute")} {...help(t.title, true)}>{t.title}</span>
               <span className="flex min-w-0 shrink items-center justify-end gap-3 text-mute">
                 <span className="truncate">{detail}</span>
                 {r.state === "current" && <TrackBar job={job} />}
               </span>
-              {r.state === "made" && (running || queued) && (
+              {r.state === "made" && !r.whole && (running || queued) && (
                 <PlayButton beside playing={player.playing === String(t.index)} title={t.title}
                   onClick={() => player.toggle(String(t.index), api.madeUrl(job.id, t.index))} audio={player.audio} bands={player.bands} />
               )}
@@ -278,14 +279,14 @@ function Made({ plan, onReveal }: { plan: Plan; onReveal: (file?: string) => voi
   }, [kind, reduced]);
   const made = plan.tracks.filter((t) => t.make);
   const length = made.reduce((sum, t) => sum + t.length, 0);
-  const bytes = made.reduce((sum, t) => sum + t.size, 0);
+  const bytes = made.reduce((sum, t) => sum + t.size, plan.one_file?.size ?? 0);
   return (
     <div className="mt-5 flex min-w-0 items-center gap-4">
       <span ref={check} className="grid size-[42px] shrink-0 place-items-center bg-ink text-paper">
         <Icon name="check" className="size-6" />
       </span>
       <div className="min-w-0 shrink-0">
-        <h2 className="text-lg font-bold">{filesText(made, plan.settings.output.formats.length, plan.files_word)} made</h2>
+        <h2 className="text-lg font-bold">{filesText(made, plan.settings.output.formats.length, plan.files_word, plan.one_file?.files)} made</h2>
         <p className="tabular text-sm text-mute">{[duration(length), bytes ? size(bytes) : null].filter(Boolean).join(" // ")}</p>
       </div>
       <div className="flex min-w-0 flex-1 flex-col items-end gap-1 text-sm">
@@ -313,9 +314,10 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
   useHostEvent("showInFinder", onShow);
   const player = useFilePlayer();
   const formats = plan.settings.output.formats;
-  const tracks = plan.tracks.filter((t) => t.make);
+  const whole = plan.one_file?.files ? { ...plan.one_file, index: plan.tracks.length, number: "" } : null;
+  const rows = [...plan.tracks.filter((t) => t.make).map((t) => ({ ...t, number: t.position || t.called.padStart(2, "0") })), ...(whole ? [whole] : [])];
   const things = unchecked(plan);
-  const open = tracks.find((t) => t.file && t.file === player.open);
+  const open = rows.find((t) => t.file && t.file === player.open);
   const play = (file: string) => player.toggle(file, api.fileUrl(job.id, file));
   // Made again under other names: the file that was open isn't one any more.
   useEffect(() => {
@@ -338,16 +340,16 @@ export function FilesBox({ job, plan, onReveal, onShow, onReview }: {
       <Made plan={plan} onReveal={onReveal} />
       <Section title="Files" bodyClassName="px-5 py-1">
         <ol>
-          {tracks.map((t) => {
-            const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : `${t.artist} - ${t.title}`;
+          {rows.map((t) => {
+            const stem = t.file ? t.file.replace(/\.[^.]+$/, "") : "artist" in t ? `${t.artist} - ${t.title}` : t.title;
             const names = formats.length === 1 && t.file ? t.file : `${stem} ${formats.map((f) => EXTENSIONS[f] ?? f).join(" ")}`;
-            const opened = t === open;
+            const opened = t.index === open?.index;
             return (
               <FileRow key={t.index} title={t.title} file={t.file} onReveal={onReveal} className={cx(opened && "pb-3")} line={<>
                   {t.file ? <PlayButton beside playing={player.playing === t.file} title={t.title} onClick={() => play(t.file!)} audio={player.audio} bands={player.bands} />
                     : <span aria-hidden className="size-small shrink-0" />}
-                  <span className="tabular w-6 shrink-0 text-mute">{t.position || t.called.padStart(2, "0")}</span>
-                  <span className="min-w-0 flex-1 truncate font-medium" {...help(names)}>{names}</span>
+                  <span className="tabular w-6 shrink-0 text-mute">{t.number}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium" {...help(t === whole ? `${names}: the whole rip as one file. The cue sheet beside it says where each track starts` : names)}>{names}</span>
                   <span className="tabular shrink-0 text-right">{t.length_text}</span>
                   <span className="tabular min-w-22 shrink-0 text-right text-mute">
                     {!t.file ? <span className="text-ink">not found</span> : t.lufs !== null ? `${num(t.lufs)} LUFS` : ""}

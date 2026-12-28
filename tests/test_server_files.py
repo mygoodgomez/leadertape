@@ -1,6 +1,7 @@
 """The web app's API for making the files: what they're called, the make, the files made, the report."""
 
 import json
+import os
 import shutil
 import threading
 import time
@@ -219,7 +220,8 @@ def test_a_make_stopped_by_an_older_leadertape_is_made_whole(stopped_make):
 def test_output_settings_and_names(client):
     s = client.get("/api/settings").json()
     assert s["output"] == {"formats": ["mp3"], "mp3": "320", "bits": 24, "rate": "source", "level": "peak",
-                           "name": "{artist} - {title}", "folder": "{album_artist} - {album}", "archive": False}
+                           "name": "{artist} - {title}", "folder": "{album_artist} - {album}", "archive": False,
+                           "one_file": False}
     assert s["files_folder"].endswith("out")
     cdj = {**s["output"], "formats": ["aiff", "aiff", "mp3"], "rate": "max48", "name": "{position} {artist} - {title}"}
     s = client.put("/api/settings", json={"output": cdj}).json()
@@ -602,6 +604,83 @@ def test_the_cue_sheet_beside_the_recording_isnt_asked_about(client, tmp_path):
     assert not list(tmp_path.rglob("*.flac"))
     names = client.post(f"/api/jobs/{job_id}/render").json()["files"]
     assert names == ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]
+
+
+def test_the_whole_rip_as_one_file(client, monkeypatch, tmp_path):
+    """Off unless it's asked for. On, it's one more file, after the tracks: in the plan with its figures, played and shown in
+    the Finder as they are, its cue sheet beside it. A later make replaces that make's own without asking, but not one changed
+    since, or one that was there before."""
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append([Path(f).name for f in p]))
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    plan = client.get(f"{url}/plan").json()
+    assert plan["one_file"] is None and plan["settings"]["output"]["one_file"] is False
+    output = {**plan["settings"]["output"], "one_file": True}
+    plan = client.patch(f"{url}/plan", json={"output": output}).json()
+    whole = plan["one_file"]
+    assert (whole["title"], whole["files"], whole["file"], whole["left_in"], whole["why_not"]) == (
+        "TEST EP, as one file", 1, None, [], None)
+    assert whole["length"] == pytest.approx(plan["tracks"][1]["ends_at"] - plan["tracks"][0]["starts_at"], abs=0.001)
+
+    there = tmp_path / "out" / "TEST Artist - TEST EP" / "TEST EP.cue"
+    there.parent.mkdir(parents=True)
+    there.write_text("the person's own")
+    assert client.post(f"{url}/render").json()["files"] == ["TEST EP.cue"]
+    assert client.post(f"{url}/render", json={"replace": True}).status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    whole = client.get(f"{url}/plan").json()["one_file"]
+    file = there.with_name("TEST EP.mp3")
+    assert whole["file"] == file.name and whole["size"] == file.stat().st_size and whole["lufs"] < 0
+    assert there.read_text().count("INDEX 01") == 2
+    for what in ("", "/peaks", "/levels"):
+        assert client.get(f"{url}/files/{file.name}{what}").status_code == 200
+    client.post(f"{url}/reveal", json={"name": file.name})
+    client.post(f"{url}/reveal", json={"all": True})
+    assert shown == [[file.name], ["TEST Artist - First.mp3", "TEST Artist - Second.mp3", file.name]]
+    assert any("one file" in note for note in client.get(f"{url}/report/data").json()["notes"])
+
+    tracks = ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"]
+    assert client.post(f"{url}/render").json()["files"] == tracks
+    file.write_bytes(file.read_bytes() + b"TEST")
+    later = file.stat().st_mtime + 5
+    os.utime(file, (later, later))
+    assert client.post(f"{url}/render").json()["files"] == [*tracks, file.name]
+
+
+def test_a_make_stopped_at_the_whole_rip_keeps_the_tracks(client, monkeypatch):
+    """Stopped after the tracks: they're kept, and only it is made. Switched off then, there's nothing left to make."""
+    from leadertape.rip import encoding
+    real, go_on, encoded = encoding.encode_track, threading.Event(), []
+
+    def held(it, *a, **k):
+        deadline = time.monotonic() + 60
+        while "one file" in it.out_title and not go_on.wait(0.02) and time.monotonic() < deadline:
+            events.checkpoint()
+        encoded.append(it.out_title)
+        return real(it, *a, **k)
+    monkeypatch.setattr(encoding, "encode_track", held)
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url, output = f"/api/jobs/{job_id}", client.get("/api/settings").json()["output"]
+    assert client.patch(f"{url}/plan", json={"output": {**output, "one_file": True}}).status_code == 200
+    assert client.post(f"{url}/render").status_code == 200
+    deadline = time.monotonic() + 60
+    while jobs.get(job_id).track != 3:
+        assert jobs.get(job_id).status in ("queued", "rendering") and time.monotonic() < deadline
+        time.sleep(0.02)
+    client.post(f"{url}/cancel")
+    assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
+    assert client.get(f"{url}/plan").json()["kept"] == [0, 1]
+    assert client.patch(f"{url}/plan", json={"output": output}).json()["kept"] == [0, 1]
+    assert client.patch(f"{url}/plan", json={"output": {**output, "one_file": True}}).json()["kept"] == [0, 1]
+    encoded.clear()
+    go_on.set()
+    assert client.post(f"{url}/retry").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["TEST EP, as one file"] and client.get(f"{url}/plan").json()["one_file"]["file"] == "TEST EP.mp3"
 
 
 def test_a_make_starts_its_run_in_the_log_as_its_queued(client):

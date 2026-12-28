@@ -20,6 +20,7 @@ The output is the same length as the input and in step with it: there's no laten
 """
 
 import functools
+from collections.abc import Callable, Iterator
 
 import numpy as np
 from scipy.ndimage import minimum_filter1d
@@ -29,6 +30,9 @@ OVERSAMPLE = 4
 TAPS_PER_PHASE = 32
 CHUNK = 1 << 18          # samples per chunk when oversampling, to keep memory down
 PASSES = 4               # at most this many checks (step 5); two is usually enough
+LONG_S = 900.0           # a sound longer than this (s) is limited a stretch at a time (`limited`): held whole, an hour at
+                         # 96 kHz would take some 20 GB
+STRETCH_S, LAP_S = 300.0, 2.0
 
 
 @functools.lru_cache
@@ -131,3 +135,26 @@ def limit(x: np.ndarray, sr: int, ceiling_db: float = -1.0, gain_db: float = 0.0
     out = y * (10 ** (g_db / 20)).astype(np.float32)
     return out, {"max_gr_db": float(-g_db.min()), "mean_gr_db": float(-g_db.mean()),
                  "limited_pct": float(100 * np.mean(g_db < -0.1)), "passes": passes}
+
+
+def limited(read: Callable[[int], np.ndarray], sr: int, ceiling_db: float = -1.0, gain_db: float = 0.0) -> Iterator[np.ndarray]:
+    """`limit` for a sound that's too long to hold: `read(n)` gives its next n samples (channels, n), and fewer at its end.
+    Yields it a stretch at a time. Each stretch's gain is worked out with LAP_S of the sound either side of it, far more than
+    the gain remembers, and goes over into the next one's across the lap: both keep the sound there under the ceiling, so what's
+    between them does."""
+    lap, step, loud = round(LAP_S * sr), round(STRETCH_S * sr), np.float32(10 ** (gain_db / 20))
+    held, before, tail = read(step + 2 * lap) * loud, 0, None
+    while True:
+        last = held.shape[1] < before + step + 2 * lap
+        whole = gain_curve(held, sr, ceiling_db)[0]
+        end = held.shape[1] if last else before + step
+        g_db = whole[before:end]
+        if tail is not None:
+            k = min(len(tail), len(g_db))
+            into = np.linspace(0, 1, k, dtype=np.float32)
+            g_db[:k] = tail[:k] * (1 - into) + g_db[:k] * into
+        yield held[:, before:end] * (10 ** (g_db / 20)).astype(np.float32)
+        if last:
+            return
+        tail = whole[end:end + lap].copy()
+        held, before = np.concatenate([held[:, end - lap:], read(step) * loud], axis=1), lap

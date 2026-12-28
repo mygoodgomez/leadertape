@@ -49,7 +49,7 @@ from ..sound import audio
 from .job import ACTIVE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
 from .left_alone import NOT_ONE, Scan, Unreadable, recording_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
-from .written import Stamp, Written, stamp, would_write
+from .written import Stamp, Written, keep_one_file, own_one_file, stamp, would_write
 
 MADE = "plan-made.json"     # the plan as it was when the files were made
 BEFORE = "plan-before.json"  # the plan as it was before its tracks were ID'd again (JobManager.find)
@@ -818,12 +818,14 @@ class JobManager:
             return self.get(job_id)
 
     def _refuse_if_there(self, job_id: str, own: dict[str, Stamp]) -> None:
-        """`FilesThere` if a make would replace tracks' files already there, other than `own` as they were left.
+        """`FilesThere` if a make would replace tracks' files already there, other than `own` as they were left, and other
+        than the whole rip as one file, as its last make left that.
         Not the report: that's Leadertape's, written anew without asking (see `would_write`)."""
         plan = self.plan_to_make(job_id)
         if plan is None:
             return
         tracks, _ = would_write(plan)
+        own = own_one_file(self.folder(job_id)) | own
         there = [f for files in tracks for f in files if (now := stamp(f)) and now != own.get(str(f))]
         if there:
             raise FilesThere(plan.folder, there)
@@ -1040,6 +1042,7 @@ class JobManager:
         self.write_plan(plan, folder / MADE)     # (the same, also all at once)
         if plan.report_file.exists():
             shutil.copy2(plan.report_file, folder / "report.md")
+        keep_one_file(folder, plan)
         written.forget()                 # the person's now
         self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None, out_dir=str(out),
                     **self.summary_fields(job.id, plan))

@@ -24,6 +24,7 @@ Backends:
 No plugins are needed.
 """
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -719,19 +720,25 @@ def run_hiss_pass(src: Path, dest: Path, stage: Stage, info: dict, learned: Lear
 
 def read_segment(path: Path, start: float | None, end: float | None, info: dict) -> np.ndarray:
     """Float32 samples at the recording's rate and channel count, shape (channels, n)."""
-    ch, sr = info["channels"], info["sample_rate"]
+    proc = subprocess.run(_reading(path, start, end, info), capture_output=True)
+    if proc.returncode != 0:
+        raise LeadertapeError(f"ffmpeg couldn't read {path.name}: {proc.stderr.decode(errors='replace')[-300:]}")
+    return _samples(proc.stdout, info)
+
+
+def _samples(raw: bytes, info: dict) -> np.ndarray:
+    x, ch = np.frombuffer(raw, dtype=np.float32), info["channels"]
+    return x[: len(x) // ch * ch].reshape(-1, ch).T
+
+
+def _reading(path: Path, start: float | None, end: float | None, info: dict) -> list[str]:
+    """The command that reads a file's samples to its output, as 32-bit floats."""
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error"]
     if start is not None:
         args += ["-ss", f"{start:.6f}"]
     if end is not None:
         args += ["-to", f"{end:.6f}"]
-    args += ["-i", str(path)]
-    args += ["-ac", str(ch), "-ar", str(sr), "-f", "f32le", "-"]
-    proc = subprocess.run(args, capture_output=True)
-    if proc.returncode != 0:
-        raise LeadertapeError(f"ffmpeg couldn't read {path.name}: {proc.stderr.decode(errors='replace')[-300:]}")
-    x = np.frombuffer(proc.stdout, dtype=np.float32)
-    return x[: len(x) // ch * ch].reshape(-1, ch).T
+    return [*args, "-i", str(path), "-ac", str(info["channels"]), "-ar", str(info["sample_rate"]), "-f", "f32le", "-"]
 
 
 def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0, length: float | None = None,
@@ -893,6 +900,9 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
     if limiter == "leadertape":
         from . import limiter as true_peak_limiter
         info = audio.probe(src)
+        if end - start > true_peak_limiter.LONG_S:
+            _limit_long(src, start, end, dest, info, gain_db, ceiling)
+            return
         x = read_segment(src, start, end, info)
         events.checkpoint()
         y, _ = true_peak_limiter.limit(x, info["sample_rate"], ceiling, gain_db)
@@ -911,6 +921,32 @@ def render_loud(src: Path, start: float, end: float, dest: Path, gain_db: float,
             f"aresample={sr}:{audio.resampler()}", "-c:a", "pcm_f32le", str(dest)], length=end - start)
     else:
         raise AssertionError(limiter)
+
+
+def _limit_long(src: Path, start: float, end: float, dest: Path, info: dict, gain_db: float, ceiling: float) -> None:
+    """`render_loud` with Leadertape's limiter, for what's too long to hold: read, limited and written a stretch at a time."""
+    from . import limiter as true_peak_limiter
+    sr, ch, done = info["sample_rate"], info["channels"], 0
+    reader = subprocess.Popen(_reading(src, start, end, info), stdout=subprocess.PIPE)
+    writer = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", str(ch),
+                               "-i", "pipe:0", *audio.FLOAT_WAV, str(dest)], stdin=subprocess.PIPE)
+    try:
+        for y in true_peak_limiter.limited(lambda n: _samples(reader.stdout.read(4 * ch * n), info), sr, ceiling, gain_db):
+            writer.stdin.write(np.ascontiguousarray(y.T).tobytes())
+            done += y.shape[1]
+            events.progress(min(1.0, done / sr / (end - start)))
+            events.checkpoint()
+    except BaseException:
+        reader.kill()
+        writer.kill()
+        raise
+    finally:
+        reader.stdout.close()
+        with contextlib.suppress(BrokenPipeError):
+            writer.stdin.close()
+        ended = reader.wait(), writer.wait()
+    if any(ended):
+        raise LeadertapeError(f"ffmpeg couldn't {'read ' + src.name if ended[0] else 'write ' + dest.name}")
 
 
 def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float, segments: list, sound: np.ndarray | None,

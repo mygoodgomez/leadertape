@@ -265,7 +265,8 @@
     "level": "peak",
     "name": "{position} {artist} - {title}",
     "folder": "Vinyl Rips {date}",
-    "archive": true
+    "archive": true,
+    "one_file": false
    }
   },
   "splits": {

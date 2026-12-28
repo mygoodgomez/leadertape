@@ -20,7 +20,7 @@ import { makesText } from "./makes";
 import { ripView, streaming } from "./ripView";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
-import { goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
+import { filesMade, goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
 import { go, toTryAgain } from "./nav";
 import { BeforeTracks, RipBar } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
@@ -157,7 +157,7 @@ export function JobPage({ id }: { id: string }) {
   const remove = () => confirmDelete.ask(ripName(job), job, () => act("delete", () => api.remove(id), () => { refreshActivity(); go("/rips"); }));
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
-  const count = plan ? filesText(plan.tracks, plan.settings.output.formats.length, files) : files;    // "4 MP3s"
+  const count = plan ? filesText(plan.tracks, plan.settings.output.formats.length, files, plan.one_file?.files) : files;    // "4 MP3s"
   const goOn = job.status === "interrupted" ? "Carry on"
     : job.status === "cancelled" && madeStop && rows ? <>{goOnLabel(rows.count, plan!.kept.length, rows.rows.length, count)} <span aria-hidden>→</span></>
     : "Try again";
@@ -247,7 +247,7 @@ export function JobPage({ id }: { id: string }) {
         right={<>
           {active && job.stage === "render" && (
             <Button variant="secondary" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
-              {stopLabel((rows?.count ?? 0) * (plan?.settings.output.formats.length ?? 1))}
+              {stopLabel(rows && plan ? filesMade(rows.rows, plan.settings.output.formats.length, plan.one_file?.files ?? 0) : 0)}
             </Button>
           )}
           {/* A make that stopped: where it got to, and its review. */}

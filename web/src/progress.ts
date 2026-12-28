@@ -123,40 +123,63 @@ export function keepsGoing(notified: boolean): string {
   return `You can close this page. It keeps going${notified ? ", and you'll get a notification" : ""}.`;
 }
 
+/** What a running rip is doing, in a few words: "ID'ing tracks", "Cleaning // 3 of 12", "Making files // 3 of 12"
+ * (the track it's on, and how many there are). */
+export function doing(job: Pick<Job, "status" | "step" | "track" | "tracks">): string {
+  if (job.status === "analysing") return "ID'ing tracks";
+  if (job.status !== "rendering") return "";
+  const of = job.track && job.tracks ? ` // ${job.track > job.tracks ? "the whole rip" : `${job.track} of ${job.tracks}`}` : "";
+  return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
+}
+
 // --- making files ------------------------------------------------------------------------------------
 
-/** One track of a make: its "made" event once it's made (with its loudness and clicks, when the make said). */
-export type Row = { track: PlanTrack; state: "made" | "current" | "waiting"; made?: ProgressEvent };
+/** One of the files a make makes, a track or (`whole`) the whole rip as one file, after them: its "made" event once it's made
+ * (with its loudness and clicks, when the make said). */
+export type Row = {
+  track: Pick<PlanTrack, "index" | "title" | "position" | "called" | "length_text">; whole: boolean;
+  state: "made" | "current" | "waiting"; made?: ProgressEvent;
+};
+
+const ONE_FILE = 0.5;        // how much of a make the whole rip as one file is, beside its tracks (the engine's, making.py)
 
 /** Which tracks are made, which is being made, and which wait. A make says when each track is made (a "made" event); a rip
  * made before that only says which track it was on. Those a make that stopped had finished (`kept`) are made from the
  * start, before the one that goes on with it has said so. */
-export function rowsOf(job: Pick<Job, "status" | "track">, plan: Pick<Plan, "tracks" | "kept">, events: ProgressEvent[]) {
+export function rowsOf(job: Pick<Job, "status" | "track">, plan: Pick<Plan, "tracks" | "kept" | "one_file">, events: ProgressEvent[]) {
   const of = (run: ProgressEvent[]) => new Map(run.filter((e) => e.kind === "made" && e.track).map((e) => [e.track!, e]));
   const made = of(lastRun(events)), before = of(events);
   const done = job.status === "done";
   const on = job.status === "rendering" ? job.track : null;       // the track being cleaned or made (1 = first)
   const reached = job.track ? job.track - 1 : 0;                  // the tracks before the one it's on are made
   // (A track that's left out isn't one of them; the events go by a track's place in the whole list.)
-  const rows: Row[] = plan.tracks.flatMap((track, i) => {
+  const whole = plan.one_file?.files ? { ...plan.one_file, index: plan.tracks.length, position: "", called: "", make: true } : null;
+  const rows: Row[] = [...plan.tracks, ...(whole ? [whole] : [])].flatMap((track, i) => {
     if (!track.make) return [];
     const kept = !done && plan.kept.includes(i);
     const isMade = done || made.has(i + 1) || kept || i < reached;
-    return [{ track, state: isMade ? "made" : on === i + 1 ? "current" : "waiting", made: made.get(i + 1) ?? (kept ? before.get(i + 1) : undefined) }];
+    return [{ track, whole: track === whole, state: isMade ? "made" : on === i + 1 ? "current" : "waiting", made: made.get(i + 1) ?? (kept ? before.get(i + 1) : undefined) }];
   });
   const at = rows.findIndex((r) => r.track.index + 1 === on);
   return { rows, count: rows.filter((r) => r.state === "made").length, on: at < 0 ? null : at + 1 };      // (on: which of them)
 }
 
+/** How many files are made: a track's one for each format, and the whole rip's as one file. */
+export function filesMade(rows: Pick<Row, "state" | "whole">[], formats: number, whole: number): number {
+  return rows.reduce((n, r) => n + (r.state !== "made" ? 0 : r.whole ? whole : formats), 0);
+}
+
 /** How much of the make was done before it started, 0–1, as it counts it (each track for its length): the tracks it said
  * were made before it had started on any. */
-export function doneBefore(tracks: Pick<PlanTrack, "make" | "starts_at" | "ends_at">[], events: ProgressEvent[]): number {
+export function doneBefore({ tracks, one_file }: { tracks: Pick<PlanTrack, "make" | "starts_at" | "ends_at">[]; one_file: { files: number } | null },
+  events: ProgressEvent[]): number {
   const run = lastRun(events);
   const first = run.findIndex((e) => e.kind === "step" && e.track);
   const kept = run.slice(0, first < 0 ? run.length : first).filter((e) => e.kind === "made").map((e) => e.track! - 1);
-  const length = (is: (i: number) => boolean) =>
-    tracks.reduce((all, t, i) => all + (t.make && is(i) ? t.ends_at - t.starts_at : 0), 0);
-  return length(() => true) ? length((i) => kept.includes(i)) / length(() => true) : 0;
+  const lengths = tracks.map((t) => (t.make ? t.ends_at - t.starts_at : 0));
+  const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
+  if (one_file?.files) lengths.push(ONE_FILE * sum(lengths));
+  return sum(lengths) ? sum(lengths.filter((_, i) => kept.includes(i))) / sum(lengths) : 0;
 }
 
 /** "About 2 minutes left", from how far the make is (`overall`, 0–1), how far it was when it started (`before`), and how
@@ -212,5 +235,6 @@ export function failedWords({ stage, error }: Pick<Job, "stage" | "error">, made
 export function goOnLabel(made: number, kept: number, total: number, all: string): string {
   if (!made) return `Make ${all}`;
   if (!kept) return total === 1 ? "Make it again" : `Make all ${total} again`;
+  if (kept === total) return "Finish";                  // (stopped at the whole rip as one file, and that's been switched off)
   return total - kept === 1 ? "Make the other one" : `Make the other ${total - kept}`;
 }
