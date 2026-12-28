@@ -4,9 +4,10 @@
 // and the Discogs token. A change is saved as it's made.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Settings } from "./api";
+import { api, problem, refusedFolder, type AppSettings, type FolderNow, type FoldersNow, type NotifySettings, type Preset, type Settings } from "./api";
 import { host, useHostEvent, type AppSwitch, type NotificationsAllowed } from "./host";
 import { choiceKept, keptIsHere, savedChoice, willRecordFrom, type InputChoice } from "./interfaces";
+import { LEVEL_NAMES } from "./levels";
 import { useLiveCheck } from "./listening";
 import { LEVEL_OPTIONS, Names, OutputFields, levelOf, type LevelChoice } from "./Output";
 import { CheckLine, InputPicker, Meters, MonitorButton, useInputs, useTake } from "./Record";
@@ -260,8 +261,7 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
       <div className="space-y-5">
         <Row label="Cleanup" hint="Clicks, crackle and hiss. Each rip can be changed in its review.">
           <Segmented label="Default cleanup" value={s.clean} onChange={(v) => save({ clean: v as Settings["clean"] })}
-            options={[{ value: "none", label: "Off" }, { value: "light", label: "Gentle" },
-              { value: "standard", label: "Normal" }, { value: "heavy", label: "Strong" }]} />
+            options={(Object.keys(LEVEL_NAMES) as Preset[]).map((value) => ({ value, label: LEVEL_NAMES[value] }))} />
         </Row>
         <Row label="Low end">
           <div className="flex flex-col gap-2 pt-1">

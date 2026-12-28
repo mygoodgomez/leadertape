@@ -247,6 +247,10 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
             assert t.pop("make") and t.pop("gap", None) is None
         for r in page["releases"]:
             r.pop("genre_ideas")
+        del page["settings"]["levels"]
+        for k in ("wow", "speed"):
+            for new in ("said", "fine"):
+                page["settings"][k].pop(new)
         return page
 
     page = was["page"]
@@ -261,6 +265,9 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
             del t["found_by_preview"], t["has_preview"]
         page["marks"], page["chain"][0] = [], "declick (Leadertape: k 14.0)"
         page["settings"] |= {k: told(Plan.from_dict(was["plan"]))["settings"][k] for k in ("wow", "speed")}
+    else:                                   # a wow that couldn't be measured says so, not that there's none
+        page["settings"]["wow"]["why"] = ("The wow couldn't be measured on every side: there was too little held music to "
+                                          "tell from, or the music's own pitch moves got in the way.")
     plan = Plan.from_dict(was["plan"])
     now = told(plan)
     assert now == page

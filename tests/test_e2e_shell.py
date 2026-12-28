@@ -218,11 +218,12 @@ def test_help_balloons_in_the_browser(server, page):
         box.scrollBy(0, 40); }""")
     expect(balloon).to_have_count(0)
     # At the window's foot, above the label instead.
-    folder = page.get_by_text("Folder", exact=True)
-    folder.evaluate("(el) => el.scrollIntoView({ block: 'end' })")
-    folder.hover()
-    expect(balloon).to_have_text(re.compile(r"^Fields:"))
-    at, box = folder.bounding_box(), balloon.bounding_box()
+    resize(page, 1100, 700)
+    eq = page.locator("#eq").get_by_text("EQ", exact=True)
+    eq.evaluate("(el) => el.scrollIntoView({ block: 'end' })")
+    eq.hover()
+    expect(balloon).to_have_text(re.compile(r"^A low shelf, a bell and a high shelf"))
+    at, box = eq.bounding_box(), balloon.bounding_box()
     assert box["y"] + box["height"] <= at["y"]
     assert box["y"] >= 0
 

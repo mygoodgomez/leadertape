@@ -59,8 +59,9 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
     expect(in_review(page)).to_be_visible(timeout=60_000)
     assert (recordings / dropped.name).read_bytes() == dropped.read_bytes() and dropped.exists()
 
+    page.locator("#output").get_by_role("button", name="Output").click()
     page.get_by_role("switch", name="Cue sheet beside the recording").click()
-    expect(page.get_by_text("Beside the recording, named after it.")).to_be_visible()
+    expect(page.locator("#output").get_by_role("button", name="Output")).to_have_text("OutputMP3 · 320 kbps + cue sheet")
     shoot(page, "f2-2-cue-sheet")
     page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)

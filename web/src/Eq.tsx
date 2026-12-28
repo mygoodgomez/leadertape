@@ -107,32 +107,27 @@ function keep(jobId: string, eq: EqSettings) {
   }
 }
 
-/** What each band does, in a line: "Low shelf flat // bell flat // high shelf 11 kHz, −4 dB", those that change the
- * sound in orange. */
+/** The bands that change the sound, in a line: "High shelf 11.0 kHz, −4.0 dB", or "Flat". */
 function Bands({ eq }: { eq: EqSettings }) {
-  const parts = ORDER.map((band) => {
+  const parts = ORDER.filter((band) => eq[BANDS[band].db]).map((band) => {
     const b = BANDS[band], hz = eq[b.hz] as number, db = eq[b.db] as number;
-    const name = band === "bell" ? "bell" : band === "low" ? "low shelf" : "high shelf";
-    const text = !db ? `${name} flat`
-      : `${name} ${hzText(hz)}, ${dbText(db).replace("-", "−")}${band === "bell" ? `, Q ${eq.bell_q.toFixed(1)}` : ""}`;
-    return { band, text, on: !!db };
+    return `${b.name} ${hzText(hz)}, ${dbText(db).replace("-", "−")}${band === "bell" ? `, Q ${eq.bell_q.toFixed(1)}` : ""}`;
   });
   return (
-    <>
-      {parts.map(({ band, text, on }, i) => (
-        <span key={band}>
-          {i > 0 && <span className="text-faint"> // </span>}
-          <span className={on ? "text-ink" : undefined}>{i ? text : text[0].toUpperCase() + text.slice(1)}</span>
-        </span>
+    <span className="text-ink">
+      {parts.map((text, i) => (
+        <span key={text}>{i > 0 && <span className="text-faint"> // </span>}{i ? text[0].toLowerCase() + text.slice(1) : text}</span>
       ))}
-    </>
+      {!parts.length && "Flat"}
+    </span>
   );
 }
 
-export function EqPanel({ jobId, eq, live, onChange, onListen }: {
+export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
   jobId: string;                    // whose bands to keep while it's off
   eq: EqSettings | null;            // as saved (null: off)
   live: boolean;                    // whether what's playing is heard with the EQ (Cleaned only)
+  playing: boolean;                 // whether anything is, for its spectrum
   onChange: (eq: EqSettings | null) => void;
   onListen: () => void;             // starting to change it: switch to hearing it
 }) {
@@ -266,10 +261,14 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
         const r = band === active ? 5.5 : 4;
         ctx.fillStyle = c.panel;
         ctx.fillRect(Math.round(h.x - r) - 1, Math.round(h.y - r) - 1, 2 * r + 2, 2 * r + 2);
-        // Ink where the band changes the sound, light grey where it's flat (or the EQ is off), orange under the pointer.
+        // Ink where the band changes the sound, light grey where it's flat, orange under the pointer.
         const shaping = isOn && (d[BANDS[band].db] as number) !== 0;
         ctx.fillStyle = band === active ? c.accent : shaping ? c.ink : c.faint;
         ctx.fillRect(Math.round(h.x - r), Math.round(h.y - r), 2 * r, 2 * r);
+        if (!isOn && band !== active) {              // off, only its outline
+          ctx.fillStyle = c.panel;
+          ctx.fillRect(Math.round(h.x - r) + 1, Math.round(h.y - r) + 1, 2 * r - 2, 2 * r - 2);
+        }
       }
       // Under the pointer: a dotted crosshair, and where the pointer is: its frequency and its height on the dB scale.
       const at = cursor.current;
@@ -388,7 +387,7 @@ export function EqPanel({ jobId, eq, live, onChange, onListen }: {
       {/* What it does, under the curve: the band under the pointer, or all three. Reset goes back to where it starts. */}
       <p className={"tabular mt-2 min-h-10 text-xs leading-5 text-mute"}
         {...help(on && !active ? fullSummary(draft) : undefined, true)}>
-        {!on ? "Off: the recording as it is." : active ? describe(active, draft) : <Bands eq={draft} />}
+        {!on ? (playing ? "Off. What's playing, as it is." : "Off. Play to see the spectrum.") : active ? describe(active, draft) : <Bands eq={draft} />}
         {eq && changed && !active && (
           <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} {...help("Back to where it starts: a 4 dB cut above 11 kHz")}
             onClick={() => {

@@ -52,29 +52,36 @@ def test_cleanup_edits(client, monkeypatch, tmp_path):
     assert all(s["end"] - s["start"] == 20 for s in spots)
 
 
-def deep_wow(client, job_id):
+def deep_wow(client, job_id, cents=17.2):
     """Give a rip's recording a side whose once-a-turn wow is deep enough to correct, ±1% (the TEST recording's
-    tones are steady)."""
+    tones are steady), or as deep as `cents` says."""
     from leadertape.sound.wow import LAPS, WowReading
     jobs = client.app.state.jobs
     plan = jobs.plan(job_id)
     plan.wow = [WowReading("", "33⅓", LAPS["33⅓"], [0.01] + [0.0] * 11, (0.0, plan.info["duration"]), (0.01, 0.01),
-                           17.2, 20.0, True, True)]
+                           cents, 20.0, True, True)]
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
 
 
 def test_the_wow_switch_is_only_for_a_side_that_needs_it(client):
     """Wow can't be turned on when no side wobbles enough (the server refuses it), and can when
     one does. It's the rip's own: not a default for the next."""
-    from leadertape.rip.plan import NO_WOW
+    from leadertape.rip.plan import NO_WOW, NO_WOW_READING
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
-    assert plan["settings"]["wow"] == {"on": False, "sides": [], "why": NO_WOW}
+    # (There's too little music on the TEST recording to tell from, which isn't the same as a record that runs true.)
+    assert plan["settings"]["wow"] == {"on": False, "sides": [], "why": NO_WOW_READING, "said": "couldn't be measured", "fine": False}
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True})
+    assert r.status_code == 400 and r.json()["detail"] == NO_WOW_READING
+    deep_wow(client, job_id, cents=0.9)
+    now = client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["wow"]
+    assert now == {"on": False, "sides": [], "why": NO_WOW, "said": "none to fix, it runs true", "fine": True}
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True})
     assert r.status_code == 400 and r.json()["detail"] == NO_WOW
     deep_wow(client, job_id)
-    assert client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["wow"] == {"on": False, "sides": [""], "why": None}
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["wow"] == {
+        "on": False, "sides": [""], "why": None, "said": None, "fine": False}
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"wow": True}).json()
     assert plan["settings"]["wow"]["on"] and plan["cleanup"] == ["Off-centre wow corrected"]
     assert client.patch(f"/api/jobs/{job_id}/plan", json={"tags": {}}).json()["settings"]["wow"]["on"]   # it stays
@@ -171,14 +178,15 @@ def test_the_speed_switch_is_only_for_a_turntable_that_was_off(client, monkeypat
     job_id = start(client)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
-    assert plan["settings"]["speed"] == {"on": False, "by": None, "why": NO_SPEED_READING}
+    assert plan["settings"]["speed"] == {"on": False, "by": None, "why": NO_SPEED_READING, "said": "couldn't be measured", "fine": False}
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True})
     assert r.status_code == 400 and r.json()["detail"] == NO_SPEED_READING
     fast_turntable(client, job_id, 1.0004)
-    assert client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["speed"]["why"] == NO_SPEED
+    now = client.get(f"/api/jobs/{job_id}/plan").json()["settings"]["speed"]
+    assert (now["why"], now["said"], now["fine"]) == (NO_SPEED, "right, within 0.04%", True)
     fast_turntable(client, job_id)
     plan = client.get(f"/api/jobs/{job_id}/plan").json()
-    assert plan["settings"]["speed"] == {"on": False, "by": "+0.42%", "why": None}
+    assert plan["settings"]["speed"] == {"on": False, "by": "+0.42%", "why": None, "said": None, "fine": False}
     lengths = [t["length"] for t in plan["tracks"]]
     plan = client.patch(f"/api/jobs/{job_id}/plan", json={"speed": True}).json()
     assert plan["settings"]["speed"]["on"] and plan["cleanup"] == ["The turntable's speed corrected (+0.42%)"]
