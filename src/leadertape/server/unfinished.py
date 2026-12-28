@@ -33,7 +33,7 @@ def left_behind(recordings: Folder, jobs: JobManager) -> list[Path]:
     """The takes that were recording when Leadertape (or the Mac) stopped, each as the file it was to be: those hidden in
     `recordings`, or where a rip that's still recording has its own; and those rips' whose take isn't there. Waits until
     the files have been still for QUIET_S."""
-    recording = [Path(j.recording) for j in jobs.list() if j.status == "recording" and j.recording]
+    recording = [j.files[-1] for j in jobs.list() if j.status == "recording" and j.recordings]
     folders = {recordings.path, *(p.parent for p in recording)}
     if not recordings.given:             # (under --folder, only that one is Leadertape's for the run)
         folders.add(paths.to_process())       # one left from when takes went there
@@ -100,15 +100,15 @@ class Unfinished:
             problem = saving.take_problem
         try:
             if rip:
-                seconds = self.jobs.take_done(rip, dest, seconds, problem, note).length
+                seconds = self.jobs.take_done(rip, dest, seconds, problem, note).recordings[-1].length
             else:
                 rip = self.jobs.create(dest, self.settings(), ours=True, recorded_here=True, problem=problem).id
         except (LeadertapeError, OSError) as e:
             problem = f"{problem} It's in {shown(dest.parent)} as {dest.name}, but its rip couldn't be told: {e}"
-        return {"file": dest.name, "job": rip, "seconds": seconds or 0.0, "reason": None, "problem": problem}
+        return {"file": dest.name, "job": rip, "seconds": seconds or 0.0, "reason": None, "problem": problem, "next_side": False}
 
     def _lost(self, rip: str | None, problem: str) -> dict | None:
         if rip is None:                          # (a take that never started: the page was told)
             return None
         self.jobs.take_gone(rip, problem)
-        return {"file": None, "job": rip, "seconds": 0.0, "reason": None, "problem": problem}
+        return {"file": None, "job": rip, "seconds": 0.0, "reason": None, "problem": problem, "next_side": False}

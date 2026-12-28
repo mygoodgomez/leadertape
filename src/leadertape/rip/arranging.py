@@ -12,15 +12,17 @@ plan.py's when it's loaded.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from typing import TYPE_CHECKING
 
 from .. import LeadertapeError
 from ..inputs import format_time
+from ..sound.sound_types import Candidate, Segment
+from .sources import SILENT, Source, at_time
 
 if TYPE_CHECKING:
     from ..catalogs.metadata import Release, Track
-    from ..sound.sound_types import Segment
     from .plan import Item, Plan
 
 FITS_S = 6.0        # (s) what's split off is a track of the release that wasn't found, if it's within this of its length
@@ -135,24 +137,47 @@ def place_of(it: Item, before: list[Item], after: list[Item], tracks: list[Track
 
 def place_tracks(plan: Plan) -> None:
     """Work out the list, and where each of its tracks starts and ends by itself: a found one as ID tracks has it, and
-    either side of a split as any track's are, by where the music stops before it and starts after it."""
+    either side of a split as any track's are, by where the music stops before it and starts after it. Each recording's
+    are placed by themselves, in it."""
     from .sound_code import track_edges
-    sound, upper = plan.sound_db()
-    found = found_tracks(plan.items)
-    # (Those of a record that isn't released stay where they were found: with no lengths, any other gap could be one.)
-    moved = {i: at for i, it in enumerate(found) if (at := plan.overrides.get(it.id, it.change)) is not None}
-    segments = dict(zip((it.id for it in found), track_edges.find_segments(
-        sound, [it.length_as_found for it in found], overrides=moved, upper=upper, offset=plan.offset)))
+    every, found = plan.sources, found_tracks(plan.items)
+    placed: dict[str, Segment] = {}                      # (in their own recording's time)
+    for on in every:
+        here = [it for it in found if plan.source_of(it).n == on.n]
+        if not here:
+            continue
+        sound, upper = on.sound_db()
+        # (Those of a record that isn't released stay where they were found: with no lengths, any other gap could be one.)
+        moved = {i: at - on.base for i, it in enumerate(here) if (at := plan.overrides.get(it.id, it.change)) is not None}
+        placed |= zip((it.id for it in here), track_edges.find_segments(
+            sound, [it.length_as_found for it in here], overrides=moved, upper=upper, offset=plan.offset + on.base))
+    segments = up_to_the_next(every, [(plan.source_of(it).n, it.id, placed[it.id]) for it in found])
     plan.items = arranged(plan.items, segments)
-    ends = [segments[found_tracks(plan.items[:i + 1])[-1].id] for i in range(len(plan.items))]
+    on = [at_time(every, it.cut) if it.cut is not None else plan.source_of(it) for it in plan.items]
+    ends = [placed[found_tracks(plan.items[:i + 1])[-1].id] for i in range(len(plan.items))]
     begins: list[Segment] = []
-    for it in plan.items:
-        begins.append(segments[it.id] if it.cut is None
-                      else track_edges.around_cut(sound, upper, it.cut, begins[-1].music_start))
-    for i, it in enumerate(plan.items):
+    for it, s in zip(plan.items, on):
+        begins.append(placed[it.id] if it.cut is None
+                      else track_edges.around_cut(*s.sound_db(), it.cut - s.base, begins[-1].music_start))
+    for i, (it, s) in enumerate(zip(plan.items, on)):
         split_next = i + 1 < len(plan.items) and plan.items[i + 1].cut is not None
-        it.segment = track_edges.stretch(sound, begins[i], begins[i + 1] if split_next else ends[i], it.reference)
+        seg = track_edges.stretch(s.sound_db()[0], begins[i], begins[i + 1] if split_next else ends[i], it.reference)
+        it.segment = seg.moved(s.base)
+        if seg.split_after is None:
+            it.segment.split_after = segments[found_tracks(plan.items[:i + 1])[-1].id].split_after
     settle_in(plan)
+
+
+def up_to_the_next(every: list[Source], placed: list[tuple[int, str, Segment]]) -> dict[str, Segment]:
+    """Tracks placed in their own recordings (each with which that is, and its id), on the timeline: and the last on a
+    recording has the change after it where the next recording starts, which no track goes past."""
+    out = {}
+    for k, (n, id, seg) in enumerate(placed):
+        seg = seg.moved(every[n].base)
+        if k + 1 < len(placed) and placed[k + 1][0] != n:
+            seg = dataclasses.replace(seg, split_after=Candidate(every[n + 1].base, SILENT))
+        out[id] = seg
+    return out
 
 
 def meet(plan: Plan) -> bool:
@@ -182,7 +207,7 @@ def meet(plan: Plan) -> bool:
 # --- splitting and joining ----------------------------------------------------------------------------------------
 
 def split(plan: Plan, index: int, time_in_recording: float, *, start_there: bool = True) -> None:
-    """Split track `index` in two at this time (s, recording): what's after it is a track of its own. That starts there,
+    """Split track `index` in two at this time (s, on the timeline): what's after it is a track of its own. That starts there,
     as if set by hand (`start_there`), or where its music does. It's a track of the release's that isn't on the recording
     if one is about as long (one joined to it here first), else one the release doesn't have."""
     from .plan import MIN_TRACK
@@ -238,6 +263,11 @@ def missing_track(plan: Plan, it: Item, length: float) -> Track | None:
     on = {id(x.track) for x in flat(plan.items) if x.track}
     near = [t for t in plan.releases[it.release_id].tracks if id(t) not in on and fits(length, [t.duration])]
     return min(near, key=lambda t: abs(t.duration - length), default=None)
+
+
+def at_a_join(plan: Plan, index: int) -> bool:
+    """Whether the change after track `index` is where one recording ends and the next begins."""
+    return index + 1 < len(plan.items) and plan.items[index].recording != plan.items[index + 1].recording
 
 
 def can_join(plan: Plan, index: int) -> bool:

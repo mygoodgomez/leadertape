@@ -1,5 +1,6 @@
 """Which of a release's tracks are on the recording, when the tracklist is the whole release (a link, or a
-page's tracklist pasted) rather than the tracks that were recorded.
+page's tracklist pasted) rather than the tracks that were recorded; and, for a rip of several recordings, which is on
+which.
 
 By their lengths: the recording is cut at its quiet points into stretches, one per track, and the tracks whose
 release lengths fit the stretches best are the ones recorded. A quiet stretch near the surface noise is likely a
@@ -8,6 +9,9 @@ gap between tracks; one left inside a track counts against that choice.
 Every choice of tracks, in the release's order, is scored by how well it fits, and the best is found by dynamic
 programming over the quiet points. Then each track's opposite choice (left out if kept, kept if left out) is
 tried: if one fits nearly as well, the answer for that track is reported as unsure.
+
+The recordings of a rip are fitted as one, in order, each with its own quiet points: a track never runs from one into the
+next.
 """
 
 import itertools
@@ -24,6 +28,7 @@ SPEEDS = (45 / (100 / 3), (100 / 3) / 45)   # a 45 played at 33⅓ runs 1.35 tim
 INNER_GAP = 4.0             # a clear gap left inside a track
 HINT = 4.0                  # what a split set while recording takes off the cost of a gap that isn't clear
 UNSURE_MARGIN = 3.0         # an opposite choice this close to the best: unsure
+MID_SIDE = 6.0              # a recording that starts partway through a side of the record
 INSIDE = 10.0               # (s) a clear gap this far inside a track's music is one inside it
 FITS = 3.0                  # (sigmas) a release fits when each of its tracks is this close to its music's length
 
@@ -32,6 +37,7 @@ FITS = 3.0                  # (sigmas) a release fits when each of its tracks is
 class Candidate:
     length: float | None        # the release's length for it (s), if known
     skip_cost: float = 0.5      # what leaving it out costs: low for a whole release, high for a list typed out
+    side: str = ""              # the side it's on ("A"), if its position says
 
 
 @dataclass
@@ -39,6 +45,7 @@ class Choice:
     keep: list[int]             # the candidates on the recording, in their order
     unsure: list[int]           # those (kept or not) whose choice was close
     evidence: bool              # whether the lengths could say anything
+    on: list[int]               # which recording each of those kept is on (0 = the first)
 
 
 @dataclass
@@ -47,26 +54,53 @@ class _Nodes:
     stop: np.ndarray            # where it stops before each (s)
     cost: np.ndarray            # how unlike a gap between tracks each is
     clear_cum: np.ndarray       # running count of clear gaps
+    join: np.ndarray            # whether each is where one recording ends and the next begins
 
 
-def choose(cands: list[Candidate], db: np.ndarray, hints: list[float] = ()) -> Choice:
-    """The candidates on the recording whose level is `db` (frames at track_edges.FPS). `hints`: where the splits set while
-    recording put a change (s: sound/splits.py), which is likelier to be a gap between tracks."""
+def choose(cands: list[Candidate], db: "np.ndarray | list[np.ndarray]", hints: list = ()) -> Choice:
+    """The candidates on the recording whose level is `db` (frames at track_edges.FPS), or on several, in order, given each
+    one's. `hints`: where the splits set while recording put a change (s: sound/splits.py), which is likelier to be a gap
+    between tracks; with several recordings, each one's."""
     m = len(cands)
     every = list(range(m))
-    if m < 2 or not any(c.length for c in cands):
-        return Choice(keep=every, unsure=[], evidence=False)
+    dbs = [db] if isinstance(db, np.ndarray) else db
+    if len(dbs) == 1 and (m < 2 or not any(c.length for c in cands)):
+        return Choice(keep=every, unsure=[], evidence=False, on=[0] * m)
     nodes = quiet_points(db, m, hints)
-    skips = np.array([c.skip_cost for c in cands])
-    best, kept = _best(cands, nodes, skips, {})
+    if not any(c.length for c in cands):         # (all of them, then: where one recording ends and the next begins is all
+        return Choice(keep=every, unsure=[], evidence=False, on=spread(cands, nodes))                 # there is to tell)
+    skips, spans = np.array([c.skip_cost for c in cands]), {}
+    best, kept = _best(cands, nodes, skips, {}, spans)
     if best >= NEVER:
-        return Choice(keep=every, unsure=[], evidence=False)
+        return Choice(keep=every, unsure=[], evidence=False, on=spread(cands, nodes))
     unsure = []
     for k in range(m):
         alt, _ = _best(cands, nodes, skips, {k: k not in kept})
         if alt - best < UNSURE_MARGIN:
             unsure.append(k)
-    return Choice(keep=sorted(kept), unsure=unsure, evidence=True)
+    keep = sorted(kept)
+    return Choice(keep=keep, unsure=unsure, evidence=True, on=[_recording(nodes, spans[k][0]) for k in keep])
+
+
+def spread(cands: list[Candidate], nodes: "_Nodes") -> list[int]:
+    """Which recording each candidate is on when they're all on them: as the gaps say, or if they can't (there are fewer
+    tracks than recordings, say), by how long the music on each is."""
+    joins, m = np.flatnonzero(nodes.join), len(cands)
+    if not len(joins):
+        return [0] * m
+    spans: dict[int, tuple[int, int]] = {}
+    if _best(cands, nodes, np.full(m, NEVER), {}, spans)[0] < NEVER:
+        return [_recording(nodes, spans[k][0]) for k in range(m)]
+    starts, stops = [0, *joins], [*joins, len(nodes.start) - 1]
+    music = np.cumsum([nodes.stop[b] - nodes.start[a] for a, b in zip(starts, stops)])
+    if m <= len(music):
+        return list(range(m))
+    return [int(np.searchsorted(music, (k + 0.5) / m * music[-1])) for k in range(m)]
+
+
+def _recording(nodes: "_Nodes", a: int) -> int:
+    """The recording that the music after quiet point `a` is on."""
+    return int(nodes.join[:a + 1].sum())
 
 
 @dataclass
@@ -84,8 +118,8 @@ class Fit:
     runs: list[tuple[int, int]] = field(default_factory=list)
 
 
-def fit(lengths: list[float | None], db: np.ndarray, sides: list[str] | None = None) -> Fit:
-    """Whether a release whose tracks are `lengths` long is the one on the recording whose level is `db`, before ID
+def fit(lengths: list[float | None], db: "np.ndarray | list[np.ndarray]", sides: list[str] | None = None) -> Fit:
+    """Whether a release whose tracks are `lengths` long is the one on the recording (or recordings) whose level is `db`, before ID
     tracks: as `choose` would choose its tracks, does each one it keeps fit the music it's given, within 3 sigmas of
     its length, with no clear gap inside it? A pressing with another tracklist (a track more, or fewer, two tracks
     listed as one, a remix in place of the original) leaves a stretch no track's length fits, or a gap inside one.
@@ -226,9 +260,30 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
     return (best[1], best[2]) if best else None
 
 
-def quiet_points(db: np.ndarray, m: int, hints: list[float] = ()) -> _Nodes:
+def quiet_points(db: "np.ndarray | list[np.ndarray]", m: int, hints: list = ()) -> _Nodes:
     """The music's start, the quiet points that could be gaps between tracks, and the music's end. One at one of `hints` (s)
-    costs less, and one with nothing quiet there is added."""
+    costs less, and one with nothing quiet there is added. With several recordings, those of each, one recording after
+    another, and where each ends and the next begins is a clear gap."""
+    if isinstance(db, np.ndarray):
+        return _quiet_points(db, m, hints)
+    every = [_quiet_points(x, m, hints[n] if hints else ()) for n, x in enumerate(db)]
+    if len(every) == 1:
+        return every[0]
+    starts, stops, costs, clear, join, at = [], [], [], [], [], 0.0
+    for n, (one, x) in enumerate(zip(every, db)):
+        k = 1 if n else 0                            # (its first is the last of the one before)
+        if n:
+            starts[-1], clear[-1], join[-1] = one.start[0] + at, True, True
+        starts += list(one.start[k:] + at)
+        stops += list(one.stop[k:] + at)
+        costs += list(one.cost[k:])
+        clear += list(np.diff(one.clear_cum, prepend=0).astype(bool)[k:])
+        join += [False] * (len(one.start) - k)
+        at += len(x) / FPS
+    return _Nodes(np.array(starts), np.array(stops), np.array(costs), np.cumsum(clear), np.array(join))
+
+
+def _quiet_points(db: np.ndarray, m: int, hints: list[float] = ()) -> _Nodes:
     n = len(db)
     floor = track_edges.noise_floor(db)
     half = track_edges.smooth_db(db, FPS // 2)
@@ -258,7 +313,7 @@ def quiet_points(db: np.ndarray, m: int, hints: list[float] = ()) -> _Nodes:
     stops.append(last / FPS)
     costs.append(0.0)
     clear.append(False)
-    return _Nodes(np.array(starts), np.array(stops), np.array(costs), np.cumsum(clear))
+    return _Nodes(np.array(starts), np.array(stops), np.array(costs), np.cumsum(clear), np.zeros(len(starts), bool))
 
 
 def _segment_cost(c: Candidate, length: np.ndarray) -> np.ndarray:
@@ -278,6 +333,7 @@ def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict
     `forced` maps a candidate to whether it must be kept (True) or left out (False). `spans`, if given, gets each kept
     candidate's music: the quiet points (as indexes into `nodes`) it starts after and ends at."""
     m, n = len(cands), len(nodes.start)
+    joins = np.cumsum(nodes.join)
     skips = skips.copy()
     for k, keep in forced.items():
         if keep:
@@ -297,7 +353,9 @@ def _best(cands: list[Candidate], nodes: _Nodes, skips: np.ndarray, forced: dict
         if forced.get(k) is not False:
             for b in range(1, n):
                 length = nodes.stop[b] - nodes.start[:b]
-                inner = INNER_GAP * (nodes.clear_cum[b - 1] - nodes.clear_cum[:b])
+                inner = INNER_GAP * (nodes.clear_cum[b - 1] - nodes.clear_cum[:b]) + NEVER * (joins[b - 1] - joins[:b])
+                if k and cands[k].side and cands[k].side == cands[k - 1].side:
+                    inner = inner + MID_SIDE * nodes.join[:b]
                 total = base[:b] + _segment_cost(cands[k], length) + inner
                 a = int(np.argmin(total))
                 cost[b, k] = total[a] + (nodes.cost[b] if b < n - 1 else 0.0)

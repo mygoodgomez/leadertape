@@ -198,9 +198,10 @@ def channel_correlation(lv: Levels, spans: list[tuple[float, float]]) -> float |
 
 # --- dropouts ----------------------------------------------------------------------------------------------
 
-def dropout_warning(lv: Levels, title: str, start: float, end: float) -> tuple[str, float] | None:
+def dropout_warning(lv: Levels, title: str, start: float, end: float, at: float = 0.0) -> tuple[str, float] | None:
     """A warning, and where the first is (s, recording time), when the track's music (start to end, s,
-    recording time) cuts to digital silence while it's playing."""
+    recording time) cuts to digital silence while it's playing. `at`: what the times it says are counted on from, for a
+    recording that comes after another."""
     if not len(lv.zeros):
         return None
     peak = lv.music_peak_db(start, end)
@@ -219,7 +220,8 @@ def dropout_warning(lv: Levels, title: str, start: float, end: float) -> tuple[s
     if not found:
         return None
     longest = max(n for _, n in found) * 1000
-    times = (f"once, for {longest:.0f} ms, at {format_time(found[0][0])}" if len(found) == 1 else
-             f"{len(found):,} times (longest {longest:.0f} ms), first at {format_time(found[0][0])}")
+    first = format_time(at + found[0][0])
+    times = (f"once, for {longest:.0f} ms, at {first}" if len(found) == 1 else
+             f"{len(found):,} times (longest {longest:.0f} ms), first at {first}")
     return (f"“{title}” cuts to digital silence {times}. The computer missed audio while recording: record it "
             "again with a larger buffer size."), float(found[0][0])

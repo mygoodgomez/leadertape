@@ -4,12 +4,14 @@ import dataclasses
 import json
 import os
 import secrets
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
 from .. import LeadertapeError, inputs, paths
 from ..rip.plan import Plan
+from ..rip.sources import of_files
 from ..sound import audio
 
 
@@ -36,7 +38,9 @@ class PreviewCache:
         start, end = round(start, 3), round(end, 3)
         i = preview.track_at(plan, start)
         seg = plan.items[i].segment
-        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud), plan.options.output.level)
+        # (Which recordings it's of, too: with another one in front, the same times are of something else.)
+        of = [[s.checksum, s.at] for s in plan.sources if s.at < end and s.at + s.length > start] if len(plan.recordings) > 1 else []
+        gkey = (job_id, i, round(seg.cut_start, 3), round(seg.cut_end, 3), repr(plan.options.loud), plan.options.output.level, repr(of))
         with self.lock:
             gain = self.gains.get(gkey)
         if gain is None:
@@ -45,24 +49,34 @@ class PreviewCache:
                 self.gains[gkey] = gain
         # The wow's correction, for Cleaned: made again when it's switched on or off.
         warp = preview.time_map(plan, start) if variant == "cleaned" else None
-        key = inputs.sha256_text(json.dumps([start, end, variant, clean.asked(plan.fix_stages, plan.stages),
-                                             plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
-                                             clean.clicks.VERSION, clean.hiss.VERSION,
-                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]
+        cleaned = [[clean.asked(plan.fix_stages(s), by.stages), by.gap, by.noise and dataclasses.asdict(by.noise)]
+                   for s in plan.sources for by in [plan.cleaning_of(s)]]
+        key = inputs.sha256_text(json.dumps([start, end, variant, cleaned, gain, clean.clicks.VERSION, clean.hiss.VERSION,
+                                             [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())], of]
                                             + ([dataclasses.asdict(warp.wow)] if warp else [])))
         return self._kept(job_id, key, lambda tmp: preview.preview(plan, start, end, variant, tmp, gain=gain))
 
-    def recording(self, job_id: str, src: Path, start: float, end: float) -> Path:
-        """start..end (s) of a recording whose tracks aren't ID'd yet, as it is, as a 16-bit WAV."""
+    def recording(self, job_id: str, files: list[Path], start: float, end: float) -> Path:
+        """start..end (s) of a recording as it is, as a 16-bit WAV: one whose tracks aren't ID'd yet, or that isn't on the
+        review's timeline. Or of several, one after another, as they will be on it."""
         from ..rip.sound_code import preview
         start, end = round(max(0.0, start), 3), round(end, 3)
         if not 0 < end - start <= preview.MAX_SECONDS:
             raise LeadertapeError(f"A stretch to play must be between 0 and {preview.MAX_SECONDS:g} s long.")
-        stat = src.stat()
-        key = inputs.sha256_text(json.dumps(["recording", src.name, stat.st_size, stat.st_mtime_ns, start, end]))
-        return self._kept(job_id, key, lambda tmp: audio.run_ffmpeg(
-            ["-v", "error", "-y", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(src), "-map", "0:a:0",
-             "-c:a", "pcm_s16le", str(tmp)]))
+        of = [[f.name, stat.st_size, stat.st_mtime_ns] for f in files for stat in [f.stat()]]
+        key = inputs.sha256_text(json.dumps(["recording", *of, start, end]))
+
+        def cut(src: Path, a: float, b: float, to: Path) -> None:
+            audio.run_ffmpeg(["-v", "error", "-y", "-ss", f"{a:.6f}", "-to", f"{b:.6f}", "-i", str(src), "-map", "0:a:0",
+                              "-c:a", "pcm_s16le", str(to)])
+
+        def make(tmp: Path) -> None:
+            if len(files) == 1:
+                return cut(files[0], start, end, tmp)
+            with tempfile.TemporaryDirectory(prefix="leadertape-preview-") as folder:
+                preview.over_the_join(of_files(files), start, end, Path(folder), tmp,
+                                      lambda s, a, b, part: cut(s.path, a - s.at, b - s.at, part))
+        return self._kept(job_id, key, make)
 
     def _kept(self, job_id: str, key: str, write: Callable[[Path], object]) -> Path:
         """The slice named `key` in the rip's folder, written by `write` (to the path it's given) if it isn't

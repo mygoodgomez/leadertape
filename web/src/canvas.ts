@@ -44,22 +44,33 @@ export function setup(canvas: HTMLCanvasElement, width: number, height: number) 
 }
 
 const SPLIT = "SPLIT";
-export const SPLIT_W = SPLIT.length * 6 + 12, SPLIT_H = 17;   // (px) as a start's flag is
+export const SPLIT_W = flagWidth(SPLIT), SPLIT_H = 17;   // (px) as a start's flag is
 
 /** The flag of a split set while recording, its left edge on what it marks. */
 export function splitFlag(ctx: CanvasRenderingContext2D, x: number, y: number, c: { ink: string; panel: string }) {
+  flag(ctx, SPLIT, x, y, c);
+}
+
+/** (px) How wide a flag with these words is. */
+export function flagWidth(words: string) {
+  return words.length * 6 + 12;
+}
+
+/** A flag with these words, its left edge at x. */
+export function flag(ctx: CanvasRenderingContext2D, words: string, x: number, y: number, c: { ink: string; panel: string }) {
+  const w = flagWidth(words);
   ctx.save();
   ctx.setLineDash([]);
   ctx.lineWidth = 1;
   ctx.fillStyle = c.panel;
-  ctx.fillRect(x, y, SPLIT_W, SPLIT_H);
+  ctx.fillRect(x, y, w, SPLIT_H);
   ctx.strokeStyle = c.ink;
-  ctx.strokeRect(x + 0.5, y + 0.5, SPLIT_W - 1, SPLIT_H - 1);
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, SPLIT_H - 1);
   ctx.fillStyle = c.ink;
   ctx.font = CANVAS_FONT;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(SPLIT, x + SPLIT_W / 2, y + SPLIT_H / 2 + 0.5);
+  ctx.fillText(words, x + w / 2, y + SPLIT_H / 2 + 0.5);
   ctx.restore();
 }
 

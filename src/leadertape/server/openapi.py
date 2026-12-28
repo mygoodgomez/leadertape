@@ -57,7 +57,8 @@ def ts(s: dict) -> str:
     if t == "object":
         if "properties" in s:
             return "{ " + " ".join(f"{line};" for line in fields(s)) + " }"
-        return f"Record<string, {ts(s['additionalProperties']) if isinstance(s.get('additionalProperties'), dict) else 'unknown'}>"
+        values = [*s.get("patternProperties", {}).values(), s.get("additionalProperties")]      # (its keys, by a pattern or any)
+        return f"Record<string, {ts(values[0]) if isinstance(values[0], dict) else 'unknown'}>"
     return {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}.get(t, "unknown")
 
 

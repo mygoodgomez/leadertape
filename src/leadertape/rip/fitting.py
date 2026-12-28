@@ -38,8 +38,8 @@ class Checked:
     speed: bool = False     # it doesn't fit as recorded, but would with a side at the right speed (`says` says which)
 
 
-def check(recording: Path, start: float, link: str, services: Services) -> Checked:
-    """Whether the release at `link` fits the recording (read from `start`, in seconds)."""
+def check(recordings: list[Path], start: float, link: str, services: Services) -> Checked:
+    """Whether the release at `link` fits the recordings, in order (the first read from `start`, in seconds)."""
     try:
         unreached: list[str] = []
         rel = release_info.read_link(link, services, unreached)
@@ -54,13 +54,13 @@ def check(recording: Path, start: float, link: str, services: Services) -> Check
                                     + BY_ITSELF)
     if not any(lengths):
         return told(fits=None, says="It has no track lengths." + BY_ITSELF)
-    db = sound(recording, start)
+    db = [sound(recording, 0.0 if n else start) for n, recording in enumerate(recordings)]
     fit = recorded.fit(lengths, db, [side(t.position) for t in rel.tracks])
     if fit.adds_up:
-        return told(fits=None, says="Its lengths add up to the music on the recording, but some of its tracks run into "
-                                    "each other with no gap, so they can't be checked one by one.")
+        return told(fits=None, says=f"Its lengths add up to the music on the {those(recordings)}, but some of its tracks "
+                                    "run into each other with no gap, so they can't be checked one by one.")
     if fit.fits is not False:
-        return told(fits=True, says=fitted(len(fit.kept), len(rel.tracks)))
+        return told(fits=True, says=fitted(len(fit.kept), len(rel.tracks), those(recordings)))
     if fit.speeds:
         return told(fits=False, says=wrong_speed(rel, fit), speed=True)
     other = next((o for o in others(rel, link, services) if recorded.fit([t.duration for t in o.tracks], db).fits), None)
@@ -108,10 +108,14 @@ def clock(seconds: float) -> str:
     return f"{s // 60}:{s % 60:02d}"
 
 
-def fitted(kept: int, tracks: int) -> str:
+def those(recordings: list[Path]) -> str:
+    return "recording" if len(recordings) == 1 else "recordings"
+
+
+def fitted(kept: int, tracks: int, on: str = "recording") -> str:
     """"All 4 of its tracks end at a gap in the music.", or, with only a side of the record recorded, that those do."""
     if kept < tracks:
-        return (f"{kept} of its {tracks} tracks {'is' if kept == 1 else 'are'} on the recording, and "
+        return (f"{kept} of its {tracks} tracks {'is' if kept == 1 else 'are'} on the {on}, and "
                 f"{'ends' if kept == 1 else 'each ends'} at a gap in the music.")
     return {1: "Its one track ends at a gap in the music.", 2: "Both of its tracks end at a gap in the music."}.get(
         tracks, f"All {tracks} of its tracks end at a gap in the music.")

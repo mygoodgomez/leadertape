@@ -16,6 +16,7 @@ from ..capture import coreaudio
 from ..catalogs.services import Services
 from ..rip import migrate
 from ..rip.plan import Options
+from ..sound import needle
 from . import schemas
 from .job import Settings
 from .jobs import JobManager
@@ -127,17 +128,19 @@ class Shared:
             raise HTTPException(404, "No such rip.") from None
 
     def out(self, job) -> dict:
-        """A rip as the page gets it: as saved, with its one recording as the rip's own, and whether that's missing
-        (looked at now)."""
-        refusal = self.jobs.not_allowed(job)
+        """A rip as the page gets it: as saved, with its recordings, and whether any's missing (looked at now)."""
+        refusal, gone = self.jobs.not_allowed(job), self.jobs.missing(job)
         d = dataclasses.asdict(job)
-        del d["recordings"], d["unread"]
+        del d["unread"], d["before_take"]
         if job.again:
             del d["again"]["was"]
         return {**d, "recording": job.recording, "checksum": job.checksum, "length": job.length,
-                "recording_note": job.recording_note,
+                "recordings": [{"path": r.path, "name": r.file.name, "length": r.length, "sample_rate": r.sample_rate,
+                                "sides": max(1, len(needle.sides([needle.Drop(**x) for x in r.drops or ()]))), "ours": r.ours, "missing": r.file in gone} for r in job.recordings],
+                "recordings_changed": self.jobs.to_id(job), "next_side": job.before_take is not None,
+                "recording_note": job.recording_note, "ours": job.ours, "recorded_here": job.recorded_here,
                 "screenshot": job.unread, "labels": self.jobs.labels(job.id),
-                "missing": self.jobs.missing(job), "not_allowed": refusal and str(refusal)}
+                "missing": bool(gone), "not_allowed": refusal and str(refusal)}
 
     def native_only(self) -> None:
         if not self.native:

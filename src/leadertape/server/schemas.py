@@ -5,7 +5,7 @@ here fails the page's typecheck rather than showing up as `undefined`.
 Responses are built as these models, not as dicts, so a misspelled or missing field fails the tests too.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -153,7 +153,9 @@ class Arrangement(BaseModel):
 
 
 # A fault of the setup that can be fixed in the files (sound_types.FAULTS).
-Fix = Literal["silent", "balance", "polarity", "hum"]
+# A fault of the setup: "silent", "balance", "polarity" or "hum"; with the recording it's in after it when that isn't the
+# rip's first ("hum 2").
+Fix = Annotated[str, Field(pattern=r"^(silent|balance|polarity|hum)( [1-9]\d*)?$")]
 
 
 class PlanEdit(BaseModel):
@@ -240,6 +242,16 @@ class LocalRecording(RipChoices):
     # (A new rip's.) A file that's a rip already: that rip, rather than refused. A file opened from the Finder, the
     # Dock or File › Open Recording… goes to its rip, as a document opened again goes to its window.
     open_its_rip: bool = False
+
+
+class AddedRecording(BaseModel):
+    """A recording to add to a rip, its next side: a name in the Recordings folder, or, in the Mac app, a whole path."""
+    recording: str
+
+
+class RecordingsOrder(BaseModel):
+    """A rip's recordings (their `path`s) in the order they're to be; one that's left out is taken out of it."""
+    recordings: list[str]
 
 
 class NewJob(RipChoices):
@@ -348,6 +360,12 @@ class RecordResult(Out):
     # interface to another sample rate); null: Stop.
     reason: Literal["end", "disk", "input_lost", "slept", "rate_changed"] | None
     problem: str | None              # what went wrong, when something did: Find tracks doesn't start
+    next_side: bool                  # it was ended to record its last side again: the sides before it are kept
+
+
+class SideAgain(BaseModel):
+    """The side that's playing, to be recorded again: when the needle was first dropped on it (RecordDrop.at)."""
+    at: float
 
 
 class RecordStatus(Out):
@@ -651,10 +669,26 @@ class JobSettings(Out):
     output: OutputSettings
 
 
+class JobRecording(Out):
+    """One of a rip's recordings, in their order."""
+    path: str                        # its whole path
+    name: str
+    length: float | None             # (s) once it's in
+    sample_rate: int | None
+    sides: int                       # how many sides of the record the recorder heard on it: 1 for one it didn't hear
+    ours: bool                       # Leadertape wrote it (a take, or a dropped file's copy), so deleting the rip puts it
+                                     # in the Trash; false: the person's own, left where it is
+    missing: bool                    # it isn't where it was
+
+
 class Job(Out):
     id: str
     created: str
-    recording: str | None            # its whole path; null: no take yet
+    recording: str | None            # its first recording's whole path; null: no take yet
+    recordings: list[JobRecording]
+    recordings_changed: bool         # its tracks were ID'd on others than it has now, or in another order: ID tracks
+                                     # takes in those it has
+    next_side: bool                  # what's being recorded is its next side: it has a recording already
     screenshot: str | None
     tracklist: str | None
     settings: JobSettings
@@ -674,20 +708,19 @@ class Job(Out):
     to_check: int
     out_dir: str | None
     files_word: str                  # what it makes: "MP3s", "AIFFs", or "files" for several formats
-    recorded_here: bool              # its recording is a take made in Leadertape
-    ours: bool                       # Leadertape wrote its recording (a take, or a dropped file's copy), so deleting
-                                     # the rip puts it in the Trash; false: the person's own, left where it is
-    length: float | None             # (s) the recording's
+    recorded_here: bool              # its recordings are takes made in Leadertape
+    ours: bool                       # Leadertape wrote all of its recordings (see JobRecording.ours)
+    length: float | None             # (s) its recordings' together
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
-    recording_note: str | None       # what there is to say of the file its recording is kept as, for its notes
+    recording_note: str | None       # what there is to say of the files its recordings are kept as, for its notes
     recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
                                      # null: a take made here (named by `created`), or a rip from before
     updated: str
     made_seen: bool                  # the success screen has been shown since the last make (a finished rip
                                      # opens to it until it has, and to its review after)
-    checksum: str | None             # the recording's sha256, once read: how "Locate…" knows it
-    missing: bool                    # its recording isn't where it was (moved, renamed, deleted, a disk unplugged)
-    not_allowed: str | None          # Leadertape isn't allowed to read its recording there: the sentence that says so
+    checksum: str | None             # the first recording's sha256, once read: how "Locate…" knows it
+    missing: bool                    # one of its recordings isn't where it was (moved, renamed, deleted, a disk unplugged)
+    not_allowed: str | None          # Leadertape isn't allowed to read one of them there: the sentence that says so
     fit: FitCheck | None             # the release picked, checked against the recording: on a recorded rip, at the pick;
                                      # after a take, before ID tracks starts; on a rip whose tracks were ID'd, once
                                      # another is picked
@@ -696,7 +729,7 @@ class Job(Out):
 
 
 class RecordingInfo(Out):
-    """A rip's recording, once it's in."""
+    """One of a rip's recordings, once it's in."""
     duration: float                  # (s)
     sample_rate: int
     bits: int | None                 # none for a lossy file
@@ -836,7 +869,7 @@ class PlanTrack(Out):
     cap_hit: bool
     music_start: float
     music_end: float
-    split_after: Split | None
+    split_after: Split | None       # none after a recording's last track
     cut_off: str | None = None       # its line in the warnings when it may be cut off or run into the next track
     split: float | None              # when the split that led to its start was set while recording (s), if one was
     start_set: bool                  # starts_at was set by hand (else it's the music less a little silence)
@@ -1003,11 +1036,20 @@ class PlanOneFile(Out):
     lufs: float | None
 
 
+class PlanRecording(Out):
+    """One of the recordings the tracks were ID'd on, in order."""
+    name: str
+    at: float                        # where it starts in the rip's one timeline (s)
+    length: float
+    checksum: str
+
+
 class Plan(Out):
     """What the page shows about a rip's plan (and, after rendering, the results)."""
-    recording: str
-    duration: float
-    sample_rate: int
+    recording: str                   # the first's name
+    recordings: list[PlanRecording]
+    duration: float                  # of the timeline they're on together (s)
+    sample_rate: int                 # the highest of theirs
     start: float
     releases: list[PlanRelease]
     tracks: list[PlanTrack]

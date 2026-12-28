@@ -253,7 +253,9 @@ def test_a_rip_from_before_the_folders_still_plays_and_makes_its_files(tmp_path,
         assert wait(c, rip, ("review", "failed"))["status"] == "review"
     stop_jobs(app.state.jobs)
     file = tmp_path / "home" / "jobs" / rip / "job.json"
-    file.write_text(json.dumps({**json.loads(file.read_text()), "ours": True}))      # (a take, or a copy made there)
+    d = json.loads(file.read_text())
+    d["recordings"][0]["ours"] = True                                                # (a take, or a copy made there)
+    file.write_text(json.dumps(d))
 
     app = make()
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:

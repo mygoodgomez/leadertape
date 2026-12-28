@@ -32,7 +32,9 @@
       "splits": [
         312.9,
         647.1
-      ]
+      ],
+      "ours": false,
+      "recorded_here": false
     }
   ],
   "unread": null,
@@ -74,13 +76,12 @@
   "to_check": 0,
   "out_dir": null,
   "files_word": "MP3s",
-  "recorded_here": false,
-  "ours": false,
   "take_problem": null,
   "recorded": "2026-12-12T10:15:00",
   "updated": "2026-12-06T12:01:00",
   "made_seen": true,
   "fit": null,
   "again": null,
+  "before_take": null,
   "version": 9
 }

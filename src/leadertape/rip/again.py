@@ -1,12 +1,13 @@
-"""ID tracks run again on a rip whose tracks were ID'd, for another release: what the person did to the tracks, taken from
-the plan as it was to the new one (`keep`).
+"""ID tracks run again on a rip whose tracks were ID'd, for another release, or with another recording added to it: what
+the person did to the tracks, taken from the plan as it was to the new one (`keep`).
 
-The recording is the same, so what's about a moment in it goes by time: where a track starts or ends, a change moved,
+A recording that both have is the same, so what's about a moment in it goes by time: where a track starts or ends, a change moved,
 where a track was split or joined, a click marked. What's about a track (its tags, whether it's made and cleaned) goes to
 the same track of the new release: the one with its title, or else its position (its number, on a release with none). The
 rest is the rip's, and stays."""
 
 import copy
+import dataclasses
 from dataclasses import dataclass
 
 from .. import LeadertapeError
@@ -14,7 +15,7 @@ from ..catalogs.metadata import Track, similar
 from ..inputs import format_length
 from ..sound.sound_types import Segment
 from . import arranging
-from .plan import Item, Plan
+from .plan import Item, Plan, moved_mark, split_id
 
 NEAR = 30.0         # (s) a start or an end set by hand is the new track's whose own is at most this far from it...
 SAME = 2.0          # (s) ...or the one that's where it was before it was moved, to within this
@@ -31,8 +32,11 @@ class Kept:
 
 
 def keep(old: Plan, new: Plan) -> Kept:
-    """Give the new plan what the person did to the old. What there's no place for in it is said in its notes."""
-    old.sound_db()                                   # (worked out once, for the copies too)
+    """Give the new plan what the person did to the old. What there's no place for in it is said in its notes; what was
+    done in a recording that it hasn't got goes with that."""
+    old = moved_onto(old, new)
+    for on in old.sources:
+        on.sound_db()                                # (worked out once, for the copies too)
     by_itself = _places(old, {})                     # each old track where Leadertape would have it by itself...
     now = _places(old, old.overrides)                # ...and with the changes between them where they were moved to
     same = same_tracks(old, new, now)
@@ -63,6 +67,43 @@ def keep(old: Plan, new: Plan) -> Kept:
     return Kept(edges=bool(new.overrides) or any(it.trim_in is not None or it.trim_out is not None or it.cut is not None
                                                  for it in every),
                 left_out=any(not it.make for it in every))
+
+
+def moved_onto(old: Plan, new: Plan) -> Plan:
+    """The old plan with its recordings where the new one has them on its timeline, and without those it hasn't got."""
+    now = {r.checksum: r.at for r in new.recordings}
+    if all(now.get(r.checksum) == r.at for r in old.recordings):
+        return old                                   # (another was added after them, at most)
+    old = copy.deepcopy(old)
+    by = {r.checksum: now[r.checksum] - r.at for r in old.recordings if r.checksum in now}
+    first = old.recordings[0].checksum
+    there = lambda x: (x.recording or first) in by                                          # noqa: E731
+    every = {it.id: it for it in arranging.flat(old.items)}
+    changes = {c.id: every[c.track] for c in old.report.checks if c.kind == "split" and c.track in every}
+    settled = set()
+    for id in old.report.settled:                    # (a check on a change is known by when that is)
+        if id in changes and there(changes[id]):
+            settled.add(split_id(float(id.split(":")[1].split()[0]) + by[changes[id].recording]))
+        elif id.split(":")[0] not in ("split", "hum", "channels"):
+            settled.add(id)
+    old.report.settled = settled
+    fixed = {(f.kind, f.recording or first) for f in old.fixing()}
+    old.overrides = {id: t + by[every[id].recording] for id, t in old.overrides.items() if id in every and there(every[id])}
+    old.marks = [moved_mark(m, by[m.recording or first]) for m in old.marks if there(m)]
+    for it in every.values():
+        if there(it) and (later := by[it.recording or first]):
+            it.segment = it.segment and it.segment.moved(later)
+            for name in ("change", "split", "trim_in", "trim_out", "cut"):
+                if (t := getattr(it, name)) is not None:
+                    setattr(it, name, t + later)
+    where = {r.checksum: r for r in old.recordings}
+    old.items = [it for r in new.recordings for it in old.items if (it.recording or first) == r.checksum]
+    old.recordings = [dataclasses.replace(where[r.checksum], at=r.at) for r in new.recordings if r.checksum in where]
+    old.faults = [f for f in old.faults if there(f)]
+    old.options.fixes = {old.fault_key(f) for f in old.faults if (f.kind, f.recording or first) in fixed}
+    if old.offset:                                   # (another may be the one that's read from the start point)
+        old.levels = {}
+    return old
 
 
 def _places(plan: Plan, overrides: dict[str, float]) -> Places:
@@ -145,7 +186,8 @@ def _keep_settings(old: Plan, new: Plan) -> None:
     list of tracks, once that's done: `_keep_cleaned`.)"""
     was, now = old.options, new.options
     now.eq, now.output, now.speed, now.keep_removed = copy.deepcopy((was.eq, was.output, was.speed, was.keep_removed))
-    now.fixes = {kind for kind in was.fixes if any(f.kind == kind for f in new.faults)}
+    fixed = {(f.kind, old.source_of(f).checksum) for f in old.fixing()}
+    now.fixes = {new.fault_key(f) for f in new.faults if (f.kind, new.source_of(f).checksum) in fixed}
     now.fix_wow = was.fix_wow and not new.wow_why()
     now.fix_speed = was.fix_speed and not new.speed_why()
 
@@ -191,7 +233,8 @@ def _nearest(at: float, was: float, places: list[float | None], others: list[flo
 
 def _keep_changes(old: Plan, new: Plan, by_itself: Places) -> None:
     """The changes between tracks that were moved by hand."""
-    places = [it.segment.split_after and it.segment.split_after.time for it in new.items]
+    places = [it.segment.split_after.time if it.segment.split_after and not arranging.at_a_join(new, i) else None
+              for i, it in enumerate(new.items)]
     had = {id: seg.split_after.time for id, seg in by_itself.items() if seg.split_after}
     for id, at in old.overrides.items():
         if id not in had:
@@ -255,7 +298,7 @@ def _keep_edges(old: Plan, new: Plan, by_itself: Places, lost: list[str]) -> Non
                 put[edge][i] = at
     for i, it in enumerate(new.items[:-1]):
         change = it.segment.split_after
-        if new.items[i + 1].cut is not None or change is None:
+        if new.items[i + 1].cut is not None or change is None or arranging.at_a_join(new, i):
             continue
         at = min(max(change.time, put["end"].get(i, 0.0)), put["start"].get(i + 1, change.time))
         if at != change.time:

@@ -44,10 +44,10 @@ from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..rip import archive, art, migrate
 from ..rip.finished import Finished
-from ..rip.plan import ALL_LEFT_OUT, Options, Plan
+from ..rip.plan import ALL_LEFT_OUT, Options, Plan, Recording
 from ..sound import audio
-from .job import ACTIVE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
-from .left_alone import NOT_ONE, Scan, Unreadable, recording_of, unreadable_rip, unreadable_tracks
+from .job import ACTIVE, BEFORE_TAKE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
+from .left_alone import NOT_ONE, Scan, Unreadable, recordings_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
 from .written import Stamp, Written, keep_one_file, own_one_file, stamp, would_write
 
@@ -67,6 +67,22 @@ PROGRESS_EVERY = 0.5        # (s) how often how far a make is goes to job.json, 
 def given_text(text: str | None) -> str | None:
     """A tracklist typed or pasted, or None if there's nothing in it."""
     return text if text and text.strip() else None
+
+
+def same_path(a: Path | str, b: Path | str) -> bool:
+    """Whether they're one file, by where it is."""
+    return Path(a).resolve() == Path(b).resolve()
+
+
+def counterpart(recording: JobRecording, job: Job, plan: Plan | None) -> Recording | None:
+    """A rip's recording as its plan has it: the same one of the only one each has, else the one with its checksum, or where
+    it is."""
+    if plan is None:
+        return None
+    if len(job.recordings) == len(plan.recordings) == 1:
+        return plan.recordings[0]
+    return next((r for r in plan.recordings if recording.checksum and r.checksum == recording.checksum
+                 or same_path(r.path, recording.path)), None)
 
 
 def picked_link(text: str | None) -> str | None:
@@ -111,7 +127,7 @@ class JobManager:
         self.todo: "queue.Queue[str | None]" = queue.Queue()
         self.running: str | None = None
         self.hold: Callable[[], bool] = lambda: False     # true: nothing starts (a take is recording)
-        self.plans_read: dict[Path, tuple[tuple[int, int, int], tuple[bool, str]]] = {}  # (see `_look_at`)
+        self.plans_read: dict[Path, tuple[tuple[int, int, int], tuple[bool, str, list[Path]]]] = {}  # (see `_look_at`)
         for job in self.list():                       # the server stopped while these were running
             if job.status in ACTIVE:
                 self._ended(job.id, "interrupted", "Leadertape stopped while this was running.")
@@ -237,22 +253,23 @@ class JobManager:
         """The labels its releases are on, as its plan has them, for finding it by; "" while none's known."""
         return self._look_at(self.folder(job_id) / "plan.json")[1]
 
-    def _look_at(self, path: Path) -> tuple[bool, str]:
-        """Whether there's a plan at `path` that can't be read, and its releases' labels. (Asked of every rip each time
-        the page asks how things are, so a plan is read again only once it's changed.)"""
+    def _look_at(self, path: Path) -> "tuple[bool, str, list[Path]]":
+        """Whether there's a plan at `path` that can't be read, its releases' labels, and the recordings it's of. (Asked of
+        every rip each time the page asks how things are, so a plan is read again only once it's changed.)"""
         try:
             st = path.stat()
         except OSError:
-            return False, ""
+            return False, "", []
         key = (st.st_ino, st.st_size, st.st_mtime_ns)
         if (seen := self.plans_read.get(path)) and seen[0] == key:
             return seen[1]
-        found = False, ""
+        found = False, "", []
         try:
             if plan := self.load_plan(path):
-                found = False, ", ".join(dict.fromkeys(r.label for r in plan.releases.values() if r.label))
+                found = (False, ", ".join(dict.fromkeys(r.label for r in plan.releases.values() if r.label)),
+                         [r.path for r in plan.recordings])
         except Unreadable:
-            found = True, ""
+            found = True, "", []
         except migrate.OtherVersion:         # (said on the rip's page)
             pass
         self.plans_read[path] = (key, found)
@@ -323,20 +340,22 @@ class JobManager:
             shutil.rmtree(paths.previews() / job_id, ignore_errors=True)
 
     def _trash_recording(self, job: Job) -> None:
-        """The rip's recording, and what was written beside it, to the Trash: if Leadertape wrote it, and no other rip
-        uses it (nor might: see `scan`)."""
-        if not (job.ours and job.recording):
-            return
+        """The rip's recordings, and what was written beside them, to the Trash: each that Leadertape wrote, if no other
+        rip uses it (nor might: see `scan`)."""
+        for recording in job.recordings:
+            if recording.ours:
+                self._trash_one(job, recording.file)
+
+    def _trash_one(self, job: Job, recording: Path) -> None:
         rips = self.scan(plans=False)
         # A rip a newer Leadertape saved could use it too: this one can't tell, so it's left where it is. So could one
         # whose job.json can't be read, unless what's left of it says it uses another; or one from before the first
         # release, unless its recording is of another name (some kept only the name).
-        if rips.newer or any(j.id != job.id and self.uses(j, job.recording) for j in rips.jobs) or any(
-                (r := recording_of(d)) is None or r.resolve() == Path(job.recording).resolve()
+        if rips.newer or any(j.id != job.id and self.uses(j, recording) for j in rips.jobs) or any(
+                not (those := recordings_of(d)) or any(r.resolve() == recording.resolve() for r in those)
                 for d in rips.unreadable) or any(
-                (r := recording_of(d)) is None or r.name == Path(job.recording).name for d in rips.older):
+                not (those := recordings_of(d)) or any(r.name == recording.name for r in those) for d in rips.older):
             return
-        recording = Path(job.recording)
         for f in (*archive.written(recording), recording):
             if f.is_file():
                 inputs.trash(f)
@@ -347,16 +366,15 @@ class JobManager:
                recorded_here: bool = False, problem: str | None = None) -> Job:
         """A rip of the file `recording`, read where it is, with its tracklist as `text` (which can be a release
         link), or none yet: then it waits for one, and Find tracks starts with it. `ours`: Leadertape wrote the file
-        (see Job.ours)."""
+        (see JobRecording.ours)."""
         with allowed(recording.parent, self.files.app):
             if not recording.is_file():
                 raise LeadertapeError(f"There's no recording “{recording.name}” in {shown(recording.parent)}.")
         text = given_text(text)
         if text:
             leadertape_tracklist.parse(text)          # says what's missing, now
-        job = self._new(settings, recordings=[self._recording(recording)], status="recorded",
-                        recorded_here=recorded_here, ours=ours, take_problem=problem,
-                        recorded=inputs.recording_time(recording))
+        job = self._new(settings, recordings=[self._recording(recording, ours=ours, recorded_here=recorded_here)],
+                        status="recorded", take_problem=problem, recorded=inputs.recording_time(recording))
         if text:
             self._keep_text(job, text)
         self.save(job)
@@ -383,10 +401,11 @@ class JobManager:
                     job = self.get(job_id)
                 except KeyError:            # deleted meanwhile
                     return False
-                if not self.uses(job, recording):
+                kept = next((r for r in job.recordings if same_path(r.path, recording)), None)
+                if kept is None:
                     return False
-                if checksum and getattr(job.recordings[0], name) is None:
-                    setattr(job.recordings[0], name, checksum)
+                if checksum and getattr(kept, name) is None:
+                    setattr(kept, name, checksum)
                     self.save(job)
                 return True
 
@@ -421,31 +440,93 @@ class JobManager:
             job.tracklist = None
 
     @staticmethod
-    def _recording(path: Path) -> JobRecording:
+    def _recording(path: Path, **of) -> JobRecording:
         """The recording at `path`, with how long it is and its sample rate, if it can be read."""
         try:
             info = audio.probe(path)
         except Exception:  # noqa: BLE001  (an unreadable file: Find tracks says why)
-            return JobRecording(str(path))
-        return JobRecording(str(path), length=info["duration"], sample_rate=info["sample_rate"])
+            return JobRecording(str(path), **of)
+        return JobRecording(str(path), length=info["duration"], sample_rate=info["sample_rate"], **of)
+
+    # --- its recordings: the next side of a record recorded one at a time ------------------------------
+
+    def can_take_another(self, job: Job) -> None:
+        """Says why a recording can't be added to the rip now (nor its recordings be changed), if it can't."""
+        if job.status == "new":
+            raise LeadertapeError("This rip has no recording yet.")
+        if job.status == "recording":
+            raise LeadertapeError("Stop recording first.")
+        if job.status in ACTIVE:
+            raise LeadertapeError("Wait for ID tracks to finish, or stop it, before changing the rip's recordings." if job.stage == "analyse"
+                                  else "Wait for the files to be made, or stop it, before changing the rip's recordings.")
+
+    def add_recording(self, job_id: str, recording: Path, *, ours: bool = False) -> Job:
+        """The next side: the file `recording`, read where it is, goes after the rip's others. Its tracks are ID'd with it once
+        that's asked for. `ours`: Leadertape wrote the file."""
+        with allowed(recording.parent, self.files.app):
+            if not recording.is_file():
+                raise LeadertapeError(f"There's no recording “{recording.name}” in {shown(recording.parent)}.")
+        added = self._recording(recording, ours=ours)
+        if added.length is None:
+            raise LeadertapeError(f"“{recording.name}” can't be read as a recording.")
+        with self.lock:
+            job = self.get(job_id)
+            self.can_take_another(job)
+            if self.uses(job, recording):
+                raise LeadertapeError(f"“{recording.name}” is in this rip already.")
+            job = self.update(job_id, recordings=[*job.recordings, added])
+            self._read_checksum(job_id, recording)
+            self._recordings_changed(job)
+            return self.get(job_id)
+
+    def arrange_recordings(self, job_id: str, files: Sequence[str]) -> Job:
+        """The rip's recordings, by their paths, in the order they're to be; one that's left out is taken out of it, and its
+        file stays where it is."""
+        with self.lock:
+            job = self.get(job_id)
+            self.can_take_another(job)
+            there = {r.path: r for r in job.recordings}
+            if len(set(files)) != len(files) or not set(files) <= set(there):
+                raise LeadertapeError("The rip's recordings have changed since: try again.")
+            if not files:
+                raise LeadertapeError("A rip needs a recording: delete the rip instead.")
+            if [*files] != [*there]:
+                job = self.update(job_id, recordings=[there[f] for f in files])
+                self._recordings_changed(job)
+            return self.get(job_id)
+
+    def _recordings_changed(self, job: Job) -> None:
+        """The release picked is checked against the recordings again, unless it's kept whatever they are, or the tracks have
+        been ID'd with it."""
+        if job.fit and job.fit.state != "kept" and (not self._ided(job) or self.waiting(job.id)):
+            self.check_fit(job.id, job.fit.link, hold=job.fit.hold and job.fit.state in ("checking", "misfit"))
+
+    def to_id(self, job: Job) -> bool:
+        """Whether its tracks were ID'd on other recordings than it has now, or in another order: ID'ing them again takes the
+        new ones in."""
+        on = self._look_at(self.folder(job.id) / "plan.json")[2] if self._ided(job) else []
+        return bool(on) and [f.resolve() for f in job.files] != [f.resolve() for f in on]
 
     # The take, as the recorder records it (see recorder.py).
 
     def waiting_for_take(self, job_id: str) -> None:
-        """Says why the rip can't be recorded into, if it can't: it has its take already."""
-        if self.get(job_id).status != "new":
-            raise LeadertapeError("This rip has its recording already.")
+        """Says why the rip can't be recorded into, if it can't."""
+        job = self.get(job_id)
+        if job.status != "new":
+            self.can_take_another(job)
 
     def take_started(self, take: Path, settings: Settings, text: str | None = None, job_id: str | None = None) -> Job:
-        """A take started recording, to be the file `take`: for the rip `job_id`, waiting for its take, or a new rip
+        """A take started recording, to be the file `take`: for the rip `job_id`, its first or its next side, or a new rip
         with `settings` and the tracklist `text`, if any."""
+        recording = JobRecording(str(take), recorded_here=True, ours=True)
         with self.lock:
             if job_id:
                 self.waiting_for_take(job_id)
-                return self.update(job_id, status="recording", recordings=[JobRecording(str(take))],
-                                   recorded_here=True, ours=True, take_problem=None)
-            job = self._new(settings, recordings=[JobRecording(str(take))], status="recording", recorded_here=True,
-                            ours=True)
+                job = self.get(job_id)
+                before = {name: getattr(job, name) for name in BEFORE_TAKE} if job.recordings else None
+                return self.update(job_id, status="recording", recordings=[*job.recordings, recording], before_take=before,
+                                   take_problem=None, error=None)
+            job = self._new(settings, recordings=[recording], status="recording")
             self._keep_text(job, given_text(text))
             self.save(job)
             return job
@@ -453,8 +534,8 @@ class JobManager:
     def take_split(self, job_id: str, splits: Sequence[float]) -> Job:
         """The splits set so far while the take records (s, in it), kept with it."""
         with self.lock:
-            [take] = self.get(job_id).recordings
-            return self.update(job_id, recordings=[dataclasses.replace(take, splits=[*splits])])
+            *others, take = self.get(job_id).recordings
+            return self.update(job_id, recordings=[*others, dataclasses.replace(take, splits=[*splits])])
 
     def take_saving(self, job_id: str, problem: str | None = None) -> Job:
         """The take is over, all of it recorded, and is being saved, which can take some seconds: the rip has it once it
@@ -463,31 +544,46 @@ class JobManager:
         return self.update(job_id, step=SAVING, take_problem=problem)
 
     def take_done(self, job_id: str, take: Path, seconds: float | None = None, problem: str | None = None,
-                  note: str | None = None, drops: Sequence[dict] | None = None) -> Job:
+                  note: str | None = None, drops: Sequence[dict] | None = None, more: bool = False) -> Job:
         """The take is in, as the file `take`. Find tracks starts, given a tracklist, unless something went wrong with the
-        take (`problem`): the user looks first. `note`: what there is to say of the file. `drops`: what the recorder heard
-        of the needle, if it did. The splits set while it recorded stay with it, whatever file it's kept as."""
+        take (`problem`): the user looks first. One that's the next side of a rip whose tracks have been ID'd has them ID'd
+        again, with it. `note`: what there is to say of the file. `drops`: what the recorder heard of the needle, if it did.
+        `more`: another side is to be recorded, so ID tracks waits for that. The splits set while it recorded stay with it,
+        whatever file it's kept as."""
         with self.lock:
+            job = self.get(job_id)
+            *others, was = job.recordings
             recording = JobRecording(str(take), length=seconds) if seconds else self._recording(take)
             recording.note, recording.drops = note, None if drops is None else [*drops]
-            recording.splits = [t for r in self.get(job_id).recordings for t in r.splits]
-            job = self.update(job_id, status="recorded", step=None, recordings=[recording], take_problem=problem)
+            recording.recorded_here = recording.ours = True
+            recording.splits = [t for t in was.splits if seconds is None or t < seconds]
+            job = self.update(job_id, **{"status": "recorded", **(job.before_take or {})}, before_take=None, step=None,
+                              recordings=[*others, recording], take_problem=problem)
             self._read_checksum(job_id, take)
-            if job.tracklist and not problem:
-                self._start(job_id, self.text(job))
+            if job.tracklist and not problem and not more:
+                if self._ided(job):
+                    with contextlib.suppress(LeadertapeError):       # (it can't, for another reason: it waits, and says so)
+                        self.find(job_id)
+                else:
+                    self._start(job_id, self.text(job))
             return self.get(job_id)
 
     def take_gone(self, job_id: str, problem: str | None = None) -> Job:
-        """The take was thrown away (or lost): the rip waits for another."""
-        return self.update(job_id, status="new", recordings=[], take_problem=problem, step=None, error=None,
-                           stage="analyse", fit=None)
+        """The take was thrown away (or lost): the rip waits for another; or, if it was the next side of one, it's as it was."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.before_take:
+                return self.update(job_id, **job.before_take, before_take=None, recordings=job.recordings[:-1],
+                                   take_problem=problem, step=None)
+            return self.update(job_id, status="new", recordings=[], take_problem=problem, step=None, error=None,
+                               stage="analyse", fit=None)
 
     def start_again(self, job_id: str) -> Job:
         """Put the take in the Trash (Finder's Put Back brings it back), keeping the rip, to record it again."""
         with self.lock:
             job = self.get(job_id)
-            if not job.recorded_here:
-                raise LeadertapeError("Only a recording made in Leadertape can be started again.")
+            if not job.recorded_here or len(job.recordings) > 1:
+                raise LeadertapeError("Only a recording made in Leadertape can be started again, while it's the rip's only one.")
             if job.status == "recording":
                 raise LeadertapeError("Use Start again on the recording.")
             if not self._before_tracks(job):
@@ -538,10 +634,11 @@ class JobManager:
 
         def run() -> None:
             from ..rip.sound_code import fitting
+            files = []
             try:
                 job = self.get(job_id)
-                opts = self.options(job)
-                got = fitting.check(Path(job.recording), opts.start, link, self.services(opts))
+                opts, files = self.options(job), job.files
+                got = fitting.check(files, opts.start, link, self.services(opts))
             except Exception as e:  # noqa: BLE001  (not checked: ID tracks goes on as it would have)
                 got = fitting.Checked(fits=None, says=f"Couldn't check it against the recording: {e}")
             with self.lock:
@@ -551,6 +648,8 @@ class JobManager:
                     return
                 if not job.fit or job.fit.link != link or job.fit.state != "checking":
                     return                                     # another picked, or ID tracks started, meanwhile
+                if files and job.files != files:
+                    return                                     # (its recordings were changed: it's checked again)
                 state = {True: "fits", False: "misfit", None: "unknown"}[got.fits]
                 go_on = job.fit.hold and state != "misfit"
                 # (In one write with what was found, so it's never seen holding ID tracks for a release that fits.)
@@ -607,12 +706,15 @@ class JobManager:
     @staticmethod
     def _before_tracks(job: Job) -> bool:
         """Whether the rip is before Find tracks (or Find tracks didn't finish): its tracklist can change."""
-        return job.status in BEFORE_TRACKS or (job.status in (*STOPPED, "queued") and job.stage == "analyse" and not job.again)
+        status, stage = job.was
+        return status in BEFORE_TRACKS or (status in (*STOPPED, "queued") and stage == "analyse" and not job.again)
 
     @staticmethod
     def _ided(job: Job) -> bool:
-        """Whether the rip's tracks have been ID'd and nothing's running: they can be ID'd again."""
-        return job.status in ("review", "done") or (job.status in STOPPED and job.stage == "render")
+        """Whether the rip's tracks have been ID'd and nothing's running: they can be ID'd again (once its next side is in, if
+        that's being recorded)."""
+        status, stage = job.was
+        return status in ("review", "done") or (status in STOPPED and stage == "render")
 
     # --- ID'ing the tracks again ---------------------------------------------------------------------
 
@@ -711,59 +813,75 @@ class JobManager:
     @staticmethod
     def uses(job: Job, recording: Path | str) -> bool:
         """Whether this file is a recording of the job's."""
-        return any(Path(r.path).resolve() == Path(recording).resolve() for r in job.recordings)
+        return any(same_path(r.path, recording) for r in job.recordings)
+
+    def wrote(self, recording: Path) -> bool:
+        """Whether a rip has this file as one that Leadertape wrote."""
+        return any(r.ours and same_path(r.path, recording) for j in self.list() for r in j.recordings)
 
     @staticmethod
-    def missing(job: Job) -> bool:
-        """Whether the rip's recording should be there and isn't: moved, renamed, deleted, or on a disk that isn't
-        plugged in. (Not while it's being recorded, or before it is. Nor in a folder Leadertape isn't allowed to look
-        in: it may well be there. `not_allowed` says that.)"""
-        if not job.recording or job.status in ("new", "recording"):
-            return False
-        try:
-            return not Path(job.recording).is_file()
-        except OSError as e:
-            return not refused(e)
+    def missing(job: Job, files: Sequence[Path] | None = None) -> "list[Path]":
+        """Those of the rip's recordings (or of `files`, of them) that should be there and aren't: moved, renamed, deleted, or
+        on a disk that isn't plugged in. (Not while one's being recorded, or before it is. Nor in a folder Leadertape isn't
+        allowed to look in: it may well be there. `not_allowed` says that.)"""
+        def gone(f: Path) -> bool:
+            try:
+                return not f.is_file()
+            except OSError as e:
+                return not refused(e)
+        return [] if job.status in ("new", "recording") else [f for f in (job.files if files is None else files) if gone(f)]
 
-    def not_allowed(self, job: Job) -> NotAllowed | None:
-        """Leadertape isn't allowed to read the rip's recording, where it is: the sentence that says so, about its
-        folder. (Allowed again, in System Settings say, it's read as before.)"""
-        if not job.recording or job.status in ("new", "recording"):
-            return None
-        try:
-            Path(job.recording).is_file()
-        except OSError as e:
-            if refused(e):
-                return NotAllowed(Path(job.recording).parent, self.files.app)
+    def not_allowed(self, job: Job, files: Sequence[Path] | None = None) -> NotAllowed | None:
+        """Leadertape isn't allowed to read one of the rip's recordings (or of `files`, of them), where it is: the sentence that
+        says so, about its folder. (Allowed again, in System Settings say, it's read as before.)"""
+        for f in () if job.status in ("new", "recording") else job.files if files is None else files:
+            try:
+                f.is_file()
+            except OSError as e:
+                if refused(e):
+                    return NotAllowed(f.parent, self.files.app)
         return None
 
-    def cant_read(self, job: Job) -> str | None:
-        """Why the rip's recording can't be read where it was, if it can't: not there, or not allowed."""
-        refusal = self.not_allowed(job)
-        return str(refusal) if refusal else cant_find(job) if self.missing(job) else None
+    def cant_read(self, job: Job, files: Sequence[Path] | None = None) -> str | None:
+        """Why the rip's recordings (or `files`, of them) can't be read where they were, if they can't: not there, or not
+        allowed."""
+        if refusal := self.not_allowed(job, files):
+            return str(refusal)
+        gone = self.missing(job, files)
+        return cant_find(gone) if gone else None
 
-    def recording_there(self, job: Job) -> None:
-        """Says it can't find the rip's recording, or isn't allowed to read it, if so."""
-        if refusal := self.not_allowed(job):
+    def recording_there(self, job: Job, files: Sequence[Path] | None = None) -> None:
+        """Says it can't find one of the rip's recordings (or of `files`, of them), or isn't allowed to read it, if so."""
+        if refusal := self.not_allowed(job, files):
             raise refusal
-        if self.missing(job):
-            raise LeadertapeError(cant_find(job))
+        if gone := self.missing(job, files):
+            raise LeadertapeError(cant_find(gone))
+
+    def _made_from(self, job: Job) -> "list[Path]":
+        """The recordings a make reads: those the rip's tracks were ID'd on."""
+        plan = self.plan(job.id)
+        return [r.path for r in plan.recordings] if plan else job.files
 
     def locate(self, job_id: str, found: Path) -> Job:
-        """The rip's recording, moved or converted: `found` is taken if it's the same recording, and the rip (and its
-        plan) reads it there from now on. The same is the same file (its checksum the rip's, or the plan's), or, in
-        another kind of file, the same samples at the same rate."""
+        """One of the rip's recordings, moved or converted: `found` is taken if it's the same recording as one that's
+        missing, and the rip (and its plan) reads it there from now on. The same is the same file (its checksum the rip's, or
+        the plan's), or, in another kind of file, the same samples at the same rate."""
         with self.lock:
             job = self.get(job_id)
-            if not self.missing(job):
-                raise LeadertapeError("This rip's recording is where it was." if job.recording else
-                                      "This rip has no recording yet.")
+            gone = self.missing(job)
+            if not gone:
+                raise LeadertapeError("This rip has no recording yet." if not job.recordings else
+                                      "This rip's recording is where it was." if len(job.recordings) == 1 else
+                                      "This rip's recordings are where they were.")
             if job.status in ACTIVE:
                 raise LeadertapeError("Stop the rip before locating its recording.")
             plan = self.plan(job_id)
-            of = (job.recordings[0], *([plan.recordings[0]] if plan else []))
-            known, samples, rate = (next((v for r in of if (v := getattr(r, name))), None)
-                                    for name in ("checksum", "samples", "sample_rate"))
+            wanted = []                         # for each that's missing: its path, and its checksum, samples and rate if known
+            for r in job.recordings:
+                if r.file in gone:
+                    of = (r, *([p] if (p := counterpart(r, job, plan)) else []))
+                    wanted.append((r.path, *(next((v for o in of if (v := getattr(o, name))), None)
+                                             for name in ("checksum", "samples", "sample_rate"))))
         with allowed(found.parent, self.files.app):
             if not found.is_file():
                 raise LeadertapeError(f"There's no file “{found.name}” in {shown(found.parent)}.")
@@ -773,19 +891,25 @@ class JobManager:
                 info = audio.probe(found)
             except (KeyError, ValueError):                           # nothing that can be played: no recording
                 info = {}
-            if checksum != known and samples and rate in (None, info.get("sample_rate")):
-                converted = recording_cache.samples_checksum(found) == samples
-            else:
-                converted = False
-        if known and checksum != known and not converted:
+            match, converted = next((w for w in wanted if w[1] == checksum), None), False
+            if match is None and any(samples and rate in (None, info.get("sample_rate")) for _, _, samples, rate in wanted):
+                same = recording_cache.samples_checksum(found)
+                match = next((w for w in wanted if w[2] and w[2] == same and w[3] in (None, info.get("sample_rate"))), None)
+                converted = match is not None
+        if match is None:
             # Nothing to check it against only for a rip from before the checksum was kept, not ID'd yet, whose
             # recording went before it was read: then it's taken as it is.
+            match = next((w for w in wanted if w[1] is None), None)
+        if match is None:
             raise LeadertapeError("That's a different recording.")
+        was, known, samples, _ = match
         with self.lock:
             job = self.get(job_id)
-            if not job.recordings:                       # (started again meanwhile)
-                raise LeadertapeError("This rip has no recording yet.")
-            recording = job.recordings[0]
+            recording = next((r for r in job.recordings if r.path == was), None)
+            if recording is None:                        # (started again, or taken out of the rip, meanwhile)
+                raise LeadertapeError("This rip has no recording yet." if not job.recordings else
+                                      "That recording isn't in this rip any more.")
+            as_it_was = dataclasses.replace(recording, checksum=known)
             recording.path, recording.checksum, recording.samples = str(found), checksum, recording.samples or samples
             if converted:
                 recording.note = None                # (of the file it was)
@@ -793,8 +917,8 @@ class JobManager:
             for name in ("plan.json", MADE, BEFORE):        # (the plan made from reads it too: the report names it)
                 path = self.folder(job_id) / name
                 with contextlib.suppress(Unreadable, migrate.OtherVersion):      # (one it can't read is left as is)
-                    if p := self.load_plan(path):
-                        p.recording_found(found, checksum, info.get("codec", p.recordings[0].codec))
+                    if (p := self.load_plan(path)) and (r := counterpart(as_it_was, job, p)):
+                        p.recording_found(r.checksum, found, checksum, info.get("codec", r.codec))
                         p.save(path)
             return job
 
@@ -808,7 +932,7 @@ class JobManager:
                 raise LeadertapeError("The tracks have to be found before the files can be made.")
             if (plan := self.plan(job_id)) and not plan.making:
                 raise LeadertapeError(ALL_LEFT_OUT)
-            self.recording_there(job)
+            self.recording_there(job, self._made_from(job))
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
             if not replace:
                 self._refuse_if_there(job_id, {})
@@ -843,7 +967,7 @@ class JobManager:
             job = self.get(job_id)
             if job.status not in STOPPED:
                 raise LeadertapeError("Only a rip that failed or was stopped can be retried.")
-            self.recording_there(job)
+            self.recording_there(job, self._made_from(job) if job.stage == "render" else None)
             if job.stage == "render":
                 self.update(job_id, **self._changed(job_id))
                 self.files.ready()
@@ -986,7 +1110,8 @@ class JobManager:
         sink(events.Event("stage", job.stage))
         try:
             with events.listening(sink, cancel):
-                self.recording_there(job)        # (it may have gone while the rip waited its turn)
+                # (It may have gone while the rip waited its turn.)
+                self.recording_there(job, self._made_from(job) if job.stage == "render" else None)
                 if job.stage == "analyse":
                     self._id_tracks(job)
                 else:
@@ -1013,14 +1138,14 @@ class JobManager:
             self._failed(job)
 
     def _id_tracks(self, job: Job) -> None:
-        from ..rip.sound_code import pipeline
+        from ..rip.sound_code import pipeline, recording_cache
         from ..rip.unreleased import Known, known_of
         from ..sound.needle import Drop
         opts, again = self.options(job), self.get(job.id).again
         before = self.load_plan(self.folder(job.id) / BEFORE) if again else None
-        [take] = job.recordings
-        between, within = known_of(before) if before else ([], [])
-        known = Known(None if take.drops is None else [Drop(**d) for d in take.drops], between, within, take.splits)
+        known = [Known(None if take.drops is None else [Drop(**d) for d in take.drops],
+                       *(known_of(before, recording_cache.recording_checksum(take.file)) if before else ([], [])), take.splits)
+                 for take in job.recordings]
         plan = pipeline.analyse(opts, self.services(opts), known)
         if again:
             from ..rip.again import keep
@@ -1047,8 +1172,9 @@ class JobManager:
         self.update(job.id, status="done", step=None, fraction=None, track=None, overall=None, out_dir=str(out),
                     **self.summary_fields(job.id, plan))
         self.notify("made", f"Files made: {self.name(job.id)}", job.id)
-        if self.get(job.id).recordings[0].samples is None:      # a rip from before it was kept
-            self._read_checksum(job.id, plan.recording)
+        for recording in self.get(job.id).recordings:
+            if recording.samples is None and self.missing(job, [recording.file]) == []:      # a rip from before it was kept
+                self._read_checksum(job.id, recording.file)
 
     def disk_gone(self, e: BaseException, job: Job) -> NotConnected | None:
         """A make that failed because the disk its files go on was ejected or unplugged partway, as that, whatever
@@ -1074,8 +1200,8 @@ class JobManager:
         made = self.files.path
         if where is None or where.is_relative_to(made):
             return self.files.not_allowed()
-        if job.recording and where.is_relative_to(Path(job.recording).parent):
-            return NotAllowed(Path(job.recording).parent, self.files.app)
+        if folder := next((f.parent for f in job.files if where.is_relative_to(f.parent)), None):
+            return NotAllowed(folder, self.files.app)
         return NotAllowed(where.parent, self.files.app)
 
     def _failed(self, job: Job) -> None:
@@ -1094,7 +1220,7 @@ class JobManager:
             raise LeadertapeError("This rip's release info is a screenshot, which Leadertape doesn't read any more. "
                                 "Start a new rip with a release link, or the tracklist as text.")
         return Options(
-            audio=Path(job.recording).resolve(),
+            audio=job.files[0].resolve(), more=[f.resolve() for f in job.files[1:]],
             tracklist_file=self.source(job, job.tracklist) if job.tracklist else None,
             start=inputs.parse_time(s.start), out_root=self.files.path,
             notify=False, clean=spec, loud=loud, output=s.output,

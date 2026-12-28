@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, filesThere, problem, type FilesThere, type Job, type Plan } from "./api";
 import { unchecked } from "./checks";
 import { NotIddAgain, type AgainActions } from "./ChangeRelease";
-import { useConfirmDelete } from "./DeleteRip";
+import { useConfirmDelete, whatGoes } from "./DeleteRip";
 import { FilesBox, MakingBox, StoppedNote } from "./Files";
 import { duration, fileName, folderOf, pathText } from "./format";
 import { Modal } from "./Modal";
@@ -16,12 +16,15 @@ import { Review } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
 import { ActionBar } from "./frame";
 import { host } from "./host";
+import { goneOf, withGone } from "./joined";
 import { makesText } from "./makes";
 import { ripView, streaming } from "./ripView";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
 import { filesMade, goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
 import { go, toTryAgain } from "./nav";
+import { RecordBox } from "./Record";
+import { canChange, type RecordingActions } from "./Recordings";
 import { BeforeTracks, RipBar } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
 import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, PathButton, Section, Spinner, Warn } from "./ui";
@@ -55,16 +58,19 @@ export function JobPage({ id }: { id: string }) {
   useEffect(() => {
     if (fresh && job && fresh !== job.status && !streaming(job)) reconnect();
   }, [fresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Its recording moved away (or put back) while the page is open: the activity says so too.
+  // One of its recordings moved away (or put back) while the page is open: the activity says so too.
   // So does one Leadertape isn't allowed to read where it is (macOS refused its folder), or is again.
-  const gone = activity?.asked === id ? activity.open?.missing : undefined;
+  const now = activity?.asked === id ? activity.open?.recordings : undefined;
+  const gone = now && goneOf(now).join("\n");
   const refused = activity?.asked === id && activity.open ? activity.open.not_allowed : undefined;
   useEffect(() => {
-    if (gone !== undefined && job && gone !== job.missing) setJob({ ...job, missing: gone });
+    if (gone !== undefined && job && gone !== goneOf(job.recordings).join("\n")) setJob({ ...job, missing: gone !== "", recordings: withGone(job.recordings, gone.split("\n")) });
   }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (refused !== undefined && job && refused !== job.not_allowed) setJob({ ...job, not_allowed: refused });
   }, [refused]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The next side's to be recorded: the box to do it in is open, until it's recording.
+  const [next, setNext] = useState(false);
   // Each time the recording is found again, everything that reads it starts afresh (its waveform, what plays).
   const [found, setFound] = useState(0);
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
@@ -138,6 +144,10 @@ export function JobPage({ id }: { id: string }) {
     onRevert: () => act("revert", () => api.revertIds(id), () => { editor.forget(); setView("review"); loadPlan(); refreshActivity(); }),
     busy,
   };
+  const recordings: RecordingActions = { onJob: (j) => { setJob(j); refreshActivity(); }, onRecord: next ? undefined : () => setNext(true) };
+  const recordNext = next && canChange(job) && (
+    <RecordBox key="next" title="Record the next side" job={id} onCancel={() => setNext(false)} onRecording={() => { setNext(false); reconnect(); }} />
+  );
   const shown = ripView(job, view);
   const active = ACTIVE.includes(job.status);
   const stopped = STOPPED.includes(job.status);
@@ -166,11 +176,11 @@ export function JobPage({ id }: { id: string }) {
     <div key={found} data-review={reviewing ? "" : undefined} className="[&>:first-child]:mt-0">
       <RipBar job={job} fact={fact || null} reviewing={reviewing} />
       {actionError && <div className={reviewing ? "mb-4" : "mt-5"}><Callout kind="failed" title={actionError} /></div>}
-      {job.missing && job.recording && (
-        <div className={reviewing ? "mb-4" : "mt-5"}>
-          <MissingRecording job={job} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
+      {job.recordings.filter((r) => r.missing).map((r) => (
+        <div key={r.path} className={reviewing ? "mb-4" : "mt-5"}>
+          <MissingRecording job={job} recording={r.path} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
         </div>
-      )}
+      ))}
       {job.not_allowed && (
         <div className={reviewing ? "mb-4" : "mt-5"}><NotAllowed sentence={job.not_allowed} /></div>
       )}
@@ -179,8 +189,9 @@ export function JobPage({ id }: { id: string }) {
       {/* Before the tracks are ID'd, once the recording's in, and while they are: the same box, so what it plays
           carries on as ID'ing starts, or is cancelled. */}
       {((before && job.status !== "new" && job.status !== "recording") || shown === "iding") && (
-        <div className="mt-5 [&>section]:mt-0"><IDing job={job} events={events} /></div>
+        <div className="mt-5 [&>section]:mt-0"><IDing job={job} events={events} recordings={recordings} /></div>
       )}
+      {before && recordNext && <div className="mt-5 [&>section]:mt-0">{recordNext}</div>}
       {job.status === "rendering" && !plan && (
         <Section title="Making files"><StepList job={job} events={events} /></Section>
       )}
@@ -199,7 +210,7 @@ export function JobPage({ id }: { id: string }) {
       {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} />}
 
       {/* ID'ing that didn't finish says what happened, over the release info to try again with. */}
-      {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
+      {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} onRecordNext={() => setNext(true)} notice={stopped && (
         <div>
           <StoppedNote job={job} />
           <Log events={events} failed={job.status === "failed"} startOpen={unexpected(job)} />
@@ -216,7 +227,7 @@ export function JobPage({ id }: { id: string }) {
       {reviewing && plan && job.again && ["failed", "stopped"].includes(job.again.state) && (
         <div className="mb-4"><NotIddAgain again={job.again} events={events} actions={again} /></div>
       )}
-      {reviewing && plan && <Review job={job} plan={plan} editor={editor} again={again} bar={{
+      {reviewing && plan && <Review job={job} plan={plan} editor={editor} again={again} recordings={recordings} recordNext={recordNext || null} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
@@ -239,7 +250,7 @@ export function JobPage({ id }: { id: string }) {
           {job.status === "rendering" && <p className="ml-1.5 text-sm text-mute">Recording waits while the files are made.</p>}
           {!active && (
             <Button variant="away" busy={busy === "delete"} onClick={remove}
-              {...help(`The rip and its recording go to the Trash; any files made stay where they are.`)}>
+              {...help(`${whatGoes(job)} Any files made stay where they are.`)}>
               Delete rip
             </Button>
           )}
@@ -274,11 +285,10 @@ export function JobPage({ id }: { id: string }) {
 
 // --- the files ------------------------------------------------------------------------------------
 
-/** A rip whose recording isn't where it was: says so, and where it was. In the Mac app, “Locate…” finds it
+/** One of a rip's recordings that isn't where it was: says so, and where it was. In the Mac app, “Locate…” finds it
  * where it's gone (the same recording, by its checksum); a browser can't hand over a file's path, so there it can
  * only be put back. */
-function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => void }) {
-  const recording = job.recording ?? "";
+function MissingRecording({ job, recording, onFound }: { job: Job; recording: string; onFound: (job: Job) => void }) {
   const folder = folderOf(recording);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

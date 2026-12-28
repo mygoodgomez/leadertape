@@ -13,6 +13,9 @@ It's saved in four parts, by where each thing comes from:
   stages. Kept so that a rip opens without the recording being read.
 - `made`: what the last make of the files did.
 
+In memory, its tracks' times are on the rip's one timeline, on which its recordings follow each other (sources.py). Saved,
+a time is one in its own recording, so it holds whichever recordings the rip has, and in whatever order.
+
 What's decided or derived about a track is kept by the track's id, so it's still that track's if the measured part is
 replaced, or the tracks are in another order. In memory they're put together: a track (`Item`) has its segment, its
 tags and its files.
@@ -43,6 +46,7 @@ from ..sound.sound_types import (FAULTS, MARK_VERSION, SPEED_THRESHOLD, CleanSpe
                                  signed_speed, speed_mismatch)
 from . import arranging, as_json, migrate, output
 from .output import OutputSpec
+from .sources import SILENT, Source, joined
 
 if typing.TYPE_CHECKING:
     import numpy as np
@@ -86,7 +90,8 @@ WRONG_SPEED = "The record was played at the wrong speed: record it again at the 
 
 @dataclass
 class Options:
-    audio: Path
+    audio: Path                            # the recording, or the first of them...
+    more: list[Path] = field(default_factory=list)     # ...and those after it, in order: a record's other sides, say
     tracklist_file: Path | None = None     # the tracklist (see leadertape.catalogs.tracklist), as a file
     tracklist_text: str | None = None      # or as text (or a link)
     start: float = 0.0
@@ -203,7 +208,7 @@ class Item:
 
 @dataclass
 class Recording:
-    """A recording a rip is of, and its place in the rip's one timeline. (Every rip is of one, for now.)"""
+    """A recording a rip is of, and its place on the rip's one timeline (sources.py)."""
     path: Path
     checksum: str               # the file's sha256: what its tracks and sides point at, and its cache is named by
     length: float               # (s)
@@ -217,10 +222,10 @@ class Recording:
                                 # None for one with none to go by (an MP3), or a rip from before it was kept
 
     @staticmethod
-    def of(path: Path, checksum: str, info: dict, samples: str | None = None) -> "Recording":
+    def of(path: Path, checksum: str, info: dict, samples: str | None = None, at: float = 0.0) -> "Recording":
         """`info`: what audio.probe says of it."""
         return Recording(path, checksum, info["duration"], info["sample_rate"], info["channels"], info["bits"],
-                         info["codec"], named=path.name, samples=samples)
+                         info["codec"], at, named=path.name, samples=samples)
 
     @property
     def info(self) -> dict:
@@ -235,19 +240,30 @@ class Side:
     id: str
     name: str                       # "A", "B", … (or "1", "2" with no positions to go by), or "" for the only one
     recording: str                  # the recording it's on: its checksum
-    span: tuple[float, float]       # (s, recording time) its first track's start to its last's end, as they were found
+    span: tuple[float, float]       # (s, in its recording) its first track's start to its last's end, as they were found
     wow: WowReading | None = None           # its once-a-turn wow, where it was measured
     speed: SpeedReading | None = None       # the turntable's speed, from its locked groove, where it had one
 
 
 @dataclass
 class Mark:
-    """A click the person marked on Review: where (s, recording), the stretch it was looked for in, and the click
-    found there (None: nothing stood out). A better search later can look again in the same stretch."""
+    """A click the person marked on Review: where (s, on the timeline), the stretch it was looked for in, and the click
+    found there, in the samples of its recording (None: nothing stood out). A better search later can look again in the
+    same stretch."""
     at: float
     search: tuple[float, float]
     found: Marked | None = None
     version: int = MARK_VERSION
+    recording: str = ""             # the recording it's in: its checksum
+
+
+@dataclass
+class Cleaning:
+    """What the cleanup goes by in one of the recordings: its stages, and the groove's own noise there, which dehiss
+    learns from (s, in the recording). The stages are the same for each, but for how dehiss goes with no such noise."""
+    stages: list[Stage] = field(default_factory=list)
+    gap: tuple[float, float] | None = None      # the longest stretch of it
+    noise: NoiseMap | None = None               # every stretch (None: the gap alone)
 
 
 @dataclass
@@ -258,7 +274,7 @@ class Check:
     text: str
     kind: str = "other"         # as the page groups them; "split" for an uncertain track change
     track: str | None = None    # the id of the track it's about, if it's about one (a track change: the one before it)
-    at: float | None = None     # where in the recording to look (s, recording time), for a moment in a track
+    at: float | None = None     # where to look (s, on the timeline, as what it says is), for a moment in a track
     about: str = ""             # which it is, of the things of its kind there can be to say
     release: str | None = None  # the release it's about (its key in the plan's), when it's about one's tags or cover
     made: bool = False          # raised while making the files (so it's only in the plan's result)
@@ -269,7 +285,7 @@ def check_id(kind: str, track: str | None = None, about: str = "") -> str:
 
 
 def split_id(at: float) -> str:
-    """The id of the check on a track change: by when it is (s, recording), not by which one it is."""
+    """The id of the check on a track change: by when it is (s, on the timeline), not by which one it is."""
     return check_id("split", about=f"{at:.3f}")
 
 
@@ -300,7 +316,7 @@ class Report:
         return self.add(Check(check_id(kind, track or release, about), text, kind, track, at, about, release))
 
     def doubt(self, track: str, at: float, text: str) -> Check:
-        """An uncertain track change, at `at` (s, recording), after the track `track`."""
+        """An uncertain track change, at `at` (s, on the timeline), after the track `track`."""
         return self.add(Check(split_id(at), text, "split", track))
 
     def open(self) -> list[Check]:
@@ -339,18 +355,17 @@ class Plan:
     found: dict[str, Release]       # the releases, as they were found
     report: Report
     unrecorded: list[str]
-    stages: list[Stage]
-    gap: tuple[float, float] | None
+    cleaning: list[Cleaning]        # for each recording
     sides: list[Side] = field(default_factory=list)
-    # The times set by hand (these, and a track's trim_in and trim_out) are in seconds from where the recording was
-    # started from (`offset`), as the segments are, and are kept to the last digit: a cut never moves by saving it.
+    # The times set by hand (these, and a track's trim_in and trim_out) are in seconds on the timeline from where the first
+    # recording was started from (`offset`), as the segments are, and are kept to the last digit: a cut never moves by
+    # saving it.
     overrides: dict[str, float] = field(default_factory=dict)   # track changes moved by hand: the id of the track
     #                                                             before → when it is
     release_edits: dict[str, dict[str, str]] = field(default_factory=dict)   # what was changed of a release: its key →
     #                                                             artist, album, year, genre, or art_file (a cover chosen)
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
     one_file: Item | None = None    # the whole rip as one file (one_file.py), as last made: its files and how they came out
-    noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
     # What's wrong with the turntable or what recorded it that can be fixed in the files (rig.py): none for a rip whose
     # tracks were ID'd before it could be.
@@ -358,7 +373,8 @@ class Plan:
     recorded: str | None = None     # when it was recorded (inputs.recording_time). None: a rip from before it was kept
     started: float = field(default_factory=time.time)
     releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
-    levels: "tuple[np.ndarray, np.ndarray] | None" = field(default=None, init=False, repr=False)      # (see sound_db)
+    levels: "dict[str, tuple[np.ndarray, np.ndarray]]" = field(default_factory=dict, init=False, repr=False)
+    #                                                             (each recording's: see Source.sound_db)
 
     def __post_init__(self) -> None:
         arranging.settle_in(self)
@@ -372,8 +388,43 @@ class Plan:
         """The tracks on the releases that aren't on the recording, a line for each release."""
         return arranging.not_recorded(self)
 
-    # --- the recording ------------------------------------------------------------------------------
-    # The one place that takes a rip to be of one recording: what reads the sound asks here for it.
+    # --- the recordings -----------------------------------------------------------------------------
+
+    @property
+    def sources(self) -> list[Source]:
+        """The recordings, for what reads their sound."""
+        turned = {f.recording for f in self.faults if f.kind == "polarity"}
+        return [Source(r.path, r.checksum, r.info, r.at, self.offset, n, r.checksum in turned or not n and "" in turned, self.levels)
+                for n, r in enumerate(self.recordings)]
+
+    def source_of(self, of: "Item | Side | Fault | Mark") -> Source:
+        """The recording a track, a side, a fault or a mark is in."""
+        every = self.sources
+        return next((s for s in every if s.checksum == of.recording), every[0])
+
+    def tracks_on(self, source: Source) -> list[Item]:
+        """The tracks that are on a recording."""
+        return [it for it in self.items if self.source_of(it).n == source.n]
+
+    @property
+    def duration(self) -> float:
+        """How long they are together: the timeline's length (s)."""
+        return self.recordings[-1].at + self.recordings[-1].length
+
+    def cleaning_of(self, source: Source) -> Cleaning:
+        return self.cleaning[source.n]
+
+    @property
+    def stages(self) -> list[Stage]:
+        """The cleanup's stages: the first recording's, which the others' only differ from in how dehiss goes."""
+        return self.cleaning[0].stages if self.cleaning else []
+
+    @stages.setter
+    def stages(self, stages: list[Stage]) -> None:
+        for c in self.cleaning:
+            c.stages = stages
+
+    # Of the first recording, which is mostly the only one:
 
     @property
     def recording(self) -> Path:
@@ -385,30 +436,34 @@ class Plan:
 
     @property
     def info(self) -> dict:
-        """What audio.probe said of the recording."""
+        """What audio.probe said of it."""
         return self.recordings[0].info
 
     @property
     def cache(self) -> Path:
-        """The folder of the recording's cached files. It isn't saved: the cache may be emptied, or be in another
-        place, at any time; `analysis` and `peaks` make the files again if so."""
+        """The folder of its cached files, where the rip's own are too (its covers, and what a make is putting together)."""
         return paths.cache_folder(self.checksum)
 
     @property
-    def analysis_file(self) -> Path:
-        """The mono 8 kHz analysis copy (.npy)."""
-        return paths.analysis_files(self.cache, self.offset, self.turned)[0]
-
-    @property
     def peaks_file(self) -> Path:
-        """Waveform peaks for drawing (.npy)."""
-        return paths.analysis_files(self.cache, self.offset, self.turned)[1]
+        return self.sources[0].peaks_file
 
     @property
     def turned(self) -> bool:
-        """Whether one of the recording's channels is upside down. It's turned back in the analysis copy, which its
-        tracks are found in, and in the files only once that's asked for (`fixes`)."""
-        return any(f.kind == "polarity" for f in self.faults)
+        """Whether one of its channels is upside down. It's turned back in the analysis copy, which its tracks are found
+        in, and in the files only once that's asked for (`fixes`)."""
+        return self.sources[0].turned
+
+    @property
+    def gap(self) -> tuple[float, float] | None:
+        return self.cleaning[0].gap
+
+    @property
+    def noise(self) -> NoiseMap | None:
+        return self.cleaning[0].noise
+
+    def analysis(self) -> "np.ndarray":
+        return self.sources[0].analysis()
 
     @property
     def offset(self) -> float:
@@ -542,46 +597,29 @@ class Plan:
             out.append((folder, name))
         return out
 
-    # --- the recording's cached files ---------------------------------------------------------------
+    # --- the recordings' cached files, on the one timeline -------------------------------------------
 
-    def analysis(self) -> "np.ndarray":
-        """The recording's analysis copy, made again from the recording if it's gone from the cache (macOS may
-        empty it, and a Mac restored from a backup has none). That takes a while for a long recording."""
-        return self._cached(peaks_only=False)[0]
-
-    def peaks(self) -> Path:
-        """The file of the waveform's peaks, made again (with the analysis copy) if it's gone from the cache."""
-        return self._cached(peaks_only=True)[2]
-
-    def _cached(self, peaks_only: bool):
+    def peaks(self) -> "np.ndarray":
+        """The waveform's peaks, made again for a recording whose are gone from the cache."""
         from .sound_code import recording_cache
-        wanted = self.peaks_file if peaks_only else self.analysis_file
-        if not wanted.exists() and not self.recording.is_file():
-            raise LeadertapeError(f"Can't find “{self.recording.name}”.")
-        self.cache.mkdir(parents=True, exist_ok=True)
-        return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only,
-                                             turned=self.turned)
+        import numpy as np
+        every = self.sources
+        return joined(every, [np.load(s.peaks()) for s in every], recording_cache.PEAKS_PER_SECOND, 0.0)
 
     def level_db(self) -> "np.ndarray":
         from .sound_code import track_edges
-        return track_edges.level_db(self.analysis())
-
-    def sound_db(self) -> "tuple[np.ndarray, np.ndarray]":
-        """The levels for finding where tracks start and end (see `track_edges.sound_db`): all of it, and above
-        the groove's rumble, for where fade-outs end. Worked out once: ID'ing tracks again places them many times."""
-        if self.levels is None:
-            from .sound_code import track_edges
-            x = self.analysis()
-            self.levels = track_edges.sound_db(x), track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)
-        return self.levels
+        every = self.sources
+        return joined(every, [track_edges.level_db(s.analysis()) for s in every], track_edges.FPS, SILENT)
 
     # --- edits -------------------------------------------------------------------------------------
 
     def move_split(self, index: int, time_in_recording: float) -> None:
-        """Put the split after track `index` (0 = between the first and second) at this time, in seconds
-        from the start of the recording file. The tracks' silence trimming and warnings are redone."""
+        """Put the split after track `index` (0 = between the first and second) at this time (s, on the timeline). The
+        tracks' silence trimming and warnings are redone."""
         if not 0 <= index < len(self.items) - 1:
             raise LeadertapeError(f"There's no split {index}.")
+        if arranging.at_a_join(self, index):
+            raise LeadertapeError("One recording ends there and the next begins, so no track runs across it.")
         t = time_in_recording - self.offset
         before = self.items[index].segment.music_start
         after = self.items[index + 1].segment.music_end
@@ -622,11 +660,11 @@ class Plan:
 
     def track_bounds(self, index: int) -> tuple[float, float]:
         """Where track `index`'s file may start and end (s, analysed audio): between the splits either side
-        of it, or the start or end of the recording."""
-        segs = [it.segment for it in self.items]
-        lo = segs[index - 1].split_after.time if index and segs[index - 1].split_after else 0.0
-        hi = segs[index].split_after.time if segs[index].split_after else self.info["duration"] - self.offset
-        return lo - self.shared(index - 1), hi + self.shared(index)
+        of it, or the start or end of its recording."""
+        segs, on = [it.segment for it in self.items], self.source_of(self.items[index])
+        lo = segs[index - 1].split_after.time if index and segs[index - 1].split_after else on.base
+        hi = segs[index].split_after.time if segs[index].split_after else on.end
+        return max(lo, on.base) - self.shared(index - 1), min(hi, on.end) + self.shared(index)
 
     # Whether a track runs straight into the next: one's file ends on the sample before the other's starts. Its end is
     # wherever the next starts, then, and it has none of its own.
@@ -673,8 +711,7 @@ class Plan:
         return out
 
     def set_trim(self, index: int, **edges: float | None) -> None:
-        """Set where track `index`'s file starts (`start`) or ends (`end`), in seconds from the start of the
-        recording file, or None to go back to the automatic point (the music ± a little silence). The end of one that runs
+        """Set where track `index`'s file starts (`start`) or ends (`end`) (s, on the timeline), or None to go back to the automatic point (the music ± a little silence). The end of one that runs
         straight into the next is where that starts."""
         from .sound_code import track_edges
         it = self.track(index)
@@ -762,7 +799,7 @@ class Plan:
         self.track(index).make = make
 
     def gap_after(self, index: int) -> float | None:
-        """Where a track that comes out longer than the release says could end instead (s, recording): the quiet spot
+        """Where a track that comes out longer than the release says could end instead (s, on the timeline): the quiet spot
         nearest to where the release has it end, if there's one within GAP_NEAR of that. None with no such spot."""
         seg = self.items[index].segment
         if not seg.reference or self.made_diff(index) <= 0:
@@ -873,53 +910,58 @@ class Plan:
     # --- clicks marked by hand ---------------------------------------------------------------------------
 
     def track_at(self, t: float) -> int | None:
-        """The track whose file has t (s, recording) in it, if one does."""
+        """The track whose file has t (s, on the timeline) in it, if one does."""
         rel = t - self.offset
         return next((i for i, it in enumerate(self.items) if it.segment.cut_start <= rel < it.segment.cut_end), None)
 
     def mark(self, at: float, search: tuple[float, float]) -> Mark:
-        """Mark a click at `at` (s, recording), looked for in `search` (s, recording), which the page works out from
+        """Mark a click at `at` (s, on the timeline), looked for in `search` (s, likewise), which the page works out from
         how it was marked. One found where a mark already found it is that mark: it's returned, and nothing is
         added."""
-        if self.track_at(at) is None:
+        if (index := self.track_at(at)) is None:
             raise LeadertapeError("A click is cleaned inside a track: mark one between a track's start and end.")
         from .sound_code import clean, clicks
-        sr, duration = self.info["sample_rate"], self.info["duration"]
-        s0, s1 = max(0.0, min(search)), min(duration, max(search))
+        on = self.source_of(self.items[index])
+        sr, duration = on.info["sample_rate"], on.length
+        s0, s1 = max(0.0, min(search) - on.at), min(duration, max(search) - on.at)
         if not 0 < s1 - s0 <= MARK_SEARCH:
             raise LeadertapeError(f"A click is looked for in at most {MARK_SEARCH:g} s.")
         a, b = round(s0 * sr), round(s1 * sr)
         ctx = round(clicks.CONTEXT * sr)
         lo, hi = max(0, a - ctx), min(round(duration * sr), b + ctx)
-        found = clicks.find_marked(clean.read_segment(self.recording, lo / sr, hi / sr, self.info), sr, lo, (a, b))
+        found = clicks.find_marked(clean.read_segment(on.path, lo / sr, hi / sr, on.info), sr, lo, (a, b))
         if found:
-            same = next((m for m in self.marks if m.found and m.found.start < found.end and found.start < m.found.end),
-                        None)
+            same = next((m for m in self.marks if m.found and self.source_of(m).n == on.n
+                         and m.found.start < found.end and found.start < m.found.end), None)
             if same:
                 return same
-        mark = Mark(round(at, 3), (round(s0, 4), round(s1, 4)), found)
+        mark = Mark(round(at, 3), (round(on.at + s0, 4), round(on.at + s1, 4)), found, recording=on.checksum)
         self.marks = sorted([*(m for m in self.marks if abs(m.at - mark.at) >= 5e-4), mark], key=lambda m: m.at)
         return mark
 
     def unmark(self, at: float) -> None:
-        """Take off the mark made at `at` (s, recording)."""
+        """Take off the mark made at `at` (s, on the timeline)."""
         self.marks = [m for m in self.marks if abs(m.at - at) >= 5e-4]
+
+    def found_at(self, m: Mark) -> float | None:
+        """Where the click a mark found peaks (s, on the timeline), if it found one."""
+        on = self.source_of(m)
+        return on.at + m.found.peak / on.info["sample_rate"] if m.found else None
 
     def cleans_marks(self) -> bool:
         """Whether marked clicks are cleaned: while Clicks is on, at any level, Only marked too."""
         return bool(self.options.clean and self.options.clean.declick)
 
-    def marked(self) -> list[Marked]:
-        """The marked clicks to clean: found, in a track (where they are now: a start or end moved since can leave
-        one outside), and a track that's cleaned, while Clicks is on."""
+    def marked(self, on: Source | None = None) -> list[Marked]:
+        """The marked clicks to clean, in one of the recordings (or, with none given, in them all): found, in a track (where
+        they are now: a start or end moved since can leave one outside), and a track that's cleaned, while Clicks is on."""
         if not self.cleans_marks():
             return []
         only = self.options.clean.tracks
-        sr = self.info["sample_rate"]
         out = []
         for m in self.marks:
-            i = self.track_at(m.found.peak / sr) if m.found else None
-            if i is not None and (not only or i + 1 in only):
+            i = self.track_at(self.found_at(m)) if m.found else None
+            if i is not None and (not only or i + 1 in only) and (on is None or self.source_of(m).n == on.n):
                 out.append(m.found)
         return out
 
@@ -928,7 +970,6 @@ class Plan:
         and all of them while Clicks is Off."""
         if not self.marks:
             return []
-        sr = self.info["sample_rate"]
         say = lambda ms: " and ".join(filter(None, [", ".join(t for t in ms[:-1]), ms[-1]]))   # noqa: E731
         notes = []
         if not self.cleans_marks():
@@ -939,7 +980,7 @@ class Plan:
         nothing = [mark_time(m.at) for m in self.marks if not m.found]
         if nothing:
             notes.append(f"Nothing stood out as a click where one was marked by hand at {say(nothing)}.")
-        outside = [mark_time(m.at) for m in self.marks if m.found and self.track_at(m.found.peak / sr) is None]
+        outside = [mark_time(m.at) for m in self.marks if m.found and self.track_at(self.found_at(m)) is None]
         if outside:
             notes.append(f"The click{'s' if len(outside) > 1 else ''} marked by hand at {say(outside)} "
                          f"{'are' if len(outside) > 1 else 'is'} outside the tracks now, so "
@@ -948,35 +989,47 @@ class Plan:
 
     def set_cleanup(self, spec: CleanSpec | None, loud: LoudSpec | None) -> None:
         """Change the cleanup and loudness settings; the stages are planned again."""
-        from .sound_code import clean, track_edges
         self.options.clean = spec if spec and spec.any else None
         self.options.loud = loud
         self.report.cleanup_notes = []
-        sound = track_edges.sound_db(self.analysis()) if spec and spec.dehiss else None   # (about 0.4 s for 30 minutes)
-        self.stages, self.gap, self.noise, self.report.chain = clean.plan_chain(
-            self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
-            self.report.cleanup_notes)
+        self.cleaning, self.report.chain = plan_cleaning(self.options, self.sources, self.items, self.report.cleanup_notes)
+
+    # A fault of the setup is one recording's, and is fixed there: one may hum and the next not. It's called by its kind, with
+    # which recording it's in when that isn't the first ("hum 2").
+
+    def fault_key(self, f: Fault) -> str:
+        return fault_key(f.kind, self.source_of(f).n)
 
     def fix_for(self, check: Check) -> str | None:
-        """The fault a check is about, if it's one that can be fixed in the files: its kind."""
-        kind = check.about if check.kind == "channels" else check.kind if check.kind == "hum" else None
-        return kind if any(f.kind == kind for f in self.faults) else None
+        """The fault a check is about (`fault_key`), if it's one that can be fixed in the files."""
+        key = check.about if check.kind == "channels" else f"{check.kind} {check.about}".strip() if check.kind == "hum" else None
+        return key if any(self.fault_key(f) == key for f in self.faults) else None
 
-    def fixing(self) -> list[Fault]:
-        """The faults fixed in the files, in the order they are."""
-        return sorted((f for f in self.faults if f.kind in self.options.fixes), key=lambda f: FAULTS.index(f.kind))
+    def fixing(self, on: Source | None = None) -> list[Fault]:
+        """The faults fixed in the files, in the order they are: in one of the recordings, or, with none given, in them all."""
+        return [f for f in self.found_faults if self.fault_key(f) in self.options.fixes and (on is None or self.source_of(f).n == on.n)]
 
     @property
-    def fix_stages(self) -> list[Stage]:
-        """The stages that fix them, before the cleanup's (`stages`): every track goes through these."""
-        return fix_stages(self.faults, self.options.fixes)
+    def found_faults(self) -> list[Fault]:
+        """All that were found, in the order they're fixed: recording by recording."""
+        return sorted(self.faults, key=lambda f: (self.source_of(f).n, FAULTS.index(f.kind)))
 
-    def set_fix(self, kind: str, on: bool) -> None:
-        """Fix a fault of the setup in the files, or don't. Only one that was found can be."""
+    def fix_name(self, f: Fault) -> str:
+        """What fixing one does, in a few words, and in which recording, when there are several."""
+        return f.fix if len(self.recordings) == 1 else f"{f.fix}, recording {self.source_of(f).n + 1}"
+
+    def fix_stages(self, on: Source) -> list[Stage]:
+        """The stages that fix those in one of the recordings, before the cleanup's (`stages`): every track on it goes
+        through these."""
+        those = self.fixing(on)
+        return fix_stages(those, {f.kind for f in those})
+
+    def set_fix(self, key: str, on: bool) -> None:
+        """Fix a fault of the setup (`fault_key`) in the files, or don't. Only one that was found can be."""
         if not on:
-            self.options.fixes.discard(kind)
-        elif any(f.kind == kind for f in self.faults):
-            self.options.fixes.add(kind)
+            self.options.fixes.discard(key)
+        elif any(self.fault_key(f) == key for f in self.faults):
+            self.options.fixes.add(key)
         else:
             raise LeadertapeError("That wasn't found in this recording, so there's nothing to fix.")
 
@@ -1157,36 +1210,40 @@ class Plan:
             else:
                 measured.append(c)
         options = as_json.dump(self.options)
-        del options["audio"]                              # (the recording's)
+        del options["audio"], options["more"]             # (the recordings')
         if self.options.clean and self.options.clean.tracks is not None:
             options["clean"]["tracks"] = [it.id for n, it in enumerate(self.items, 1) if n in self.options.clean.tracks]
         every = arranging.flat(self.items)
-        trims = {it.id: {"start": it.trim_in, "end": it.trim_out} for it in every}
+        base = {it.id: self.source_of(it).base for it in every}
+        own = lambda id, t: None if t is None else t - base[id]          # noqa: E731  (a time in its own recording)
+        trims = {it.id: {"start": own(it.id, it.trim_in), "end": own(it.id, it.trim_out)} for it in every}
         return as_json.dump({
             "version": migrate.PLAN_VERSION,
             "measured": {
                 "started": self.started, "date": self.date, "recorded": self.recorded, "recordings": self.recordings,
                 "releases": self.found,
                 "tracks": [{name: (it.as_found or {}).get(name, getattr(it, name)) for name in MEASURED}
-                           | {"release_track": self.release_track(it, found=True)}
+                           | {"release_track": self.release_track(it, found=True), "change": own(it.id, it.change),
+                              "split": own(it.id, it.split)}
                            for it in arranging.found_tracks(self.items)],
                 "sides": self.sides, "faults": self.faults, "unrecorded": self.unrecorded, "checks": measured,
                 "notes": self.report.notes},
             "decided": {
-                "options": options, "splits": self.overrides,
+                "options": options, "splits": {id: own(id, t) if id in base else t for id, t in self.overrides.items()},
                 "trims": {i: t for i, t in trims.items() if any(edge is not None for edge in t.values())},
                 "runs_on": {it.id: it.runs_on for it in every if it.runs_on is not None},
                 "make": {it.id: it.make for it in every if not it.make},
                 "tags": {it.id: it.tags for it in every if it.tags},
-                "cuts": arranging.cuts(self), "joined": [it.id for it in every if it.joined],
+                "cuts": [{**c, "at": own(c["id"], c["at"]), "recording": next(it.recording for it in every if it.id == c["id"])}
+                         for c in arranging.cuts(self)],
+                "joined": [it.id for it in every if it.joined],
                 "which": {it.id: self.release_track(it) for it in every if it.as_found},
                 "releases": {key: edits for key, edits in self.release_edits.items() if edits},
-                "settled": sorted(self.report.settled), "marks": self.marks},
+                "settled": sorted(self.report.settled), "marks": [moved_mark(m, -self.source_of(m).at) for m in self.marks]},
             "derived": {
                 "order": [[it.id, *(p.id for p in it.parts)] for it in self.items],
-                "segments": {it.id: it.segment for it in self.items}, "checks": derived,
-                "stages": self.stages, "gap": self.gap, "noise": self.noise,
-                "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
+                "segments": {it.id: it.segment.moved(-base[it.id]) for it in self.items}, "checks": derived,
+                "cleaning": self.cleaning, "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
             "made": {
                 "tracks": {it.id: {name: getattr(it, name) for name in MADE} for it in every},
                 "one_file": self.one_file and {name: getattr(self.one_file, name) for name in MADE},
@@ -1194,12 +1251,12 @@ class Plan:
             } if self.result or any(it.files for it in every) else None,
         })
 
-    def recording_found(self, path: Path, checksum: str, codec: str) -> None:
-        """The recording is at `path` now: the same file, or the same samples in another kind of file, whose checksum
-        and codec these are. All that point at it by its checksum do still."""
-        recording = self.recordings[0]
-        was, recording.path, recording.checksum, recording.codec = recording.checksum, path, checksum, codec
-        for it in (*arranging.flat(self.items), *self.sides):
+    def recording_found(self, was: str, path: Path, checksum: str, codec: str) -> None:
+        """The recording whose checksum was `was` is at `path` now: the same file, or the same samples in another kind of
+        file, whose checksum and codec these are. All that point at it by its checksum do still."""
+        recording = next(r for r in self.recordings if r.checksum == was)
+        recording.path, recording.checksum, recording.codec = path, checksum, codec
+        for it in (*arranging.flat(self.items), *self.sides, *self.faults, *self.marks):
             if it.recording == was:
                 it.recording = checksum
 
@@ -1219,6 +1276,8 @@ class Plan:
         measured, decided, derived, made = d["measured"], d["decided"], d["derived"], d["made"]
         recordings = as_json.load(list[Recording], measured["recordings"])
         found = as_json.load(dict[str, Release], measured["releases"])
+        start = decided["options"]["start"]
+        bases = {r.checksum: Source(r.path, r.checksum, r.info, r.at, start, n).base for n, r in enumerate(recordings)}
         every: dict[str, Item] = {}
         for row in [*measured["tracks"], *arranging.saved_cuts(measured["tracks"], decided["cuts"], found)]:
             trim = decided["trims"].get(row["id"], {})
@@ -1230,12 +1289,17 @@ class Plan:
                 it.track = found[it.release_id].tracks[row["release_track"]]
             if it.id in decided["which"]:
                 arranging.become(it, found[it.release_id], decided["which"][it.id])
+            if by := bases.get(it.recording):            # (on to the timeline)
+                it.segment = it.segment and it.segment.moved(by)
+                for name in ("change", "split", "trim_in", "trim_out", "cut"):
+                    if (t := getattr(it, name)) is not None:
+                        setattr(it, name, t + by)
             every[it.id] = it
         items = []
         for first, *parts in derived["order"]:
             every[first].parts = [every[i] for i in parts]
             items.append(every[first])
-        options = as_json.load(Options, {**decided["options"], "audio": recordings[0].path})
+        options = as_json.load(Options, {**decided["options"], "audio": recordings[0].path, "more": [r.path for r in recordings[1:]]})
         if (clean := options.clean) and clean.tracks is not None:            # (0: none of the tracks there are)
             clean.tracks = {n for n, it in enumerate(items, 1) if it.id in clean.tracks} or {0}
         report = Report(checks=as_json.load(list[Check], measured["checks"]), notes=measured["notes"], chain=derived["chain"],
@@ -1247,14 +1311,15 @@ class Plan:
                                                                   **made["one_file"]})
         if result:
             result.settled = report.settled
+        at = {r.checksum: r.at for r in recordings}
+        marks = [moved_mark(m, at.get(m.recording, 0.0)) for m in as_json.load(list[Mark], decided["marks"])]
+        overrides = as_json.load(dict[str, float], decided["splits"])
         return cls(recordings=recordings, date=measured["date"], options=options, items=items, found=found,
-                   report=report, unrecorded=measured["unrecorded"], stages=as_json.load(list[Stage], derived["stages"]),
-                   gap=as_json.load(tuple[float, float], derived["gap"]), sides=as_json.load(list[Side], measured["sides"]),
-                   faults=as_json.load(list[Fault], measured["faults"]),
-                   overrides=as_json.load(dict[str, float], decided["splits"]),
+                   report=report, unrecorded=measured["unrecorded"], cleaning=as_json.load(list[Cleaning], derived["cleaning"]),
+                   sides=as_json.load(list[Side], measured["sides"]), faults=as_json.load(list[Fault], measured["faults"]),
+                   overrides={id: t + (bases.get(every[id].recording, 0.0) if id in every else 0.0) for id, t in overrides.items()},
                    release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
-                   one_file=whole or None,
-                   noise=as_json.load(NoiseMap, derived["noise"]), marks=as_json.load(list[Mark], decided["marks"]),
+                   one_file=whole or None, marks=sorted(marks, key=lambda m: m.at),
                    recorded=measured["recorded"], started=measured["started"])
 
     def save(self, path: Path) -> None:
@@ -1267,13 +1332,40 @@ class Plan:
         return cls.from_dict(json.loads(path.read_text()))
 
 
+def fault_key(kind: str, n: int) -> str:
+    """What a fault in recording `n` (0 = the first) is called: "hum", or "hum 2"."""
+    return f"{kind} {n + 1}" if n else kind
+
+
+def moved_mark(m: Mark, by: float) -> Mark:
+    """A mark this much later (s): on the timeline, or back in its own recording."""
+    return dataclasses.replace(m, at=m.at + by, search=(m.search[0] + by, m.search[1] + by)) if by else m
+
+
+def plan_cleaning(opts: Options, sources: list[Source], items: list[Item], notes: list[str]) -> tuple[list[Cleaning], list[str]]:
+    """What the cleanup goes by in each recording, by the tracks on it, and the report's description of the cleanup and the
+    loudness: what's so of one recording only says which. `notes` gets what else the report should say."""
+    from .sound_code import clean
+    out: list[Cleaning] = []
+    said: list[list[str]] = []
+    for s in sources:
+        here = [it.segment.moved(-s.base) for it in items if it.recording == s.checksum or len(sources) == 1]
+        sound = s.heard_db() if here and opts.clean and opts.clean.dehiss else None
+        stages, gap, noise, chain = clean.plan_chain(opts.clean, opts.loud, s.start, here, sound, [] if out else notes)
+        out.append(Cleaning(stages, gap, noise))
+        said.append(chain)
+    every = [line for line in said[0] if all(line in chain for chain in said)]
+    alone = [f"recording {n}: {line}" for n, chain in enumerate(said, 1) for line in chain if line not in every]
+    return out, every + alone if len(sources) > 1 else said[0]
+
+
 def cut_off(it: Item, title: str, warning: str) -> Check:
     """The check that a track (`title`, as it's called now) may be cut off."""
     return Check(check_id("cut_off", it.id), f"“{title}”: {warning}.", "cut_off", it.id)
 
 
 def mark_time(t: float) -> str:
-    """A time in the recording to a hundredth, as Review's Pos shows it: 7:29.20."""
+    """A time on the timeline to a hundredth, as Review's Pos shows it: 7:29.20."""
     m, s = divmod(max(round(t, 2), 0.0), 60)
     return f"{int(m)}:{s:05.2f}"
 

@@ -73,14 +73,10 @@ def add(app: FastAPI, shared: Shared) -> None:
             saved.append(dest.name)
         return {"saved": saved, "already": already}
 
-    @app.post("/api/inbox/local")
-    def rip_where_it_is(body: schemas.LocalRecording) -> schemas.Job:
-        """A rip of a recording on this Mac, read where it is: not copied, and never put in the Trash with the rip
-        (`ours` false). Only in the Mac app (and `--fake-host`), which hands over the path of a file chosen in its
-        panel or dropped on it. The release info and what it makes, if given, as `new_job`'s. With `open_its_rip`, a file that's a rip
-        already answers with that rip."""
+    def on_this_mac(path: str) -> Path:
+        """A recording by its whole path, which only the Mac app hands over: it's there, and can be read."""
         native_only()
-        recording = Path(body.path).expanduser()
+        recording = Path(path).expanduser()
         if not recording.is_absolute():
             raise LeadertapeError("A recording's whole path is needed.")
         if Path(recording.name).suffix.lower() not in inputs.AUDIO_EXTS:
@@ -92,6 +88,27 @@ def add(app: FastAPI, shared: Shared) -> None:
             audio.probe(recording)
         except Exception as e:  # noqa: BLE001
             raise LeadertapeError(f"“{recording.name}” can't be read as a recording.") from e
+        return recording
+
+    @app.post("/api/jobs/{job_id}/recordings")
+    def add_recording(job_id: str, body: schemas.AddedRecording) -> schemas.Job:
+        """The next side of a rip: a recording added after those it has, to be ID'd with them. By its name in the Recordings
+        folder (as `upload` gives it), or, in the Mac app, any on this Mac by its whole path, read where it is."""
+        shared.job_or_404(job_id)
+        if Path(body.recording).expanduser().is_absolute():
+            return out(jobs.add_recording(job_id, on_this_mac(body.recording)))
+        recording = recordings_folder.path / recording_name(body.recording)
+        job = jobs.add_recording(job_id, recording, ours=recording in uploaded or jobs.wrote(recording))
+        uploaded.discard(recording)
+        return out(job)
+
+    @app.post("/api/inbox/local")
+    def rip_where_it_is(body: schemas.LocalRecording) -> schemas.Job:
+        """A rip of a recording on this Mac, read where it is: not copied, and never put in the Trash with the rip
+        (`ours` false). Only in the Mac app (and `--fake-host`), which hands over the path of a file chosen in its
+        panel or dropped on it. The release info and what it makes, if given, as `new_job`'s. With `open_its_rip`, a file that's a rip
+        already answers with that rip."""
+        recording = on_this_mac(body.path)
         if rip := next((j for j in jobs.list() if jobs.uses(j, recording)), None):
             if body.open_its_rip:
                 return out(rip)
@@ -232,7 +249,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         settings = dataclasses.replace(rip_settings(body), start=body.start or "0")
         # Leadertape's own if it wrote it: an upload's copy, or a recording another of its rips has. Not one that was
         # in the folder already, put there by hand: that's the person's.
-        ours = recording in uploaded or any(j.ours and jobs.uses(j, recording) for j in jobs.list())
+        ours = recording in uploaded or jobs.wrote(recording)
         job = jobs.create(recording, settings, body.tracklist_text, ours=ours)
         uploaded.discard(recording)           # its rip says so now
         return out(job)

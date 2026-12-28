@@ -13,6 +13,8 @@ import contextlib
 import fcntl
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from .. import LeadertapeError, events
@@ -71,6 +73,23 @@ def as_flac(take: Path, name: str) -> Path:
         with contextlib.suppress(OSError):
             half.unlink(missing_ok=True)
         raise CantKeep(NOT_MADE) from e
+
+
+def first_part(take: Path, whole: Path, until: float) -> None:
+    """The finished WAV `take` cut short at `until` (s), and all of it as it was kept as `whole`. It takes no room on a Mac's
+    own disk, where a copy shares what it's a copy of."""
+    part = take.with_name(f"{take.name}{SAVING}")
+    part.unlink(missing_ok=True)
+    try:
+        if sys.platform != "darwin" or subprocess.run(["/bin/cp", "-cf", str(take), str(part)], capture_output=True).returncode:
+            shutil.copyfile(take, part)
+        channels, rate, frames = wavfile.repair(part)
+        os.truncate(part, wavfile.HEADER + min(frames, round(until * rate)) * channels * wavfile.BITS // 8)
+        wavfile.repair(part)
+        take.replace(whole)
+        part.replace(take)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def on_the_disk(path: Path) -> None:

@@ -45,11 +45,12 @@ export function RipBar({ job, fact, reviewing = false }: { job: Job; fact?: Reac
   );
 }
 
-/** The stage the rip is at before its tracks are found. `onChanged`: the rip's status is about to change (a
+/** The stage the rip is at before its tracks are found. `onRecordNext`: a side is to be recorded again (RecordingStage).
+ * `onChanged`: the rip's status is about to change (a
  * take starting, ID tracks, Start again), so follow it. `onJob`: the rip as it is once its release info is kept
  * (its chip changes). `notice`: what happened to ID'ing that didn't finish, shown under the recording. */
-export function BeforeTracks({ job, onChanged, onJob, notice }: {
-  job: Job; onChanged: () => void; onJob?: (job: Job) => void; notice?: ReactNode;
+export function BeforeTracks({ job, onChanged, onJob, onRecordNext, notice }: {
+  job: Job; onChanged: () => void; onJob?: (job: Job) => void; onRecordNext?: () => void; notice?: ReactNode;
 }) {
   // A release picked is checked against the recording, once it's in: its stream is followed again for the answer.
   const tracklist = useRipTracklist(job.id, (j) => { onJob?.(j); if (j.fit?.state === "checking") onChanged(); });
@@ -74,7 +75,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
   if (job.status === "recording") {
     return (
       <div>
-        <RecordingStage rip={job} tracklist={tracklist} />
+        <RecordingStage rip={job} tracklist={tracklist} onRecordNext={onRecordNext} />
       </div>
     );
   }
@@ -96,7 +97,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
     : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
     : misfit && job.fit ? misfitHint(job.fit) : null;
   // What's needed first; otherwise, for a recording to check, what Start again does.
-  const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);
+  const hint = why ?? (job.take_problem && job.recorded_here && job.recordings.length === 1 ? "The recording goes to the Trash; the rip stays, to record again." : null);
 
   async function act(name: string, fn: () => Promise<unknown>, after = onChanged) {
     setBusy(name);
@@ -133,7 +134,8 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
       {confirmDelete.element}
       <ActionBar
         left={<>
-          {job.recorded_here && (
+          {/* (With several, one's taken out on its own row, and another recorded.) */}
+          {job.recorded_here && job.recordings.length === 1 && (
             <Button variant="away" onClick={again} busy={busy === "again"} disabled={busy !== null}
               {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}>
               Start again

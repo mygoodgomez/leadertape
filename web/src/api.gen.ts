@@ -15,7 +15,6 @@ export type OutputLevel = "peak" | "as-recorded";
 export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
 export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up";
 export type AdviceLevel = "restart" | "fix" | "info";
-export type Fix = "silent" | "balance" | "polarity" | "hum";
 export type KeepAs = "flac" | "wav";
 export type CheckKind = "speed" | "split" | "cut_off" | "overlap" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
@@ -33,6 +32,11 @@ export interface Activity {
   progress: number | null;
   quit: QuitQuestion | null;
   left_alone: string[];
+}
+
+/** A recording to add to a rip, its next side: a name in the Recordings folder, or, in the Mac app, a whole path. */
+export interface AddedRecording {
+  recording: string;
 }
 
 export interface AlbumAsked {
@@ -192,7 +196,7 @@ export interface FitCheck {
 
 /** A fault of the setup that was found and can be fixed in the files, on every track: its name, as its switch says it ("Left channel +1.8 dB"), and whether it's on. It's off until it's asked for. */
 export interface FixSettings {
-  kind: "silent" | "balance" | "polarity" | "hum";
+  kind: string;
   name: string;
   on: boolean;
 }
@@ -242,6 +246,9 @@ export interface Job {
   id: string;
   created: string;
   recording: string | null;
+  recordings: JobRecording[];
+  recordings_changed: boolean;
+  next_side: boolean;
   screenshot: string | null;
   tracklist: string | null;
   settings: JobSettings;
@@ -275,6 +282,17 @@ export interface Job {
   fit: FitCheck | null;
   again: IdAgain | null;
   version: number;
+}
+
+/** One of a rip's recordings, in their order. */
+export interface JobRecording {
+  path: string;
+  name: string;
+  length: number | null;
+  sample_rate: number | null;
+  sides: number;
+  ours: boolean;
+  missing: boolean;
 }
 
 /** What the page asked for when starting a rip. */
@@ -433,6 +451,7 @@ export interface PickedLink {
 /** What the page shows about a rip's plan (and, after rendering, the results). */
 export interface Plan {
   recording: string;
+  recordings: PlanRecording[];
   duration: number;
   sample_rate: number;
   start: number;
@@ -466,7 +485,7 @@ export interface PlanCheck {
   at: number | null;
   release: string | null;
   about: string;
-  fix: "silent" | "balance" | "polarity" | "hum" | null;
+  fix: string | null;
 }
 
 export interface PlanEdit {
@@ -518,6 +537,14 @@ export interface PlanOneFile {
   file: string | null;
   size: number;
   lufs: number | null;
+}
+
+/** One of the recordings the tracks were ID'd on, in order. */
+export interface PlanRecording {
+  name: string;
+  at: number;
+  length: number;
+  checksum: string;
 }
 
 export interface PlanRelease {
@@ -675,6 +702,7 @@ export interface RecordResult {
   seconds: number;
   reason: "end" | "disk" | "input_lost" | "slept" | "rate_changed" | null;
   problem: string | null;
+  next_side: boolean;
 }
 
 /** The take as it is, first on the event stream (/api/record/events, as `snapshot`). */
@@ -764,12 +792,17 @@ export interface RecordWave {
   frames: number;
 }
 
-/** A rip's recording, once it's in. */
+/** One of a rip's recordings, once it's in. */
 export interface RecordingInfo {
   duration: number;
   sample_rate: number;
   bits: number | null;
   channels: number;
+}
+
+/** A rip's recordings (their `path`s) in the order they're to be; one that's left out is taken out of it. */
+export interface RecordingsOrder {
+  recordings: string[];
 }
 
 /** What's on a release, read by its link: how much, and the release itself, as a search finds it. */
@@ -936,6 +969,11 @@ export interface SettingsPlaces {
   microphone: SettingsPlace;
   files_and_folders: SettingsPlace;
   notifications: SettingsPlace;
+}
+
+/** The side that's playing, to be recorded again: when the needle was first dropped on it (RecordDrop.at). */
+export interface SideAgain {
+  at: number;
 }
 
 /** Correcting the turntable's speed (speed.py): whether it's on, and what it corrects by, as the switch says it ("+0.42%": the turntable ran that much fast; per side, when the sides disagree). When it can't be turned on (no locked groove, a speed that was right, or the wrong speed altogether), `by` is null and `why`, `said` and `fine` are as Wow's. */

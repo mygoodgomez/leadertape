@@ -36,6 +36,7 @@ class Unreadable(LeadertapeError):
 # What can go wrong reading a saved rip or plan that isn't one (not migrate.OtherVersion: that's said otherwise).
 NOT_ONE = (ValueError, TypeError, AttributeError, KeyError, IndexError, LeadertapeError)
 # In job.json: the (first) recording's path, a JSON string; in one from before version 8, the recording's.
+RECORDINGS = re.compile(r'"recordings":\s*(?=\[)')          # (all of them, if the list's whole)
 RECORDING_LINE = re.compile(r'(?:"recordings":\s*\[\s*\{\s*"path"|"recording"):\s*("(?:[^"\\]|\\.)*")')
 
 
@@ -51,6 +52,20 @@ def recording_of(folder: Path) -> Path | None:
             path = d["measured"]["recordings"][0]["path"] if "measured" in d else d["recording"]
             return Path(path) if path else None
     return None
+
+
+def recordings_of(folder: Path) -> list[Path]:
+    """All the recordings of such a rip, to leave them where they are: from as much of its job.json, or else its plan, as
+    names them all. None, if that can't be told."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        text = (folder / "job.json").read_text(errors="replace")
+        if m := RECORDINGS.search(text):
+            return [Path(r["path"]) for r in json.JSONDecoder().raw_decode(text, m.end())[0]]
+        if one := recording_of(folder):
+            return [one]
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        return [Path(r["path"]) for r in json.loads((folder / "plan.json").read_text())["measured"]["recordings"]]
+    return []
 
 
 def unreadable_rip(folder: Path, this: bool = False) -> str:

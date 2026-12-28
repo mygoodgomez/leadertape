@@ -8,6 +8,7 @@ import { clock } from "./format";
 import { host } from "./host";
 import { URL_RE, foundTracks, idingLine, keepsGoing, landed, queueWords, steps, type StepState } from "./progress";
 import { RecordingBox } from "./RecordingBox";
+import type { RecordingActions } from "./Recordings";
 import { Button, Callout, cx, help, Icon, Spinner } from "./ui";
 
 // --- waiting ----------------------------------------------------------------------------------------
@@ -70,14 +71,14 @@ function useLanding(foundAt: number | null): number {
   return step / LANDING_STEPS;
 }
 
-/** A rip's recording before its tracks are ID'd, and while they are. Then its waveform is as tall as it can be read,
+/** A rip's recording before its tracks are ID'd (with what changes its `recordings`), and while they are. Then its waveform is as tall as it can be read,
  * with a line crossing it while the tracks are looked for and a flag for each once they're found; and under it, what's
  * being done, in one line. The steps are folded away, every time. */
-export function IDing({ job, events }: { job: Job; events: ProgressEvent[] }) {
+export function IDing({ job, events, recordings }: { job: Job; events: ProgressEvent[]; recordings?: RecordingActions }) {
   const found = useMemo(() => foundTracks(events), [events]);
   const along = useLanding(found?.at ?? null);
   const [open, setOpen] = useState(false);
-  if (job.status !== "analysing") return <RecordingBox job={job} />;
+  if (job.status !== "analysing") return <RecordingBox job={job} actions={recordings} />;
   const down = found ? landed(found.tracks, along, job.length ?? 0) : 0;
   return (
     <RecordingBox job={job} working={{

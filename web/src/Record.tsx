@@ -43,12 +43,13 @@ function useInputChoice() {
 }
 
 /** The box to record from: the interface, its inputs and rate (a change is kept in Settings at once), the live meter
- * (see listening.ts), and "Record", with what to do beside it. `job`: the rip that's waiting for this recording; without
+ * (see listening.ts), and "Record", with what to do beside it. `job`: the rip this recording is for, its first or its next
+ * side (`onCancel`: which it can do without); without
  * one, Record starts a new rip, which is given the release info typed on the page (`tracklistText`, unless it can't be
  * read: `tracklistProblem`) and what it will make (`makes`: what isn't as Settings says). Record waits while a rip's
  * files are made (the two never run at once), or another rip records. */
-export function RecordBox({ title, job = null, tracklistText = null, tracklistProblem = null, makes = {}, onRecording, className }: {
-  title: string; job?: string | null; tracklistText?: string | null; tracklistProblem?: string | null; makes?: RipChoices;
+export function RecordBox({ title, job = null, tracklistText = null, tracklistProblem = null, makes = {}, onRecording, onCancel, className }: {
+  title: string; job?: string | null; onCancel?: () => void; tracklistText?: string | null; tracklistProblem?: string | null; makes?: RipChoices;
   onRecording: (job: string) => void; className?: string;
 }) {
   const { status, meters, setStatus, resetClips } = useTake();
@@ -143,6 +144,7 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
             {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
               : waitFor ?? "Press “Record”, then drop the needle."}
           </p>
+          {onCancel && <Button variant="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>}
           <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
             <Button variant="record" onClick={record} busy={busy}
               disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>

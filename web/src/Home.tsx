@@ -5,9 +5,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AppSettings } from "./api";
 import { fileName, pathText } from "./format";
+import { AUDIO, bySide } from "./joined";
 import { host } from "./host";
 import { go } from "./nav";
 import { RecordBox } from "./Record";
+import { recordingPath } from "./Recordings";
 import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
 import { carryPick, usePick } from "./ReleaseSearch";
 import { Button, Callout, help, Icon, Section, Spinner } from "./ui";
@@ -15,7 +17,6 @@ import { notReleased } from "./unreleased";
 import { WillMake } from "./WillMake";
 import { choices, type Chosen, type RipChoices } from "./choices";
 
-const AUDIO = /\.(aiff?|wav|flac|mp3)$/i;
 const ACCEPT = ".aif,.aiff,.wav,.flac,.mp3,.txt";
 
 export function NewRipPage() {
@@ -27,6 +28,7 @@ export function NewRipPage() {
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sides, setSides] = useState<{ files: File[]; paths: string[] | null } | null>(null);     // several, dropped together
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -43,13 +45,16 @@ export function NewRipPage() {
   /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
   const ripOf = (name: string) => startRip((given) => api.start({ recording: name, ...given }));
 
+  /** Whether the release info in the box can't be read, which is said. */
+  function cantRead(): boolean {
+    if (tracklistProblem) setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
+    return !!tracklistProblem;
+  }
+
   /** A rip made by `make`, given what it will make and the release info in the box (if there's any, and it can be read);
    * then on to it. */
   async function startRip(make: (given: RipChoices & { tracklist_text?: string }) => Promise<{ id: string }>) {
-    if (tracklistProblem) {
-      setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
-      return;
-    }
+    if (cantRead()) return;
     try {
       const job = await make({ ...makes, ...(text.trim() && !search && { tracklist_text: text }) });
       on(job.id);
@@ -64,10 +69,11 @@ export function NewRipPage() {
   async function add(files: File[]) {
     setError(null);
     setNotice(null);
+    setSides(null);
     const texts = files.filter((f) => /\.txt$/i.test(f.name));
     const audio = files.filter((f) => AUDIO.test(f.name));
     if (texts.length) setText(await texts[0].text());
-    if (audio.length > 1) return setError("Drop one recording at a time: each is a rip of its own.");
+    if (audio.length > 1) return setSides({ files: bySide(audio), paths: await host.dropped() });
     if (!audio.length) {
       if (!texts.length && files.length) setError(`“${files[0].name}” isn't a recording Leadertape can use (WAV, AIFF, FLAC or MP3).`);
       return;
@@ -87,6 +93,32 @@ export function NewRipPage() {
     } catch (e) {
       setError(problem(e));
       setUpload(null);
+    }
+  }
+
+  /** The files dropped together, one rip of them all, in order: its tracks are ID'd once they're all in it. */
+  async function ripOfSides({ files, paths }: NonNullable<typeof sides>) {
+    if (cantRead()) return;
+    setError(null);
+    setUpload(0);
+    try {
+      const at: string[] = [];
+      for (const [i, file] of files.entries()) {
+        const path = paths?.find((p) => fileName(p) === file.name);
+        at.push(path ?? await recordingPath(file, (f) => setUpload((i + f) / files.length)));
+      }
+      const job = host.native ? await api.ripWhereItIs({ path: at[0], ...makes }) : await api.start({ recording: at[0], ...makes });
+      for (const path of at.slice(1)) await api.addRecording(job.id, path);
+      if (text.trim() && !search) {
+        await api.setTracklist(job.id, text);
+        await api.find(job.id);
+      }
+      on(job.id);
+    } catch (e) {
+      setError(problem(e));
+    } finally {
+      setUpload(null);
+      setSides(null);
     }
   }
 
@@ -143,6 +175,14 @@ export function NewRipPage() {
         </div>
       )}
 
+      {/* (Over both boxes: there's no room for it in the one it's about.) */}
+      {sides && (
+        <div className="mb-5">
+          <Callout title="Drop one recording at a time: each is a rip of its own." onDismiss={() => setSides(null)}
+            actions={<Button busy={upload !== null} onClick={() => ripOfSides(sides)}
+              {...help(`One rip, of ${sides.files.map((f) => `“${f.name}”`).join(", then ")}`)}>These are sides of one record</Button>} />
+        </div>
+      )}
       <div className="grid grid-cols-[minmax(0,1.75fr)_auto_minmax(0,1fr)] [&>section]:mt-0">
         <RecordBox title="Record it now" tracklistText={given ? text : null} tracklistProblem={tracklistProblem} makes={makes} onRecording={on} />
         <span className="w-8 self-center text-center text-xs text-mute">or</span>

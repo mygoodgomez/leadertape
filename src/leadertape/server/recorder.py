@@ -59,6 +59,7 @@ LAST_WORDS_S = 5.0         # (s) the most Leadertape, stopping, waits to have he
 STATES = {"waiting": "Waiting for the needle", "lead_in": "Lead-in", "playing": "Playing", "between": "Between tracks",
           "run_out": "Run-out", "needle_up": "Needle up"}
 FRAME_S = 0.05             # (s) a meter's frame (capture/live.py's METER_S)
+LIFTED_S = 0.5             # (s) before the needle's dropped on a side that's recorded again, what's kept of the take ends
 
 
 def khz(rate: int | None) -> str:
@@ -332,11 +333,20 @@ class Recorder:
         """Start again: the take is thrown away."""
         return self._end("discard", ("checking", "recording", "starting"))
 
-    def _end(self, cmd: str, phases: tuple[str, ...]) -> dict:
+    def side_again(self, at: float) -> dict:
+        """Start side B again: the take is kept up to where the needle was dropped on the side that's playing (`at`: one of its
+        `drops`, s), and the whole of it goes to the Trash. Its rip waits for that side to be recorded again."""
+        with self.lock:
+            before = next((a for a, b in zip(self.drops, self.drops[1:]) if b["at"] == at), None)
+            if self.mode != "record" or self.phase != "recording" or before is None:
+                raise LeadertapeError("There's no side before this one in the recording: start it all again.")
+            return self._end("side_again", ("recording",), until=round(max(at - LIFTED_S, before["until"] or 0.0), 3))
+
+    def _end(self, cmd: str, phases: tuple[str, ...], **more) -> dict:
         with self.lock:
             if self.phase in phases:
                 self.phase = "stopping"
-                self._command(cmd)
+                self._command(cmd, **more)
                 self._monitor_sync()
                 self._event("status", self.status())
                 # A daemon, as the lease's: otherwise Leadertape, stopping, would wait the whole STOP_S for it after
@@ -530,6 +540,8 @@ class Recorder:
         t = msg.get("t")
         if t == "discarded" and msg.get("partial"):
             self._trash_take(Path(msg["partial"]), msg["name"])
+        elif t == "done" and msg.get("whole"):
+            self._trash_take(Path(msg["whole"]), Path(msg["whole"]).name)
         notice = None
         with self.lock:
             if t == "ready":
@@ -588,7 +600,7 @@ class Recorder:
         """A take thrown away: to the Trash under its own name, so Put Back gives a recording in the folder it was in."""
         if not partial.exists():
             return
-        dest = free_name(partial.parent, name)
+        dest = partial if partial.name == name else free_name(partial.parent, name)
         partial.replace(dest)
         try:
             inputs.trash(dest)
@@ -622,10 +634,12 @@ class Recorder:
         else:
             problem = self._problem(msg)
             self.file = msg["file"]
+            more = bool(msg.get("whole"))              # (the sides before one that's to be recorded again)
+            drops = [d for d in self.drops if d["at"] < seconds] if more else self.drops
             self._to_rip(lambda: self.jobs.take_done(self.job, self.folder / msg["file"], seconds, problem, msg.get("note"),
-                                                     self.drops))
+                                                     drops, more))
             self.result = {"file": msg["file"], "job": self.job, "seconds": seconds, "reason": msg.get("reason"),
-                           "problem": problem}
+                           "problem": problem, "next_side": more}
         self.seconds = msg.get("seconds", self.seconds)
         self.phase = "idle"
         self._monitor_sync()

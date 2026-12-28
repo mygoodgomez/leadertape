@@ -38,6 +38,15 @@ export function willDo(kept: Kept, info: string): string {
   return `will ${does}.${words && ` It will keep ${words}.`}`;
 }
 
+/** And what it will do with the recordings the rip has now, after "ID tracks": "will fit the release across the 2 recordings, in
+ * order. It will keep …". */
+export function willFit(kept: Kept, recordings: number, info: string | null): string {
+  const on = recordings > 1 ? `the ${recordings} recordings` : "the recording";
+  const does = notReleased(info ?? "") ? `look for the tracks on ${on}` : recordings > 1 ? `fit the release across ${on}` : `fit the release to ${on}`;
+  const words = keptWords(kept);
+  return `will ${does}${recordings > 1 ? ", in order" : ""}.${words && ` It will keep ${words}.`}`;
+}
+
 /** Why ID tracks can't start again, or null when it can; "" while there's nothing to say of it yet: nothing's picked, or
  * what is, is still being read or checked against the recording. */
 export function whyNotAgain(job: Pick<Job, "missing" | "not_allowed">, fit: Pick<FitCheck, "state" | "speed"> | null, ready: boolean): string | null {

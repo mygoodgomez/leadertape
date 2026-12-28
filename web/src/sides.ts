@@ -62,6 +62,14 @@ export function sideNow(drops: RecordDrop[], sides: Side[] | null): { side: numb
   return { side, on, heard: heard() };
 }
 
+/** The side being played, with those `before` this recording counted in: number `n` of the record's (0: the first), and the one
+ * after it. */
+export function playing(drops: RecordDrop[], sides: Side[] | null, before = 0) {
+  const { side, on, heard } = sideNow(drops, sides && sides.slice(before));
+  const n = before + side;
+  return { n, side: sides?.[n], next: sides?.[n + 1], on, heard, here: side };
+}
+
 /** How far into the side it is (s), from the music's start: the release's lengths added up, moved to the track start
  * nearest each gap heard, when one's near. A needle put back is taken to be at the start of the track it was lifted from.
  * Null before any music, and when the release doesn't say how long the side's tracks are. */
@@ -108,10 +116,10 @@ const letter = (n: number) => String.fromCharCode(65 + (n % 26));
 const label = (t: SideTrack) => `${t.position} ${t.title}`;
 const left = (s: number) => (s < 45 ? "less than a minute" : `about ${Math.round(s / 60)} min`);
 
-export function said({ state, seconds: now, drops, locked }: Heard, known: Sides): Said {
+/** `before`: how many of the record's sides are recorded already, on recordings before this one. */
+export function said({ state, seconds: now, drops, locked }: Heard, known: Sides, before = 0): Said {
   const sides = typeof known === "string" ? null : known;
-  const { side: n, on, heard } = sideNow(drops, sides);
-  const side = sides?.[n], next = sides?.[n + 1];
+  const { side, next, n, on, heard } = playing(drops, sides, before);
   const name = side?.name ?? (sides || n ? letter(n) : "");          // (one side alone could be any: its files aren't called A1 either)
   const ending = `${name ? `Side ${name}` : "The side"} has ended`;
   const last = !!sides && n >= sides.length - 1;

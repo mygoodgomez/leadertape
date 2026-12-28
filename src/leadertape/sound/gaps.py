@@ -34,10 +34,12 @@ SAME_S = 6.0        # (s) a time given by hand is about the gap this near it
 @dataclass
 class Lift:
     """The needle was lifted, and dropped again: where the music stopped, and where it started again (s, analysed
-    audio), and whether what's after it is another side (needle.py)."""
+    audio), and whether what's after it is another side (needle.py); or whether it's in another recording (`apart`), so
+    it's a track change whatever else is."""
     stopped: float
     started: float
     turned: bool
+    apart: bool = False
 
 
 @dataclass
@@ -105,6 +107,7 @@ def find(db: np.ndarray, stretches: list[Stretch], lifts: list[Lift], count: int
     clearest = lambda some: sorted(some, key=lambda g: (g.lift is None or not g.lift.turned, g.level))      # noqa: E731
     ranked = [*clearest(told), *clearest(turned),
               *sorted([*split, *spots], key=lambda g: (not g.clear, not g.marked, g.level))]
+    ranked.sort(key=lambda g: g.lift is None or not g.lift.apart)
     if len(ranked) < count - 1:
         n = len(ranked) + 1
         raise LeadertapeError(f"There aren't {count} tracks to be found: the recording is only quiet enough between "
