@@ -201,7 +201,8 @@ def plays_on(page, where: str) -> None:
     assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
 
 
-@pytest.mark.looks("player.ts", "playhead.ts", "RecordingBox.tsx", "Review.tsx", "ReviewTracks.tsx", "Waveform.tsx")
+@pytest.mark.looks("player.ts", "playhead.ts", "RecordingBox.tsx", "Review.tsx", "ReviewTracks.tsx", "Waveform.tsx",
+                   "wave.ts")
 def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
     """A click in a waveform plays from there, and it plays on: the playhead doesn't stop a moment after it starts and
     then carry on, in the Recording box nor in the review's zoomed view. (In WebKit, the engine of the Mac app's window,

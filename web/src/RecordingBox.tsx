@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type FoundTrack, type Job, type Peaks, type RecordingInfo } from "./api";
+import { setup, useWidth } from "./canvas";
+import { duration } from "./format";
 import { MeterBars, useMeter } from "./Meter";
 import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
-import { Icon, Section, Spinner, cx, duration, help } from "./ui";
-import { drawWave, setup, useWidth } from "./Waveform";
+import { cx, help, Icon, Section, Spinner } from "./ui";
+import { drawWave } from "./wave";
 
 const STRETCH = 30;          // (s) the recording is played a stretch at a time, one after another
 const AHEAD = 10;            // (s) before a stretch ends, the next is asked for, so it's ready

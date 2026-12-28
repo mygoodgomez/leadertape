@@ -3,7 +3,9 @@
 
 import type { AppSettings } from "./api";
 import { choose, cleanups, formats, volumes, willMake, type Chosen } from "./choices";
-import { cx, help, pathText, Select } from "./ui";
+import { pathText } from "./format";
+import { Select } from "./Select";
+import { cx, help } from "./ui";
 
 export function WillMake({ settings, chosen, onChoose }: {
   settings: AppSettings; chosen: Chosen; onChoose: (chosen: Chosen) => void;

@@ -1,7 +1,7 @@
 // What a rip is called: in the sidebar, in the bar across its pages, in a list and in a question.
 
 import type { Job } from "./api";
-import { when } from "./ui";
+import { when } from "./format";
 
 /** A rip's name: "Artist – Album" once known, else when it was recorded: "Today, 6:40 PM". (A recording brought in
  * says when it was made; a take made here, when its rip was started.) As `rip_name` in the server's notices.py. */

@@ -4,7 +4,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { api, problem, type AppSettings, type InputDevice } from "./api";
-import { num } from "./ui";
+import { num } from "./format";
 
 interface Known { devices: InputDevice[] | null; why: string | null }
 

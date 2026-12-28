@@ -12,7 +12,8 @@ from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, 
                  made, made_seen, resize, serve, shoot, tail_at, until)
 
 
-@pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "Shell.tsx")
+@pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "RecordParts.tsx",
+                   "Shell.tsx")
 def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     """The pointing hand over whatever a click acts on, whatever kind it is; "not allowed" over a disabled button. And
     only what's drawn answers a click: a bracketed button, [ like this ], on its brackets and what's between them, not
@@ -260,7 +261,7 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     expect(report).to_be_hidden()
 
 
-@pytest.mark.looks("Record.tsx", "Settings.tsx")
+@pytest.mark.looks("Record.tsx", "RecordParts.tsx", "Settings.tsx")
 def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     """What was the browser's tooltip is a help balloon everywhere, not only a label's. A button's comes up later
     than a label's, so moving to a button to press it doesn't bring one up on the way; just after one has gone the
@@ -313,7 +314,7 @@ def test_every_explanation_is_a_help_balloon_in_the_browser(server, page):
     assert 290 <= page.evaluate("() => window.balloonTimes.opened - window.balloonTimes.entered") < 890
 
 
-@pytest.mark.looks("Record.tsx")
+@pytest.mark.looks("Record.tsx", "RecordParts.tsx")
 def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page):
     """On something wide, a balloon's tail points where the pointer is, not at its start, and a button in a line
     of advice brings up no balloon of the line's: the advice explains itself, the buttons are only buttons."""

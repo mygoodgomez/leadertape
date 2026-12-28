@@ -2,7 +2,7 @@
 // its track's row), and what it says there.
 
 import type { CheckKind, Plan, PlanCheck, PlanRelease, PlanTrack } from "./api";
-import type { Edge } from "./Waveform";
+import type { Edge } from "./edges";
 
 /** Where each thing to check goes. One about a track is on its row; one about a release, on its heading; anything else
  * is about the whole recording, and goes above it. */

@@ -4,11 +4,11 @@
 
 import { useEffect, useState } from "react";
 import { api, problem, type Format, type OutputSettings, type Plan } from "./api";
+import { pathText } from "./format";
 import { FORMAT_NAMES, outputText, sameOutput } from "./makes";
 import { Names } from "./NameFields";
-import {
-  BRACKETED, Brackets, cx, help, Icon, pathText, Row, Segmented, Select, Switch, Tip,
-} from "./ui";
+import { Select } from "./Select";
+import { BRACKETED, Brackets, cx, help, Icon, Row, Segmented, Switch, Tip } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -18,10 +18,6 @@ const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }
   { value: "alac", label: FORMAT_NAMES.alac, lossless: true, hint: "Apple Lossless (.m4a): lossless that Music.app and iPhones play." },
   { value: "mp3", label: FORMAT_NAMES.mp3, lossless: false, hint: "Plays everywhere. At most 48 kHz." },
 ];
-/** A format's name for people: "AIFF". */
-export function formatName(format: Format) {
-  return FORMAT_NAMES[format];
-}
 
 /** A rip's output, at the foot of its review's inspector, level with the action bar: one line that says what's made, with
  * a small square when that isn't what new rips get. Pressed, its fields come up over the cleanup, and Escape or another

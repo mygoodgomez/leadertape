@@ -3,8 +3,10 @@
 // to the whole rip: the cleanup, the EQ and the output. All editable before (and after) the files are made. Every
 // change is saved straight away and can be undone with ⌘Z.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
+import { clock, duration, fileName } from "./format";
+import type { PlanEditor } from "./planEdits";
 import { RecordingChecks, destination } from "./ReviewChecks";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
 import { asItWas, cleanupNow, differs, fixing } from "./levels";
@@ -12,7 +14,9 @@ import { CloseUps, useCloseUpsOpen } from "./CloseUps";
 import { EqPanel } from "./Eq";
 import { edgeOf, placeChecks, toCheckText } from "./checks";
 import { extraMarks } from "./clicks";
-import { edgeAt, endingView, hearing, step } from "./edges";
+import {
+  edgeAt, edgeRange, endingView, hearing, pushed, step, type Edge, type EdgeAt, type EdgeRef, type View,
+} from "./edges";
 import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
@@ -21,74 +25,16 @@ import { OutputFoot } from "./Output";
 import { player, usePlayer } from "./player";
 import { usePlayhead } from "./playhead";
 import { Notes, TrackList, type TrackActions } from "./ReviewTracks";
-import { countsText } from "./tracks";
+import { countsText, releaseEnd, trackNumber, wellOff } from "./tracks";
 import {
-  BRACKETED, Brackets, Button, cx, duration, fileName, help, Icon, Segmented, showAndFlash, Spinner, Tag, TitleBar, Warn,
+  BRACKETED, Brackets, Button, cx, help, Icon, Segmented, showAndFlash, Spinner, Tag, TitleBar, Warn,
 } from "./ui";
-import {
-  Waveform, clock, edgeRange, pushed, trackNumber, type Edge, type EdgeAt, type EdgeRef, type HandMark, type View,
-} from "./Waveform";
+import { Waveform, type HandMark } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
-const SAVING_AFTER_MS = 400;   // a save quicker than this isn't announced, so the title bar doesn't blink
 // C while playing looks for the click just heard from this long before it was heard to this long after (a person
 // presses some 0.2 to 0.3 s after hearing a click); C while stopped, this far either side of the playhead.
 const HEARD = [0.6, 0.1] as const, AT_PLAYHEAD = 0.05;
-
-/** Saving edits to the plan, with ⌘Z to undo them. The rip page holds it, so the header's release fields
- * share the undo history with the rest. */
-export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const history = useRef<PlanEdit[]>([]);
-
-  // The saves and undos still on their way. ⌘Z waits for them: an edit can be undone only once its save
-  // has answered, so pressed any sooner it would do nothing, or undo the edit before.
-  const busy = useRef<Promise<unknown>>(Promise.resolve());
-
-  const send = useCallback(async (body: PlanEdit, undo?: PlanEdit) => {
-    const slow = setTimeout(() => setSaving(true), SAVING_AFTER_MS);
-    setError(null);
-    try {
-      onPlan(await api.edit(jobId, body));
-      if (undo) history.current.push(undo);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      clearTimeout(slow);
-      setSaving(false);
-    }
-  }, [jobId, onPlan]);
-
-  const edit = useCallback((body: PlanEdit, undo?: PlanEdit) => {
-    const sent = send(body, undo);
-    busy.current = Promise.all([busy.current, sent]);
-    return sent;
-  }, [send]);
-
-  /** Undo the last edit, once everything before this has been saved (so two ⌘Zs undo two edits, in order). */
-  const undo = useCallback(() => {
-    const done = busy.current.then(async () => {
-      const last = history.current.pop();
-      if (last) await send(last);   // with no inverse, so undoing doesn't add to the history
-    });
-    busy.current = done;
-    return done;
-  }, [send]);
-
-  /** Change a release's tags, through its first track. */
-  const saveTags = useCallback((i: number, tags: Record<string, string>, before: Record<string, string>) =>
-    edit({ tags: { [i]: tags } }, { tags: { [i]: before } }), [edit]);
-
-  /** Choose a release's cover: one kept with `api.keepCover` (its name), or null for the release's own. */
-  const saveCover = useCallback((release: string, cover: string | null, before: string | null) =>
-    edit({ covers: { [release]: cover } }, { covers: { [release]: before } }), [edit]);
-
-  return { edit, undo, saveTags, saveCover, saving, error, setError, canUndo: history.current.length > 0 };
-}
-export type PlanEditor = ReturnType<typeof usePlanEdits>;
 
 /** The review's action bar: Delete rip, and what's next. */
 export interface ReviewBar {
@@ -290,7 +236,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
     const t = plan.tracks[i], first = (placed.tracks[i] ?? [])[0];
     const edge = first && edgeOf(first, t);
     if (!edge) return;
-    if (first.kind === "cut_off" && off(t)) {
+    if (first.kind === "cut_off" && wellOff(t.vs_release)) {
       setSelected({ track: i, edge });
       setView(endingView(t.ends_at, releaseEnd(t)!, plan.duration));
     } else goTo({ track: i, edge });
@@ -455,7 +401,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
           {peaks && view ? (
             <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
               draft={draft} toCheck={toCheck} onView={setView} onSelect={setSelected} current={editing}
-              note={opened && off(opened) ? { t: releaseEnd(opened)!, text: `the release ends ${trackNumber(opened)} about here` } : null}
+              note={opened && wellOff(opened.vs_release) ? { t: releaseEnd(opened)!, text: `the release ends ${trackNumber(opened)} about here` } : null}
               onSeek={playFrom} marks={marks ?? undefined} handMarks={handMarks}
               onMark={(t, half) => markClick(t, [t - half, t + half], !playerState.playing)}
               onListenMark={listenTo} onRemoveMark={unmarkClick}
@@ -593,18 +539,6 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
       <span {...help("Where the playhead is in the whole recording", true)} className="grid min-w-[4.25rem] place-items-center px-1.5">{clock(t, 1)}</span>
     </div>
   );
-}
-
-const OFF_S = 6;              // a track this much longer or shorter than the release says is well off it
-
-function off(t: PlanTrack): boolean {
-  return t.vs_release !== null && Math.abs(t.vs_release) > OFF_S;
-}
-
-/** Where a track would end if it were as long as the release says (s, recording). */
-function releaseEnd(t: PlanTrack): number | null {
-  if (t.vs_release === null) return null;
-  return t.starts_at + (t.length - t.vs_release) * ((t.ends_at - t.starts_at) / t.length);     // (its speed may be corrected)
 }
 
 /** What's being waited for before a stretch plays: the cleaned and removed versions are made on the spot. */

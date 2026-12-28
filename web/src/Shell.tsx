@@ -19,15 +19,17 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { doing, refreshActivity, useActivity, useTakeSeconds, useTurning } from "./activity";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
+import { Cover } from "./Cover";
+import { duration } from "./format";
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host, useHostEvent, type TitleBarPlace } from "./host";
+import { StatusChip } from "./StatusChip";
 import { Ticker, useReducedMotion } from "./Ticker";
 import { ripLines, ripName } from "./names";
 import { go, type Route } from "./nav";
 import {
-  BRACKETED, Brackets, Cover, cx, duration, help, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Sign,
-  Spinner, StatusChip, Stripes, Warn,
+  BRACKETED, Brackets, cx, help, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Sign, Spinner, Stripes, Warn,
 } from "./ui";
 
 /** ⌃⌘S makes the sidebar full or collapses it; ⌘, opens Settings. In the Mac app its menus have those keys, and

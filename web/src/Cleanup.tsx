@@ -4,10 +4,12 @@
 
 import { useEffect, useState } from "react";
 import { api, type CleanSettings, type Fix, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
+import { clock } from "./format";
 import { LEVEL_NAMES, atLevel, cleanupNow, levelNow, levelText } from "./levels";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
-import { Icon, Group, NumberField, Segmented, Select, Spinner, Switch, Tip, cx, help } from "./ui";
-import { clock, trackNumber } from "./Waveform";
+import { Select } from "./Select";
+import { trackNumber } from "./tracks";
+import { cx, Group, help, Icon, NumberField, Segmented, Spinner, Switch, Tip } from "./ui";
 
 type Level = "off" | "gentle" | "normal" | "strong";
 const LEVELS: { value: Level; label: string }[] = [

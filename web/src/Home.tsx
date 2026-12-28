@@ -4,12 +4,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AppSettings } from "./api";
+import { fileName, pathText } from "./format";
 import { host } from "./host";
 import { go } from "./nav";
-import { RecordItNow } from "./Record";
+import { RecordBox } from "./Record";
 import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
 import { carryPick, usePick } from "./ReleaseSearch";
-import { Button, Callout, Icon, Section, Spinner, fileName, help, pathText } from "./ui";
+import { Button, Callout, help, Icon, Section, Spinner } from "./ui";
 import { WillMake } from "./WillMake";
 import { choices, type Chosen, type RipChoices } from "./choices";
 
@@ -142,7 +143,7 @@ export function NewRipPage() {
       )}
 
       <div className="grid grid-cols-[minmax(0,1.75fr)_auto_minmax(0,1fr)] [&>section]:mt-0">
-        <RecordItNow tracklistText={given ? text : null} tracklistProblem={tracklistProblem} makes={makes} onRecording={on} />
+        <RecordBox title="Record it now" tracklistText={given ? text : null} tracklistProblem={tracklistProblem} makes={makes} onRecording={on} />
         <span className="self-center px-[9px] text-xs text-mute">or</span>
         <Section title="Use a file" className="flex flex-col" bodyClassName="flex flex-1 flex-col p-5">
           {error && <div className="mb-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}

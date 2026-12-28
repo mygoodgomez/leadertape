@@ -2,9 +2,8 @@
 
 import { useRef, useState } from "react";
 import { api, problem, type PlanRelease } from "./api";
-import {
-  BRACKETED, Brackets, cx, Disc, help, Spinner, Warn,
-} from "./ui";
+import { Disc } from "./Cover";
+import { BRACKETED, Brackets, cx, help, Spinner, Warn } from "./ui";
 
 /** Choose release `release`'s cover: one kept with `api.keepCover` (its name), or null for the release's own. */
 export type OnCover = (release: string, cover: string | null, before: string | null) => void;

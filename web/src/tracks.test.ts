@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Plan, PlanTrack } from "./api";
-import { artistsDiffer, countsText, filesText } from "./tracks";
+import { artistsDiffer, countsText, filesText, releaseEnd, trackNumber, wellOff } from "./tracks";
 
 const plan = (tracks: Partial<PlanTrack>[], releases = [{ id: "A", artist: "Halden Ross" }]) =>
   ({ tracks: tracks.map((t) => ({ release: "A", artist: "Halden Ross", make: true, ...t })), releases }) as unknown as Plan;
@@ -28,4 +28,21 @@ test.each([
   [[false], 1, "MP3s", "0 MP3s"],
 ] as const)("what the button makes: %j in %d formats of %s is %s", (make, formats, word, says) => {
   expect(filesText(make.map((m) => ({ make: m })), formats, word)).toBe(says);
+});
+
+test("a track goes by its place on the record, then its number, then where it is in the recording", () => {
+  const of = (t: object) => trackNumber({ position: "", number: null, index: 2, ...t } as unknown as PlanTrack);
+  expect([of({ position: "A1", number: 1 }), of({ number: 7 }), of({})]).toEqual(["A1", 7, 3]);
+});
+
+test("a track more than six seconds longer or shorter than the release says is well off it", () => {
+  expect([6.1, -6.1, 53].every(wellOff)).toBe(true);
+  expect([0, 6, -6, null].some(wellOff)).toBe(false);          // null: the release doesn't say how long it is
+});
+
+test("where the release has a track end, which its corrected speed moves with it", () => {
+  const t = { starts_at: 100, ends_at: 200, length: 100, vs_release: 20 };
+  expect(releaseEnd(t)).toBe(180);
+  expect(releaseEnd({ ...t, length: 50, vs_release: 10 })).toBe(180);      // played at half its speed
+  expect(releaseEnd({ ...t, vs_release: null })).toBe(null);
 });

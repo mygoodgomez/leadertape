@@ -1,7 +1,25 @@
-// What the review's table of tracks says about them all: which columns it needs, how many there are, and what the
-// main button makes.
+// What the review says of its tracks: each one's number; and about them all, which columns their table needs, how many
+// there are, and what the main button makes.
 
 import type { Plan, PlanTrack } from "./api";
+
+/** As the release numbers it (A1, B2…), else its place in the recording. */
+export function trackNumber(t: PlanTrack) {
+  return t.position || t.number || t.index + 1;
+}
+
+const OFF_S = 6;              // a track this much longer or shorter than the release says is well off it (pipeline.py's OFF_S)
+
+/** Whether a track is well off the length the release gives it, by the seconds between the two (null: it gives none). */
+export function wellOff(difference: number | null): boolean {
+  return difference !== null && Math.abs(difference) > OFF_S;
+}
+
+/** Where a track would end if it were as long as the release says (s, recording); null when the release doesn't say. */
+export function releaseEnd(t: Pick<PlanTrack, "vs_release" | "starts_at" | "ends_at" | "length">): number | null {
+  if (t.vs_release === null) return null;
+  return t.starts_at + (t.length - t.vs_release) * ((t.ends_at - t.starts_at) / t.length);     // (its speed may be corrected)
+}
 
 /** Whether some track's artist isn't its release's: only then is there anything for an Artist column to say. */
 export function artistsDiffer(plan: Pick<Plan, "tracks" | "releases">): boolean {

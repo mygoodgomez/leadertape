@@ -1,4 +1,4 @@
-"""A day and a time in words, written the way the Mac's region writes them, as the page does (`when` in ui.tsx): "Today,
+"""A day and a time in words, written the way the Mac's region writes them, as the page does (`when` in format.ts): "Today,
 6:40 PM" in the United States, "Today, 18:40" in Germany. A notification names a rip by when it was recorded, and it's the
 name the page gives it, so the two have to be written the same.
 

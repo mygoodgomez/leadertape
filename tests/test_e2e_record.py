@@ -189,7 +189,9 @@ def test_record_in_the_browser(record_server, page):
     page.get_by_role("button", name="Start again").click()          # the take to the Trash; the rip stays
     expect(stages.locator("[aria-current=step]")).to_have_text("Recording")
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
-    # Waiting for its take, the rip's own Record box listens, as New rip does, with the same line under its meter.
+    # Waiting for its take, the rip has New rip's own Record box: the orange button, and it listens, with the same line
+    # under its meter.
+    expect(page.get_by_role("button", name="Record", exact=True)).to_have_css("background-color", "rgb(255, 79, 0)")
     expect(page.get_by_text("It clipped: turn the input gain down by about 11 dB")).to_be_visible(timeout=15_000)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible()
     expect(page.get_by_role("button", name="Check level")).to_have_count(0)
@@ -348,7 +350,7 @@ WHERE = """els => Promise.all(els.map(async (el) => { const [a] = el.getAnimatio
     return [a.playState, a.currentTime, getComputedStyle(el).transform]; }))"""
 
 
-@pytest.mark.looks("ReleaseCover.tsx", "Record.tsx", "Rips.tsx", "Shell.tsx")
+@pytest.mark.looks("ReleaseCover.tsx", "RecordingStage.tsx", "Rips.tsx", "Shell.tsx")
 def test_the_disc_turns_while_it_records_in_the_browser(record_server, page):
     """While a rip records, its drawn record turns, at 33⅓ rpm (a turn in 1.8 s) in twelve steps: in the sidebar
     and on Rips. Not for those who'd rather nothing moved, and not once it's stopped: then it
@@ -415,7 +417,7 @@ def test_new_rip_listens_to_the_kept_interface_by_itself_in_the_browser(record_s
     other.close()
 
 
-@pytest.mark.looks("Record.tsx", "Shell.tsx")
+@pytest.mark.looks("Record.tsx", "RecordParts.tsx", "Shell.tsx")
 def test_nothing_jumps_as_the_interfaces_are_listed_in_the_browser(record_server, page):
     """The Mac takes a moment to list its interfaces as the app opens: until then New rip's "Record it now" and the
     sidebar's Interface are as tall as they'll be with one, so nothing under or over them moves as it's found. Nor as

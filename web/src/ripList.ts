@@ -3,9 +3,9 @@
 
 import type { Job } from "./api";
 import { YOUR_TURN } from "./api";
+import { daysAgo, when } from "./format";
 import { ripName } from "./names";
 import type { RipsTab } from "./nav";
-import { daysAgo, when } from "./ui";
 
 /** The rips on a tab, newest first, as they come: every one, those waiting on you (as the sidebar counts them), or those
  * whose files are made. */

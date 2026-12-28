@@ -327,8 +327,10 @@ def pytest_collection_modifyitems(config, items):
     shard(config, items)
 
 
-# What every page is made with or tested by: changed, every `looks` test runs.
-ALL_LOOKS = re.compile(r"web/src/(ui|main)\.tsx|web/src/index\.css|web/[^/]+"
+# What every page is made with (in web/src) or tested by: changed, every `looks` test runs.
+EVERY_PAGE = ("main.tsx", "index.css", "ui.tsx", "Balloons.tsx", "Cover.tsx", "Menu.tsx", "Modal.tsx", "Select.tsx", "StatusChip.tsx",
+              "canvas.ts", "format.ts")
+ALL_LOOKS = re.compile(rf"web/src/({'|'.join(map(re.escape, EVERY_PAGE))})|web/[^/]+"
                        r"|tests/(conftest|e2e)\.py|pyproject\.toml|checks\.sh|\.github/.*")
 
 

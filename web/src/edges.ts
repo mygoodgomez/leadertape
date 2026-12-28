@@ -1,8 +1,17 @@
-// A track's two edges, where it starts and where it ends: going through them all in order, and how much of the
-// recording each one's close-up shows and plays.
+// A track's two edges, where it starts and where it ends: going through them all in order, how far each can be moved and
+// what it pushes along, and how much of the recording its close-up shows and plays.
 
 import type { PlanTrack } from "./api";
-import type { Edge, EdgeRef, View } from "./Waveform";
+
+/** A stretch of the recording, as a waveform shows it (s). */
+export interface View {
+  t0: number;
+  t1: number;
+}
+
+export type Edge = "start" | "end";
+export interface EdgeRef { track: number; edge: Edge }
+export interface EdgeAt extends EdgeRef { t: number }
 
 export const CLOSE_UP_S = 10;          // seconds across a close-up, its edge in the middle
 const HEAR_S = 2;                      // heard either side of an edge
@@ -39,4 +48,33 @@ export function endingView(ends: number, release: number, duration: number): Vie
   const lo = Math.min(ends, release), hi = Math.max(ends, release);
   const room = Math.max(5, (hi - lo) * 0.25);
   return { t0: Math.max(0, lo - room), t1: Math.min(duration, hi + room) };
+}
+
+/** Where one track ends and the next starts: halfway between the two, which is where the eye looks. */
+export function changeAt(tracks: PlanTrack[], i: number) {
+  return (tracks[i].ends_at + tracks[i + 1].starts_at) / 2;
+}
+
+/** Where a track's start or end can be dragged to: 1 s from its other edge, and up to the split beside it or
+ * past it, pushing the split and the next track's start (or the one before's end) along, as far as they can go. */
+export function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, number] {
+  const t = tracks[i];
+  if (edge === "start") {
+    const prev = tracks[i - 1];
+    return [prev?.split_after ? Math.max(prev.music_start, prev.starts_at) + 1.05 : t.min_start, t.ends_at - 1];
+  }
+  const next = tracks[i + 1];
+  return [t.starts_at + 1, t.split_after && next ? Math.min(next.music_end, next.ends_at) - 1.05 : t.max_end];
+}
+
+/** A track's start or end put at t, past the split beside it: the split goes to t, and the track on the
+ * other side starts (or ends) there too if it would otherwise overlap. Null when nothing is pushed. */
+export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
+  const tr = tracks[i];
+  if (edge === "end" && tr.split_after && tracks[i + 1] && t > tr.max_end)
+    return { split: tr.split_after.index, neighbour: i + 1, edge: "start" as Edge, moves: tracks[i + 1].starts_at < t };
+  const prev = tracks[i - 1];
+  if (edge === "start" && prev?.split_after && t < tr.min_start)
+    return { split: prev.split_after.index, neighbour: i - 1, edge: "end" as Edge, moves: prev.ends_at > t };
+  return null;
 }

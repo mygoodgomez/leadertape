@@ -125,8 +125,8 @@ need:
 - **The words the page uses** (a *recording*, *release info*, *ID tracks*, a track's *start* and *end*, folders written
   "Music › Leadertape › …") are in docs/mac-app.md, "Rules for changing it".
 - **How the page looks** is in [docs/design-system.md](docs/design-system.md): what each part is for, and every
-  colour and size. Use the page's own parts (`web/src/ui.tsx`) and those colours: no rounded corners, no new font. If a
-  page needs something that isn't there, change the system first.
+  colour and size. Use the page's own parts (`web/src/ui.tsx`, and the files its first lines name) and those colours: no
+  rounded corners, no new font. If a page needs something that isn't there, change the system first.
 - **`CHANGELOG.md`** is what the update window shows as what's new: its header says how an entry is written. Each
   release's entry is drafted from the pull requests merged since the last, and edited by the maintainer before release.
 

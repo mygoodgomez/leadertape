@@ -4,7 +4,10 @@
 // across the dots.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { colours, setup, useWidth } from "./canvas";
 import { unchecked, uncheckedText } from "./checks";
+import { clock, duration, folderOf, num, size } from "./format";
+import { useMenu } from "./Menu";
 import { failedWords, doneBefore, lastRun, rowsOf, stoppedWords, timeLeft, type Row } from "./progress";
 import { api, type Job, type Levels, type Peaks, type Plan, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
@@ -13,9 +16,11 @@ import { player, usePlayer } from "./player";
 import { useTheme } from "./theme";
 import { useReducedMotion } from "./Ticker";
 import { filesText } from "./tracks";
-import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
-import { Button, Callout, Chip, Icon, LineBar, Note, PathButton, PathLine, ProgressBar, Section, Spinner, colours, cx, duration, help, num, size, useMenu } from "./ui";
+import {
+  Button, Callout, Chip, cx, help, Icon, LineBar, Note, PathButton, PathLine, ProgressBar, Section, Spinner,
+} from "./ui";
+import { drawWave } from "./wave";
 
 /** What's being done to the track being cleaned, in a few words: "clicks, rumble, hiss". */
 function cleaning(plan: Plan): string {
@@ -240,9 +245,6 @@ export function StoppedNote({ job, rows = [], kept = 0 }: { job: Job; rows?: Row
 }
 
 // --- done ------------------------------------------------------------------------------------------
-
-/** The folder a file is in. */
-const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 
 const EXTENSIONS: Record<string, string> = { mp3: ".mp3", aiff: ".aiff", wav: ".wav", flac: ".flac", alac: ".m4a" };
 

@@ -4,23 +4,15 @@
 import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
 import { refreshActivity } from "./activity";
+import { useConfirmDelete, whatGoes } from "./DeleteRip";
 import { ActionBar, TopBar } from "./frame";
 import { ripName } from "./names";
 import { go } from "./nav";
-import { RecordPanel, RecordingStage } from "./Record";
+import { RecordBox } from "./Record";
+import { RecordingStage } from "./RecordingStage";
 import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
-import {
-  Button, Callout, cx, help, Icon, Note, Section, useConfirmDelete, Warn, whatGoes,
-} from "./ui";
-
-const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
-
-/** Whether the rip's tracks are still to be found (Find tracks didn't finish, or hasn't started): its tracklist
- * can change, and this page shows the stage it's at. */
-export function beforeTracks(job: Job): boolean {
-  return BEFORE_TRACKS.includes(job.status) || (STOPPED.includes(job.status) && job.stage === "analyse");
-}
+import { Button, Callout, cx, help, Icon, Note, Section, Warn } from "./ui";
 
 /** The bar across the top of every page of a rip: whose it is, one quiet `fact` about it as it is now, and how far along
  * it is, with a tick on each step that's done and a square on the one it's on (steps.ts). With the page too narrow for
@@ -71,10 +63,10 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
 
   if (job.status === "new") {
     return (
-      <div className="space-y-6">
+      <div className="mt-6 space-y-5 [&>section]:mt-0">
         {job.take_problem && <Callout title={job.take_problem} />}
-        <RecordPanel rip={job} tracklist={field()} tracklistText={null} tracklistProblem={null}
-          onRecording={() => { tracklist.flush(); onChanged(); }} />
+        <RecordBox title="Record" job={job.id} onRecording={() => { tracklist.flush(); onChanged(); }} />
+        <Section title="Release info" aside="now, while it records, or after">{field()}</Section>
       </div>
     );
   }

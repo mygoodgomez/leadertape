@@ -21,7 +21,7 @@ FILES = "Processed files folder"
 
 
 def shown(path: Path) -> str:
-    """A folder as a person reads it, as the page writes it (`pathText` in ui.tsx): from the home folder down, or
+    """A folder as a person reads it, as the page writes it (`pathText` in format.ts): from the home folder down, or
     from the disk's name, with " › " between the parts ("Music › Leadertape › Raw Recordings")."""
     if path.is_relative_to(Path.home()):
         parts = path.relative_to(Path.home()).parts

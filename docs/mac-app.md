@@ -135,7 +135,7 @@ Decisions that shape the rest:
   input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s.
 - A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
 - A folder is written from the home folder down, with " › " between the parts ("Music › Leadertape › Raw
-  Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `ui.tsx` does it.
+  Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `format.ts` does it.
 - The path is the control that shows a file in the Finder. "Show in Finder" is only ever a menu item.
 
 

@@ -4,17 +4,18 @@
 
 import { Fragment, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Plan, type PlanCheck, type PlanRelease, type PlanTrack } from "./api";
+import { Cover } from "./Cover";
+import { clock, signed } from "./format";
 import { CheckActions, KINDS, type Destination } from "./ReviewChecks";
 import { cleansTrack } from "./Cleanup";
-import { edgeAt } from "./edges";
+import { edgeAt, edgeRange, type Edge, type EdgeRef } from "./edges";
 import { inShort, said } from "./checks";
 import { Key } from "./keys";
 import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
-import { artistsDiffer } from "./tracks";
-import { BRACKETED, Brackets, Button, Checkbox, Cover, cx, help, Icon, RemoveButton, signed, Spinner, Switch, Tip } from "./ui";
+import { artistsDiffer, trackNumber } from "./tracks";
+import { BRACKETED, Brackets, Button, Checkbox, cx, help, Icon, RemoveButton, Spinner, Switch, Tip } from "./ui";
 import { clickCount, stretches } from "./clicks";
-import { clock, edgeRange, trackNumber, type Edge, type EdgeRef } from "./Waveform";
 
 /** What a change sends back: whether the rip took it (false: refused, and the page says why), or nothing. */
 type Saved = Promise<boolean> | void;

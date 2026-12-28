@@ -2,7 +2,7 @@
 // found or made, how long it has to go, and what stopping it leaves; and what a rip waiting its turn waits for.
 
 import type { FoundTrack, Job, Plan, PlanTrack, ProgressEvent } from "./api";
-import { duration } from "./ui";
+import { duration } from "./format";
 
 const STEP_LABELS: Record<string, string> = {
   checksum: "Reading the recording",

@@ -74,7 +74,7 @@ enum Placement: Equatable {
     }
 }
 
-/// A folder written as the page writes one (`pathText` in web/src/ui.tsx): from the home folder down, or from a disk's
+/// A folder written as the page writes one (`pathText` in web/src/format.ts): from the home folder down, or from a disk's
 /// name, with " › " between the parts.
 func folderText(_ path: String, home: String) -> String {
     let trimmed = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
