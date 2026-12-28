@@ -608,10 +608,13 @@ class TakeNow(Out):
 
 
 class RipSummary(Out):
-    """A rip as the sidebar lists it: enough for its cover, name and status chip."""
+    """A rip as the sidebar lists it: enough for its cover, its two lines and its status chip."""
     id: str
     created: str
     title: str | None
+    artist: str | None
+    album: str | None
+    length: float | None            # (s) the recording's, once it's in
     art_url: str | None
     status: Status
     tracklist: str | None

@@ -155,10 +155,13 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
-    expect(page.get_by_role("main").get_by_text("Needs release info")).to_be_visible()
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
+    expect(recent).to_contain_text("1 min recorded")
+    expect(recent).to_contain_text("Needs release info")
     stages = page.get_by_role("list", name="Stages")
     expect(stages.locator("[aria-current=step]")).to_have_text("Release info")
     expect(stages).not_to_contain_text("Record")                 # not recorded here
+    expect(page.get_by_test_id("rip-bar").get_by_text("1:01 recorded", exact=True)).to_be_visible()
     # The recording, whole, in its own box: how long and what it is, and its waveform, which plays.
     recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
     expect(recording.get_by_role("heading")).to_have_text("Recording")
@@ -237,7 +240,8 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
         job = r.json()["id"]
         assert r.json()["status"] == "queued"
         page.goto(f"{record_server}#/rip/{job}")
-        expect(page.get_by_role("main").get_by_text("Waiting", exact=True).first).to_be_visible()
+        recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
+        expect(recent.filter(has_text="Waiting")).to_have_count(1)
         expect(page.get_by_role("heading", name="Recording", exact=True)).to_be_visible()
         # Held up by the recording, and why.
         expect(page.get_by_text("Waiting for the recording to stop", exact=True)).to_be_visible()
@@ -246,7 +250,7 @@ def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page
         expect(page.get_by_text(WAITING_FOR_RIP)).to_have_count(0)
         shoot(page, "1d-waiting")
         page.get_by_role("button", name="Cancel").click()
-        expect(page.get_by_role("main").get_by_text("Recorded", exact=True)).to_be_visible()
+        expect(recent.filter(has=page.get_by_text("Recorded", exact=True))).to_have_count(1)
         assert page.request.get(f"{record_server}api/jobs/{job}").json()["status"] == "recorded"
         expect(page.get_by_label("Release info")).to_have_value(PAGE)
         expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_enabled()

@@ -3,9 +3,10 @@
 // one panel that says what Leadertape does.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { everyWhileShown, refreshActivity, ripName, useTurning } from "./activity";
+import { everyWhileShown, refreshActivity, useTurning } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
 import { ActionBar } from "./frame";
+import { ripName } from "./names";
 import { go } from "./nav";
 import { player, usePlayer } from "./player";
 import { Button, Callout, Cover, Icon, Label, Mark, Section, Spinner, StatusChip, cx, useConfirmDelete, when, yourTurn, help, whatGoes } from "./ui";
@@ -78,16 +79,14 @@ export function RipsPage({ only }: { only: "review" | null }) {
           </ul>
         </Section>
       )}
-      <ActionBar>
-        {only === "review" ? (
-          <span className="mr-auto text-sm text-mute">
-            {!waiting.length ? `${total}, none need you` : `${waiting.length} of ${total} need${waiting.length === 1 ? "s" : ""} you`}
+      <ActionBar
+        left={(
+          <span className="ml-1.5 text-sm text-mute">
+            {only !== "review" ? total : !waiting.length ? `${total}, none need you`
+              : `${waiting.length} of ${total} need${waiting.length === 1 ? "s" : ""} you`}
           </span>
-        ) : (
-          <span className="mr-auto text-sm text-mute">{total}</span>
         )}
-        <Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>
-      </ActionBar>
+        right={<Button variant="primary" onClick={() => go("/")}>New rip <span aria-hidden>→</span></Button>} />
     </div>
   );
 }

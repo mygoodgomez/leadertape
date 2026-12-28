@@ -35,7 +35,7 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     unnamed = r.json()["id"]
     page.goto(server + "#/rips")
     turn = page.locator("section", has=page.get_by_role("heading", name="Your turn", exact=True))
-    expect(turn.get_by_role("heading", name=re.compile(r"^Recording, .* at 12:44"))).to_be_visible()
+    expect(turn.get_by_role("heading", name=re.compile(r"^Dec 3(, 2026)?, 12:44 PM$"))).to_be_visible()
     expect(turn.get_by_text("Needs release info")).to_be_visible()
     expect(turn.get_by_text(re.compile(r"\d+ (seconds|minutes?) recorded"))).to_be_visible()
     expect(turn.get_by_role("button", name="Listen")).to_be_hidden()         # nothing ID'd to listen to yet
@@ -67,16 +67,16 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     # Deleted from the list, once it's been asked: Cancel keeps it; Delete puts the rip and its recording in the
     # Trash, and the other is at the top now.
     rows.nth(0).hover()
-    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM$")).click()
     ask = page.get_by_role("dialog", name="Delete rip")
-    expect(ask.get_by_text(re.compile(r"^Delete Recording, .*\? The rip and its recording go to the Trash"))).to_be_visible()
+    expect(ask.get_by_text(re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM\? The rip and its recording go to the Trash"))).to_be_visible()
     shoot(page, "5.2b-delete-asks")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
     expect(rows).to_have_count(2)
     assert not any(trash.iterdir())
     rows.nth(0).hover()
-    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Recording, ")).click()
+    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM$")).click()
     ask.get_by_role("button", name="Delete", exact=True).click()
     expect(rows).to_have_count(1)
     assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other])

@@ -20,7 +20,7 @@ They're shown by osascript, or, started by the Mac app (`leadertape serve --app`
 import datetime as dt
 from collections.abc import Callable
 
-from .. import LeadertapeError, inputs
+from .. import LeadertapeError, clock, inputs
 
 KINDS = ("review", "made", "failed", "take_stopped", "take_end")
 LONGEST = 200          # characters: a notification shows about two lines, and osascript wants a short string
@@ -66,9 +66,8 @@ def send(text: str) -> None:
 
 
 def rip_name(title: str | None, created: str) -> str:
-    """A rip's name, as the page gives it (`ripName` in activity.ts): "Artist – Album" once known, else when it
-    was recorded (`created`: the rip's `recorded`, or when it was started for a take made here): "Recording, Today
-    at 21:06", "Recording, Yesterday at 21:06", "Recording, 7 Dec at 21:06"."""
+    """A rip's name, as the page gives it (`ripName` in names.ts): "Artist – Album" once known, else when it was
+    recorded (`created`: the rip's `recorded`, or when it was started for a take made here): "Today, 6:40 PM"."""
     if title:
         return title
     try:
@@ -77,6 +76,4 @@ def rip_name(title: str | None, created: str) -> str:
         return "A recording"
     if d.tzinfo is not None:
         d = d.astimezone()                 # the Mac's time, as the page shows it
-    days = (dt.date.today() - d.date()).days
-    day = "Today" if days == 0 else "Yesterday" if days == 1 else f"{d.day} {d:%b}"
-    return f"Recording, {day} at {d:%H:%M}"
+    return clock.when(d)

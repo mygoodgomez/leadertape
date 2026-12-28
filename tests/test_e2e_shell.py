@@ -83,21 +83,26 @@ LABEL = """(c) => { const s = getComputedStyle(c), cell = c.children.length > 1 
 @pytest.mark.looks("ui.tsx", "index.css")
 def test_each_status_label_has_a_shape_of_its_own_in_the_browser(server, page):
     """Each label's shape says what it means, without reading it or seeing orange. Recording has a dot on orange at its
-    left and Failed has hazard tape, so neither can be taken for the other."""
+    left and Failed has hazard tape, so neither can be taken for the other. (On Rips, which has them all: Recent has
+    none for a rip that's done.)"""
     from playwright.sync_api import expect
     analysed(page, server)
     statuses = ["review", "recording", "analysing", "done", "cancelled", "failed"]
 
+    each = lambda rip: [{**rip, "id": f"{rip['id']}-{s}", "status": s} for s in statuses]
+
     def one_of_each(route):
         said = route.fetch().json()
-        rip = said["recent"][0]
-        said["recent"] = [{**rip, "id": f"{rip['id']}-{s}", "status": s} for s in statuses]
-        route.fulfill(json=said)
+        route.fulfill(json=each(said[0]) if isinstance(said, list) else {**said, "recent": each(said["recent"][0])})
     page.route("**/api/activity*", one_of_each)
+    page.route("**/api/jobs", one_of_each)
     page.goto(f"{server}#/rips")
     page.reload()
-    chips = page.get_by_role("list", name="Recent").locator("[data-look]")
+    chips = page.get_by_role("main").get_by_role("listitem").locator("[data-look]")
     expect(chips).to_have_count(len(statuses))
+    recent = page.get_by_role("list", name="Recent").locator("[data-look]")
+    expect(recent).to_have_count(len(statuses) - 1)
+    assert "done" not in [c.get_attribute("data-look") for c in recent.all()]
     turn, live, working, done, waiting, failed = [c.evaluate(LABEL) for c in chips.all()]
     assert [x["look"] for x in (turn, live, working, done, waiting, failed)] == [
         "turn", "live", "working", "done", "waiting", "failed"]
@@ -334,16 +339,84 @@ def test_a_balloon_points_where_it_was_asked_in_the_browser(record_server, page)
     assert box["x"] <= tail_at(page) <= box["x"] + 12
 
 
+def steps_of(page) -> list[str]:
+    """The bar's steps, as they're drawn: a tick after one that's done, a square before the one it's on."""
+    return page.get_by_role("list", name="Stages").evaluate("""(ol) => [...ol.children].map((li) => {
+        const words = li.textContent.replace('→', ''), s = li.dataset.step;
+        return s === 'done' ? `${words} ✓` : s === 'now' ? `■ ${words}` : words; })""")
+
+
+def test_a_rip_s_bar_says_whose_it_is_and_how_far_along_in_the_browser(server, page):
+    """Across the top of every page of a rip: its name, and its steps, those done ticked and the one it's on marked. It's
+    as wide as the page, not the inspector beside it, and stays put as the page scrolls. A rip made from a file has no
+    Recording step."""
+    from playwright.sync_api import expect
+    resize(page, 1320, 700)
+    made(page, server)
+    bar, current = page.get_by_test_id("rip-bar"), page.get_by_role("list", name="Stages").locator("[aria-current=step]")
+    expect(bar.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()
+    expect(page.get_by_role("button", name="Back to review")).to_be_visible()              # Done
+    expect(current).to_have_count(0)
+    assert steps_of(page) == ["Release info ✓", "ID tracks ✓", "Review ✓", "Make MP3s ✓"]
+    on_done = bar.bounding_box()
+    page.get_by_role("button", name="Back to review").click()
+    expect(current).to_have_text("Review")
+    assert steps_of(page) == ["Release info ✓", "ID tracks ✓", "■ Review", "Make MP3s"]
+    box, inspector = bar.bounding_box(), page.get_by_role("complementary", name="Inspector").bounding_box()
+    assert (box["x"], box["y"]) == (on_done["x"], on_done["y"]) and box["height"] == 40
+    assert box["x"] + box["width"] == inspector["x"] and inspector["y"] < box["y"] + 1
+    page.get_by_role("main").evaluate("(m) => m.scrollTo(0, m.scrollHeight)")
+    assert page.get_by_role("main").evaluate("(m) => m.scrollTop") > 0
+    assert bar.bounding_box() == box
+
+
+def test_an_unnamed_rip_has_one_name_everywhere_in_the_browser(server, page, monkeypatch):
+    """A rip with no release info is called by when it was recorded, the same in the sidebar, in its bar and in a
+    notification about it, which the server names (notices.py)."""
+    from playwright.sync_api import expect
+    from leadertape.server.notices import rip_name
+    monkeypatch.setattr("leadertape.clock.region", lambda: "en_US")                       # as the browser's
+    html = page.request.get(server).text()
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    job = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING}).json()
+    name = rip_name(None, job["recorded"])
+    assert re.fullmatch(r"Dec 3(, 2026)?, 12:19 PM", name)
+    page.goto(f"{server}#/rip/{job['id']}")
+    expect(page.get_by_test_id("rip-bar").get_by_role("heading", level=1)).to_have_text(name)
+    recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("link")
+    expect(recent.locator("[data-ticker]").first).to_have_text(name)
+
+
+@pytest.mark.looks("RipStages.tsx")
+def test_a_rip_s_bar_in_a_narrow_window_in_the_browser(server, page):
+    """In the smallest window, with the sidebar and the inspector open, a step that's done keeps its tick and leaves its
+    words to a screen reader, so there's room for the rip's name, and nothing in the bar is over anything else."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.set_viewport_size({"width": 1100, "height": 700})
+    stages = page.get_by_role("list", name="Stages")
+    expect(page.get_by_role("complementary", name="Inspector")).to_be_visible()
+    assert page.get_by_role("heading", level=1).evaluate("""(h) => h.parentElement.getBoundingClientRect().width""") >= 120
+    boxes = page.get_by_test_id("rip-bar").evaluate("""(bar) => [bar.querySelector('h1'), ...bar.querySelectorAll('li')]
+        .map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.right])""")
+    assert all(a[1] <= b[0] for a, b in zip(boxes, boxes[1:])), boxes
+    bar = page.get_by_test_id("rip-bar").bounding_box()
+    assert boxes[-1][1] <= bar["x"] + bar["width"]
+    done = stages.get_by_text("ID tracks", exact=True)
+    assert done.bounding_box()["width"] <= 1                                         # there, for a screen reader
+    assert stages.get_by_text("Make MP3s", exact=True).bounding_box()["width"] > 40
+
+
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     from playwright.sync_api import expect
     plan_url = made(page, server)
     made_seen(page, server, plan_url.split("/")[-2])              # (or Recent, below, would open its success screen again)
     expect(page).to_have_title("Leadertape: rip vinyl into tagged tracks")
-    # The rip is under Recent, with its chip, and counted; it's done, so it doesn't wait on you.
+    # The rip is under Recent, and counted; it's done, so it has no label and doesn't wait on you.
     sidebar = page.get_by_role("navigation", name="Sidebar")
     recent = sidebar.get_by_role("list", name="Recent").get_by_role("link",
-                                                                   name=re.compile(r"^TEST Artist – TEST EP"))
-    expect(recent).to_contain_text("Done")
+                                                                   name=re.compile(r"^TEST EP"))
+    expect(recent).to_have_text("TEST EPTEST Artist")                         # the album over the artist, and no label: done
     expect(recent).to_have_attribute("aria-current", "page")                  # the rip on screen
     expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_text(re.compile(r"Rips\s*1$"))
     expect(sidebar.get_by_role("link", name=re.compile(r"^To review"))).to_have_text(re.compile(r"To review\s*0$"))
@@ -375,7 +448,7 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     expect(page.get_by_text("Drop a recording you already have")).to_be_visible()
     cover.click()
     expect(page.get_by_text("Made", exact=True)).to_be_visible()
-    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_have_count(0)
+    expect(page.get_by_role("heading", name="TEST Artist – TEST EP", level=1)).to_be_visible()     # the bar over it
     shoot(page, "4-sidebar-collapsed-a-rip")
 
 
@@ -474,7 +547,7 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     expect(to_review).to_have_text(re.compile(r"To review\s*1$"))
     sidebar.get_by_role("link", name=re.compile(r"^To review")).click()
     # Named by when it was recorded (the time in its file's name), not when its rip was made.
-    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"Recording, .* at 12:19"))).to_be_visible()
+    expect(page.get_by_role("main").get_by_role("link", name=re.compile(r"^Dec 3(, 2026)?, 12:19 PM"))).to_be_visible()
     r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": PAGE})
     assert r.ok, r.text()
     r = page.request.post(f"{server}api/jobs/{job}/find", headers=headers)
@@ -485,8 +558,8 @@ def test_the_sidebar_counts_follow_a_rip_in_the_browser(server, page):
     r = page.request.post(f"{server}api/jobs/{job}/render", headers=headers)
     assert r.ok, r.text()
     until(page, server, job, "done", timeout=120)
-    expect(recent).to_contain_text("Done")
     expect(to_review).to_have_text(re.compile(r"To review\s*0$"))
+    expect(recent).to_have_text(re.compile(r"TEST EP\s*TEST Artist$"))                # done: no status to say
     expect(page.get_by_text("Nothing needs you.")).to_be_visible()
 
 
@@ -576,7 +649,7 @@ def test_a_chip_s_new_words_decode_in_the_browser(server, page, new_context):
 
 @pytest.mark.looks("Ticker.tsx", "Shell.tsx")
 def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
-    """A recent rip's name too long for the sidebar scrolls, a character a step, while its row is pointed at or has
+    """A recent rip's album too long for the sidebar scrolls, a character a step, while its row is pointed at or has
     the keyboard's focus, and snaps back to its ellipsis after. One that fits never moves. Nothing else in the row
     moves, and the row is named and read out as before. With reduced motion, nothing scrolls."""
     from playwright.sync_api import expect
@@ -584,24 +657,28 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
     page.set_viewport_size({"width": 1320, "height": 840})
     page.goto(server + "#/rips")
-    for data in ({"recording": RECORDING}, {"recording": RECORDING, "tracklist_text": PAGE}):
-        r = page.request.post(server + "api/jobs", headers=headers, data=data)
+    title = "TEST Album With a Name Too Long for the Sidebar"
+    for album in (title, "TEST EP"):
+        r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text":
+            f"Artist: TEST Artist\nAlbum: {album}\n\nA1  First   0:35\nA2  Second  0:20\n"})
         assert r.ok, r.text()
+        until(page, server, r.json()["id"], "review", timeout=60)
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent")
-    long = recent.get_by_role("link", name=re.compile(r"^Recording, "))
-    short = recent.get_by_role("link", name=re.compile(r"^TEST Artist – TEST EP"))
-    expect(short).to_be_visible()            # first: until its release info is read, it's a “Recording, …” too
-    expect(long).to_be_visible()
-    ticker, fits = long.locator("[data-ticker]"), short.locator("[data-ticker]")
+    long = recent.get_by_role("link", name=re.compile("^" + title))
+    short = recent.get_by_role("link", name=re.compile(r"^TEST EP"))
+    expect(short).to_contain_text("Ready to review")
+    expect(long).to_contain_text("Ready to review")
+    ticker, artist, fits = long.locator("[data-ticker]").first, long.locator("[data-ticker]").last, short.locator("[data-ticker]").first
     expect(ticker).to_have_attribute("data-ticker", "cut")          # measured: too long for the row
+    expect(artist).to_have_attribute("data-ticker", "fits")
     expect(fits).to_have_attribute("data-ticker", "fits")
     # The whole name, as the ticker has it: the row has no help balloon saying it, as the name scrolls instead.
-    name, title = long.evaluate("a => a.textContent"), ticker.evaluate("el => el.textContent")
-    assert title.startswith("Recording, ") and name == title + "Needs release info"
+    name = long.evaluate("a => a.textContent")
+    assert ticker.evaluate("el => el.textContent") == title and name == title + "TEST Artist" + "Ready to review"
     assert long.get_attribute("title") is None and long.get_attribute("data-tip") is None
-    accessible = re.compile(re.escape(title) + r"\s*Needs release info$")
+    accessible = re.compile(re.escape(title) + r"\s*TEST Artist\s*Ready to review$")
     expect(long).to_have_accessible_name(accessible)
-    row, chip = long.bounding_box(), long.get_by_text("Needs release info").bounding_box()
+    row, chip = long.bounding_box(), long.get_by_text("Ready to review").bounding_box()
 
     # Pointed at, after a moment it moves, leftwards and a whole character at a time; nothing else in the row does.
     long.hover()
@@ -636,7 +713,7 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     assert abs(held[1] + lap) < 0.01 and abs(held[2] + lap) < 0.01, (held, lap)
     assert abs(held[3]) < 0.01, held
     assert long.bounding_box() == row
-    assert long.get_by_text("Needs release info").bounding_box() == chip
+    assert long.get_by_text("Ready to review").bounding_box() == chip
     expect(long).to_have_accessible_name(accessible)
     expect(page.get_by_role("tooltip")).to_have_count(0)            # no balloon saying the name again over it
     # Away, it's cut short again at once.
@@ -660,7 +737,7 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     page.keyboard.press(BACK_TAB)
     expect(ticker).to_have_attribute("data-ticker", "cut")
     long.click()
-    expect(page.get_by_role("heading", name=title, level=1)).to_be_visible()
+    expect(page.get_by_role("heading", name=f"TEST Artist – {title}", level=1)).to_be_visible()
     page.mouse.move(800, 400)
     expect(ticker).to_have_attribute("data-ticker", "cut")
 
@@ -670,8 +747,8 @@ def test_a_long_name_in_the_sidebar_scrolls_in_the_browser(server, page):
     page.wait_for_timeout(1500)
     expect(ticker).to_have_attribute("data-ticker", "cut")
     expect(long.locator("[aria-hidden]").filter(has_text="//")).to_have_count(0)
-    expect(long).to_have_attribute("data-tip", title)
-    expect(page.get_by_role("tooltip")).to_have_text(title)
+    expect(long).to_have_attribute("data-tip", f"TEST Artist – {title}")
+    expect(page.get_by_role("tooltip")).to_have_text(f"TEST Artist – {title}")
 
 
 @pytest.fixture

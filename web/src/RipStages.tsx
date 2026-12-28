@@ -1,12 +1,14 @@
 // A rip before its tracks are ID'd: waiting for its recording (Record), recording, then the recording, its release
-// info and “ID tracks”. And the strip across the top of every rip saying how far it's got.
+// info and “ID tracks”. And the bar across the top of every page of a rip: whose it is, and how far it's got.
 
 import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
-import { refreshActivity, ripName } from "./activity";
-import { ActionBar } from "./frame";
+import { refreshActivity } from "./activity";
+import { ActionBar, TopBar } from "./frame";
+import { ripName } from "./names";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
+import { ripSteps } from "./steps";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
 import {
   Button, Callout, cx, help, Icon, Section, useConfirmDelete, Warn, whatGoes,
@@ -20,47 +22,33 @@ export function beforeTracks(job: Job): boolean {
   return BEFORE_TRACKS.includes(job.status) || (STOPPED.includes(job.status) && job.stage === "analyse");
 }
 
-type Stage = "record" | "tracklist" | "find" | "review" | "make";
-
-function stageOf(job: Job): Stage {
-  switch (job.status) {
-    case "new": case "recording": return "record";
-    case "recorded": return job.tracklist ? "find" : "tracklist";
-    case "analysing": return "find";
-    case "review": return "review";
-    case "rendering": case "done": return "make";
-    default: return job.stage === "render" ? "make" : "find";     // waiting its turn, or stopped
-  }
-}
-
-/** Record · Tracklist · Find tracks · Review · Make AIFFs: Record only for a take recorded here, Tracklist only
- * while the rip waits for one. */
-export function StageStrip({ job }: { job: Job }) {
-  const now = stageOf(job);
-  const stages: [Stage, string][] = [
-    ...(job.recorded_here ? [["record", "Record"] as [Stage, string]] : []),
-    ...(now === "tracklist" ? [["tracklist", "Release info"] as [Stage, string]] : []),
-    ["find", "ID tracks"], ["review", "Review"], ["make", `Make ${job.files_word}`],
-  ];
-  const at = stages.findIndex(([s]) => s === now);
-  const stopped = STOPPED.includes(job.status);
+/** The bar across the top of every page of a rip: whose it is, one quiet `fact` about it as it is now, and how far along
+ * it is, with a tick on each step that's done and a square on the one it's on (steps.ts). With the page too narrow for
+ * all of that, a step that's done keeps its tick and leaves its words to a screen reader, so the name has room. */
+export function RipBar({ job, fact, reviewing = false }: { job: Job; fact?: ReactNode; reviewing?: boolean }) {
+  const name = ripName(job);
   return (
-    <ol aria-label="Stages" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-      {stages.map(([key, label], i) => {
-        const done = i < at || job.status === "done";
-        const current = i === at && !done;
-        return (
-          <li key={key} className="flex items-center gap-2">
-            {i > 0 && <span aria-hidden className="text-faint">→</span>}
-            <span aria-current={current ? "step" : undefined}
-              className={cx("inline-flex items-center gap-1",
-                done ? "text-ink" : current ? cx("font-medium", stopped ? "text-mute line-through" : "text-accent-ink") : "text-mute")}>
-              {done && <Icon name="check" className="size-3" />}{label}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+    <TopBar>
+      <div className="flex h-record items-center gap-4 px-5" data-testid="rip-bar">
+        <div className="flex min-w-0 flex-1 items-baseline gap-3">
+          <h1 className="min-w-0 truncate text-sm font-bold" {...help(name)}>{name}</h1>
+          {fact && <span className="shrink-0 text-xs whitespace-nowrap text-mute">{fact}</span>}
+        </div>
+        <ol aria-label="Stages" className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap">
+          {ripSteps(job, reviewing).map((s, i) => (
+            <li key={s.key} data-step={s.state} className="flex items-center gap-2">
+              {i > 0 && <span aria-hidden className="text-faint">→</span>}
+              <span aria-current={s.state === "now" ? "step" : undefined}
+                className={cx("inline-flex items-center gap-1.5", s.state === "now" ? "font-bold text-ink" : "text-mute")}>
+                {s.state === "done" && <Icon name="check" className="size-3" />}
+                {s.state === "now" && <span aria-hidden className="size-2 bg-accent" />}
+                <span className={cx(s.state === "done" && "@max-[760px]:sr-only")}>{s.label}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </TopBar>
   );
 }
 
@@ -83,7 +71,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
 
   if (job.status === "new") {
     return (
-      <div className="mt-8 space-y-6">
+      <div className="space-y-6">
         {job.take_problem && <Callout title={job.take_problem} />}
         <RecordPanel rip={job} tracklist={field()} tracklistText={null} tracklistProblem={null}
           onRecording={() => { tracklist.flush(); onChanged(); }} />
@@ -92,7 +80,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
   }
   if (job.status === "recording") {
     return (
-      <div className="mt-8">
+      <div>
         <RecordingStage rip={job} tracklist={tracklist} />
       </div>
     );
@@ -153,8 +141,8 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
       {/* (Under the box at the left, as New rip's line on what's made.) */}
       {!stopped && <p className="mt-3 text-xs text-mute">“ID tracks” works out where each track starts and ends, and names the files.</p>}
       {confirmDelete.element}
-      <ActionBar>
-        <div className="mr-auto -ml-1.5 flex min-w-0 items-center gap-2">
+      <ActionBar
+        left={<>
           {job.recorded_here && (
             <Button variant="away" onClick={again} busy={busy === "again"} disabled={busy !== null}
               {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}>
@@ -165,15 +153,16 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
             {...help(`${whatGoes(job)} Any files made stay where they are.`)}>
             Delete rip
           </Button>
-          {hint && <p className="ml-2 min-w-0 truncate text-sm text-mute">{hint}</p>}
-        </div>
-        <span {...help(why ?? undefined)}>
-          <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || misfit || busy !== null}>
-            {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
-              : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}
-          </Button>
-        </span>
-      </ActionBar>
+        </>}
+        right={<>
+          {hint && <p className="min-w-0 text-right text-sm text-mute">{hint}</p>}
+          <span {...help(why ?? undefined)}>
+            <Button variant="primary" onClick={find} busy={busy === "find"} disabled={!ready || misfit || busy !== null}>
+              {stopped ? (job.status === "interrupted" ? "Carry on" : "Try again")
+                : <>{job.take_problem ? "ID tracks anyway" : "ID tracks"} <span aria-hidden>→</span></>}
+            </Button>
+          </span>
+        </>} />
     </>
   );
 }

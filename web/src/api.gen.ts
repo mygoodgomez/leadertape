@@ -694,11 +694,14 @@ export interface Reveal {
   all?: boolean;
 }
 
-/** A rip as the sidebar lists it: enough for its cover, name and status chip. */
+/** A rip as the sidebar lists it: enough for its cover, its two lines and its status chip. */
 export interface RipSummary {
   id: string;
   created: string;
   title: string | null;
+  artist: string | null;
+  album: string | null;
+  length: number | null;
   art_url: string | null;
   status: "new" | "recording" | "recorded" | "queued" | "analysing" | "review" | "rendering" | "done" | "failed" | "cancelled" | "interrupted";
   tracklist: string | null;

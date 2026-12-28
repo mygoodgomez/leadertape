@@ -527,18 +527,21 @@ export function Review({ job, plan, editor, editingRelease, onEditRelease, onSho
         </div>
       </Inspector>
 
-      <ActionBar>
-        <Button variant="away" className="mr-auto" busy={bar.deleting} onClick={bar.onDelete}
-          {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
-          Delete rip
-        </Button>
-        {bar.onBack && (
-          <Button variant="quiet" onClick={bar.onBack}>
-            <Icon name="back" className="size-3.5" /> Back to where it got to
+      <ActionBar
+        left={(
+          <Button variant="away" busy={bar.deleting} onClick={bar.onDelete}
+            {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
+            Delete rip
           </Button>
         )}
-        {bar.next && <Button variant="primary" onClick={bar.next.run} busy={bar.next.busy}>{bar.next.label}</Button>}
-      </ActionBar>
+        right={<>
+          {bar.onBack && (
+            <Button variant="quiet" onClick={bar.onBack}>
+              <Icon name="back" className="size-3.5" /> Back to where it got to
+            </Button>
+          )}
+          {bar.next && <Button variant="primary" onClick={bar.next.run} busy={bar.next.busy}>{bar.next.label}</Button>}
+        </>} />
     </div>
   );
 }

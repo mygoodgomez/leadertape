@@ -803,13 +803,6 @@ function useMicrophoneAllowed(): MicrophoneAllowed | null {
 
 // --- recording ---------------------------------------------------------------------------------------
 
-/** "21:40 recorded", counting on between the server's answers: the rip's header line while it records. */
-export function RecordedSoFar({ job }: { job: Job }) {
-  const activity = useActivity();
-  const seconds = useTakeSeconds(activity);
-  return <>{activity?.take?.job === job.id && seconds !== null ? `${duration(seconds)} recorded` : "Recording"}</>;
-}
-
 /** The big clock: "02:10", "1:02:10". */
 function clock(seconds: number) {
   const t = duration(seconds);
@@ -900,20 +893,24 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         </Section>
       </div>
 
-      <ActionBar>
-        {/* What happens next, with the release info given (without it, Stop's tip says). When the rip was started is
-            in the title bar and the sidebar already. */}
-        <p className="mr-auto min-w-0 truncate text-sm text-mute">
-          {given && (saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks.")}
-        </p>
-        <Button variant="away" disabled={!recording} busy={busy === "discard"}
-          {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
-          onClick={() => act("discard", api.discardTake)}>Start again</Button>
-        <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={!recording}
-          {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
-          {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
-        </Button>
-      </ActionBar>
+      {/* What happens next is said with the release info given (without it, Stop's tip says). */}
+      <ActionBar
+        left={(
+          <Button variant="away" disabled={!recording} busy={busy === "discard"}
+            {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
+            onClick={() => act("discard", api.discardTake)}>Start again</Button>
+        )}
+        right={<>
+          {given && (
+            <p className="min-w-0 truncate text-sm text-mute">
+              {saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."}
+            </p>
+          )}
+          <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={!recording}
+            {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
+            {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
+          </Button>
+        </>} />
     </>
   );
 }

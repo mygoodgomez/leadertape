@@ -6,8 +6,9 @@
 //   ┌──────────────────────────────────────────────────────────────┐
 //   │ title bar: sidebar toggle · Leadertape · what's running        │  38px
 //   ├───────────┬───────────────────────────────────┬──────────────┤
-//   │ sidebar   │ the page: scrolls by itself       │ inspector    │
-//   │ 250px     │                                   │ 300px        │
+//   │ sidebar   │ a rip's bar: 40px (`TopBar`)      │ inspector    │
+//   │ 250px     ├───────────────────────────────────┤ 300px        │
+//   │           │ the page: scrolls by itself       │              │
 //   │           ├───────────────────────────────────┤ (`Inspector`)│
 //   │           │ action bar: 52px (`ActionBar`)    │              │
 //   └───────────┴───────────────────────────────────┴──────────────┘
@@ -16,12 +17,13 @@
 // (`Rail`). Narrower than 1100px, it's the strip, and the toggle opens it full over the page.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { doing, refreshActivity, ripName, useActivity, useTakeSeconds, useTurning } from "./activity";
+import { doing, refreshActivity, useActivity, useTakeSeconds, useTurning } from "./activity";
 import { api, online, type AppSettings, type RipSummary, type System } from "./api";
 import { closeOverlay, Slots, toggleSidebar, useSidebar } from "./frame";
 import { askInterfaces, khz, savedChoice, useChoiceKept, useInterfaces, willRecordFrom } from "./interfaces";
 import { host, useHostEvent, type TitleBarPlace } from "./host";
 import { Ticker, useReducedMotion } from "./Ticker";
+import { ripLines, ripName } from "./names";
 import { go, type Route } from "./nav";
 import {
   BRACKETED, Brackets, Cover, cx, duration, help, Icon, Label, LoadingInterfaces, Mark, PixelIcon, Sign,
@@ -224,25 +226,27 @@ function Count({ n }: { n: number | undefined }) {
 }
 
 function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean; current: boolean }) {
-  const name = ripName(rip);
+  const [name, under] = ripLines(rip);
   const turning = useTurning(rip.id);
-  // A name too long for the row scrolls while the row is pointed at, or has the keyboard's focus (not a click's).
+  // A line too long for the row scrolls while the row is pointed at, or has the keyboard's focus (not a click's).
   const [pointed, setPointed] = useState(false);
   const [focused, setFocused] = useState(false);
   const reduced = useReducedMotion();
   return (
     <li>
-      {/* The name in a help balloon only with reduced motion: otherwise a name too long for the row scrolls by
+      {/* The name in a help balloon only with reduced motion: otherwise a line too long for the row scrolls by
           itself while it's pointed at, and a balloon would only say it again over it. */}
-      <a href={`#/rip/${rip.id}`} {...(reduced ? help(name) : {})} aria-current={current ? "page" : undefined}
+      <a href={`#/rip/${rip.id}`} {...(reduced ? help(ripName(rip)) : {})} aria-current={current ? "page" : undefined}
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
         className={cx("flex items-center gap-3 border-b border-line px-3 py-2.5 transition-colors",
           current ? "bg-chosen" : "hover:bg-hover")}>
         <Cover url={rip.art_url} className="size-9" turning={turning} />
-        <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
-          <Ticker text={name} running={pointed || focused} className="w-full text-sm" />
-          <StatusChip job={rip} saving={saving} />
+        {/* (A finished rip has no label: most are, and the ones that need something stand out for it.) */}
+        <span className="flex min-w-0 flex-1 flex-col items-start">
+          <Ticker text={name} running={pointed || focused} className="w-full text-sm font-bold" />
+          {under && <Ticker text={under} running={pointed || focused} className="w-full text-xs text-mute" />}
+          {rip.status !== "done" && <span className="mt-1.5 flex"><StatusChip job={rip} saving={saving} /></span>}
         </span>
       </a>
     </li>
@@ -398,6 +402,7 @@ function Rail({ route }: { route: Route }) {
 
 export function Shell({ route, children }: { route: Route & { key: string }; children: ReactNode }) {
   const sidebar = useSidebar();
+  const [top, setTop] = useState<HTMLElement | null>(null);
   const [bar, setBar] = useState<HTMLElement | null>(null);
   const [inspector, setInspector] = useState<HTMLElement | null>(null);
   const main = useRef<HTMLElement>(null);
@@ -425,8 +430,9 @@ export function Shell({ route, children }: { route: Route & { key: string }; chi
         {/* Over the page, a click beside it closes it. */}
         {sidebar.overlay && <div aria-hidden className="absolute inset-0 z-20" onClick={closeOverlay} />}
         <div className="flex min-w-0 flex-1 flex-col">
+          <div ref={setTop} className="@container shrink-0 border-b border-ink bg-panel empty:hidden" />
           <main ref={main} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
-            <Slots.Provider value={{ bar, inspector }}>{children}</Slots.Provider>
+            <Slots.Provider value={{ top, bar, inspector }}>{children}</Slots.Provider>
           </main>
           <div ref={setBar} className="shrink-0 border-t border-ink bg-panel empty:hidden" />
         </div>
