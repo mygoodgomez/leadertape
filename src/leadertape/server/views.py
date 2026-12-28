@@ -5,6 +5,7 @@ import dataclasses
 from pathlib import Path
 
 from .. import folders
+from ..catalogs import genres
 from ..inputs import format_time
 from ..rip import output
 from ..rip.plan import NO_WOW, Plan, relative
@@ -16,7 +17,7 @@ PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is lik
 
 def first_file(plan: Plan, root: Path) -> str | None:
     """Where the first track's file (its first format's) goes if it's made now, into `root`."""
-    files = plan.plan_files()
+    files = [f for f in plan.plan_files() if f]
     return str(root / relative(files[0][plan.options.output.formats[0]], plan.options.out_root)) if files else None
 
 
@@ -65,6 +66,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "catno": next((output.label_and_catno(rel.label, it.catno)[1] or None for it in plan.items
                            if it.release_id == key), None),
             "missing": missing_tracks(plan, key, rel),
+            "genre_ideas": [] if rel.genre else genres.ideas(rel.style_hints),
         })
     checks = plan.to_check()
     place = {it.id: i for i, it in enumerate(plan.items)}          # (the page goes by a track's place in the list)
@@ -96,13 +98,14 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
             "checks": [c.text for c in checks if c.track == it.id and c.kind != "split"],
             "start_set": it.trim_in is not None, "end_set": it.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
-            "edited": sorted(it.tags),
+            "edited": sorted(it.tags), "make": it.make, "gap": plan.gap_after(i),
         })
     r = plan.result or plan.report
     return {
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
-        "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at} for c in checks],
+        "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at,
+                    "release": c.release, "about": c.about} for c in checks],
         "made": plan.result is not None and made,
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),

@@ -28,7 +28,8 @@ interface Props {
   onListenMark?: (m: PlanMark) => void;
   onRemoveMark?: (m: PlanMark) => void;
   busy?: string | null;                          // shown over the zoomed view, such as while the audio loads
-  current?: number | null;                       // the track the review is on, inverted in the names over the overview
+  current?: number | null;                       // the track that's open, inverted in the names over the overview
+  note?: { t: number; text: string } | null;     // where the release has that track end
   onView: (v: View) => void;
   onSelect: (edge: EdgeRef) => void;
   onSeek: (time: number) => void;
@@ -78,27 +79,60 @@ export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
 }
 
 const HANDLE_PX = 9;
-// The flags on each track's start and end, "START // A2" and "END // A1", along the top of the zoomed view, each
-// on its track's side: as wide as their words (the canvas font is monospaced, 6px a letter and 1px between).
-const DETAIL_H = 180;
-const FLAG_H = 15, FLAG_Y = 0;
-const flagText = (tr: PlanTrack, edge: Edge) => `${edge === "start" ? "START" : "END"} // ${trackNumber(tr)}`;
-const flagW = (tr: PlanTrack, edge: Edge) => flagText(tr, edge).length * 7 + 9;
+// The flags on each track's start and end, "A2 starts" and "A1 ends", along the top of the zoomed view, each on its
+// track's side: as wide as their words (the canvas font is monospaced, 6px a letter).
+const DETAIL_H = 140;
+const FLAG_H = 17, FLAG_Y = 0;
+const flagText = (tr: PlanTrack, edge: Edge) => `${trackNumber(tr)} ${edge}s`;
+const flagW = (tr: PlanTrack, edge: Edge) => flagText(tr, edge).length * 6 + 12;
 const MIN_SPAN = 2;
-// The flags on clicks marked by hand, "CLICK", along the bottom of the zoomed view (START and END keep the top).
+// The flags on clicks marked by hand, "CLICK", along the bottom of the zoomed view (the starts and ends keep the top).
 const CLICK = "CLICK", CLICK_W = CLICK.length * 7 + 9;
 const CLICK_X_W = FLAG_H + 2;                 // the × that slides out of a flag's right side, to remove the mark
 const RIGHT_CLICK_PX = 8;                     // a right-click looks this far either side of it...
 const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
-const OVER_H = 50;
+const OVER_H = 43;
 
 /** Colours read from CSS, so light and dark mode both work: ink, and orange for what's live or to check. */
 function palette() {
   const c = colours();
-  return { edge: c.ink, dragging: c.accent, excluded: c.line, wave: c.ink, pad: c.mute, outside: c.lineStrong, flagged: c.accent,
-    play: c.accent, mark: c.accent, veil: c.panel, windowEdge: c.ink, text: c.mute, grid: c.lineStrong,
+  return { edge: c.ink, selected: c.accent, excluded: c.faint, wave: c.ink, pad: c.mute, outside: c.lineStrong, flagged: c.accent,
+    play: c.accent, mark: c.accent, veil: c.panel, flagInk: c.paper, windowEdge: c.accent, text: c.mute, grid: c.lineStrong,
     axis: c.ink, nothing: c.mute };
+}
+
+/** What no track keeps, between one's end and the next's start: hatched over, so the edges read as edges. */
+export function drawGaps(ctx: CanvasRenderingContext2D, tracks: PlanTrack[], duration: number, t0: number, t1: number,
+                         width: number, height: number) {
+  const tx = (t: number) => ((t - t0) / (t1 - t0)) * width;
+  const gaps: [number, number][] = [];
+  let from = Math.min(0, tx(0));             // (a close-up can show past the recording's own ends)
+  for (const tr of tracks) {
+    if (tx(tr.starts_at) > from) gaps.push([from, tx(tr.starts_at)]);
+    from = Math.max(from, tx(tr.ends_at));
+  }
+  const last = Math.max(width, tx(duration));
+  if (from < last) gaps.push([from, last]);
+  ctx.save();
+  ctx.strokeStyle = palette().excluded;
+  ctx.lineWidth = 1;
+  for (const [a, b] of gaps) {
+    const lo = Math.max(0, a), hi = Math.min(width, b);
+    if (hi <= lo) continue;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(lo, 0, hi - lo, height);
+    ctx.clip();
+    ctx.beginPath();
+    for (let x = Math.floor(lo / 6) * 6 - height; x < hi; x += 6) {
+      ctx.moveTo(x + 0.5, height);
+      ctx.lineTo(x + 0.5 + height, 0);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 /** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
@@ -140,9 +174,11 @@ export function setup(canvas: HTMLCanvasElement, width: number, height: number) 
   return ctx;
 }
 
-/** Where each moment belongs: a track's music, the padding kept around it, or nothing kept. */
+/** Where each moment belongs: a track's music, the padding kept around it (or a track that's left out), or nothing
+ * kept. */
 function regionAt(tracks: PlanTrack[], t: number): "music" | "pad" | "outside" {
   for (const tr of tracks) {
+    if (!tr.make && t >= tr.starts_at && t <= tr.ends_at) return "pad";
     if (t >= tr.music_start && t <= tr.music_end) return "music";
     if (t >= tr.starts_at && t <= tr.ends_at) return "pad";
   }
@@ -316,41 +352,24 @@ export function Waveform(props: Props) {
     for (let x = 0; x < width; x += 3) ctx.fillRect(x, Math.round(6 + (DETAIL_H - 12) / 2), 1, 1);
     ctx.fillStyle = c.axis;
     ctx.fillRect(0, DETAIL_H, width, 1);
-    // What no track keeps, between one's end and the next's start: hatched, so the edges read as edges.
-    ctx.save();
-    ctx.strokeStyle = c.excluded;
-    ctx.lineWidth = 1;
-    const kept = shown.map((tr) => [tx(tr.starts_at), tx(tr.ends_at)] as const);
-    const gaps: [number, number][] = [];
-    let from = tx(0);
-    for (const [a, b] of kept) {
-      if (a > from) gaps.push([from, a]);
-      from = Math.max(from, b);
-    }
-    if (from < tx(duration)) gaps.push([from, tx(duration)]);
-    for (const [a, b] of gaps) {
-      const lo = Math.max(0, a), hi = Math.min(width, b);
-      if (hi <= lo) continue;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(lo, 0, hi - lo, DETAIL_H);
-      ctx.clip();
-      ctx.beginPath();
-      for (let x = Math.floor(lo / 6) * 6 - DETAIL_H; x < hi; x += 6) {
-        ctx.moveTo(x + 0.5, DETAIL_H);
-        ctx.lineTo(x + 0.5 + DETAIL_H, 0);
-      }
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.restore();
+    drawGaps(ctx, shown, duration, t0, t1, width, DETAIL_H);
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
+    // Where the release has the open track end, when that's well away from where it does.
+    if (props.note && props.note.t >= t0 && props.note.t <= t1) {
+      const x = Math.round(tx(props.note.t)), w = props.note.text.length * 6;
+      ctx.fillStyle = c.edge;
+      for (let y = 0; y < DETAIL_H; y += 3) ctx.fillRect(x, y, 1, 1);
+      const right = x + 6 + w <= width;
+      ctx.fillStyle = c.veil;
+      ctx.fillRect(right ? x + 2 : x - w - 8, DETAIL_H - 15, w + 7, 14);
+      ctx.fillStyle = c.edge;
+      ctx.fillText(props.note.text, right ? x + 6 : x - w - 5, DETAIL_H - 13);
+    }
     // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
-    // automatic, with a START or END flag on the track's side (filled where set by hand); orange while dragged
-    // and while selected (for the arrow keys).
+    // automatic, with a flag on the track's side. The one dragged or selected (for the arrow keys) has a line of
+    // orange, two pixels wide, and its flag turned over to ink.
     ctx.lineWidth = 1;
     ctx.save();
-    ctx.letterSpacing = "1px";
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
     for (const tr of shown) {
@@ -358,23 +377,20 @@ export function Waveform(props: Props) {
         const w = flagW(tr, edge);
         if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
         const x = Math.round(tx(at));
-        const dragging = isLive(tr.index, edge);
-        const colour = dragging ? c.dragging : c.edge;
-        ctx.fillStyle = colour;
-        if (set || dragging) ctx.fillRect(x, 0, 1, DETAIL_H);
+        const on = isLive(tr.index, edge);
+        ctx.fillStyle = on ? c.selected : c.edge;
+        if (on) ctx.fillRect(x - 1, 0, 2, DETAIL_H);
+        else if (set) ctx.fillRect(x, 0, 1, DETAIL_H);
         else for (let y = 0; y < DETAIL_H; y += 6) ctx.fillRect(x, y, 1, 4);
         const fx = edge === "start" ? x : x - w + 1;
-        if (set || dragging) {
-          ctx.fillRect(fx, FLAG_Y, w, FLAG_H);
-          ctx.fillStyle = dragging ? "#fff" : c.veil;
-        } else {
-          ctx.fillStyle = c.veil;
-          ctx.fillRect(fx, FLAG_Y, w, FLAG_H);
-          ctx.strokeStyle = colour;
+        ctx.fillStyle = on ? c.edge : c.veil;
+        ctx.fillRect(fx, FLAG_Y, w, FLAG_H);
+        if (!on) {
+          ctx.strokeStyle = c.edge;
           ctx.strokeRect(fx + 0.5, FLAG_Y + 0.5, w - 1, FLAG_H - 1);
-          ctx.fillStyle = colour;
         }
-        ctx.fillText(flagText(tr, edge), fx + w / 2 + 0.5, FLAG_Y + FLAG_H / 2 + 0.5);
+        ctx.fillStyle = on ? c.flagInk : c.edge;
+        ctx.fillText(flagText(tr, edge), fx + w / 2, FLAG_Y + FLAG_H / 2 + 0.5);
       }
     }
     ctx.restore();
@@ -445,8 +461,7 @@ export function Waveform(props: Props) {
         head.x = x;
         if (x !== null) {
           ctx.fillStyle = c.play;
-          ctx.fillRect(x, 0, 2, h);
-          ctx.fillRect(x - 2, 0, 6, 4);
+          ctx.fillRect(x, 0, 1, h);
         }
       }
       raf = requestAnimationFrame(draw);
@@ -677,8 +692,7 @@ export function Waveform(props: Props) {
 const HATCH = "repeating-linear-gradient(-45deg, var(--line-strong) 0 1px, transparent 1px 5px)";
 
 /** Over the overview, each track's number across its part of the recording, in a box ruled either side, the track
- * the review is on inverted;
- * hatched where no track is, such as the flip. A number brings its track's start into view. */
+ * that's open inverted, and one that's left out struck through; hatched where no track is, such as the flip. A number brings its track's start into view. */
 function Names({ tracks, duration, current, onPick }: {
   tracks: PlanTrack[]; duration: number; current: number | null; onPick: (tr: PlanTrack) => void;
 }) {
@@ -697,11 +711,12 @@ function Names({ tracks, duration, current, onPick }: {
         <span key={a} aria-hidden className="absolute inset-y-0" style={{ left: at(a), width: span(a, b), backgroundImage: HATCH }} />
       ))}
       {tracks.map((tr) => (
-        <button key={tr.index} type="button" onClick={() => onPick(tr)} {...help(`${trackNumber(tr)}: ${tr.title}`)}
+        <button key={tr.index} type="button" onClick={() => onPick(tr)} {...help(`${trackNumber(tr)}: ${tr.title}${tr.make ? "" : " (left out)"}`)}
           aria-label={`Show the start of ${trackNumber(tr)}`}
           className={cx("absolute inset-y-0 truncate px-1 text-left",
             tr.starts_at > 0 && "border-l border-ink", tr.ends_at < duration && "border-r border-ink",
-            tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-hover")}
+            tr.index === current ? "bg-ink text-paper" : "bg-panel hover:bg-hover",
+            !tr.make && cx("line-through", tr.index !== current && "text-mute"))}
           style={{ left: at(tr.starts_at), width: span(tr.starts_at, tr.ends_at) }}>
           {trackNumber(tr)}
         </button>

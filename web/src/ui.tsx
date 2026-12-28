@@ -536,11 +536,13 @@ export function Note({ children, className }: { children: ReactNode; className?:
 }
 
 /** A small × that removes something (a file, a rip). */
-export function RemoveButton({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
+export function RemoveButton({ label, title, onClick, small = false }: {
+  label: string; title: string; onClick: () => void; small?: boolean;
+}) {
   return (
     <button type="button" onClick={onClick} aria-label={label} {...help(title)}
-      className="grid size-7 shrink-0 place-items-center text-mute transition-colors hover:text-ink">
-      <Icon name="close" className="size-3.5" />
+      className={cx("grid shrink-0 place-items-center text-mute transition-colors hover:text-ink", small ? "size-4" : "size-7")}>
+      <Icon name="close" className={small ? "size-3" : "size-3.5"} />
     </button>
   );
 }
@@ -632,6 +634,20 @@ export function Switch({ checked, onChange, label, disabled }: {
         disabled ? "border-dashed border-faint bg-panel" : checked ? "border-ink bg-ink" : "border-ink bg-panel hover:bg-hover")}>
       <span className={cx("absolute top-[2px] left-[2px] size-[12px] transition-transform",
         checked && "translate-x-[18px]", disabled ? "border border-faint bg-panel" : checked ? "bg-paper" : "border border-ink bg-panel")} />
+    </button>
+  );
+}
+
+/** Which rows of a list to include, such as which tracks to make: a square, ticked on ink when it's in. `onInk`: on a
+ * row that's turned over. */
+export function Checkbox({ checked, onChange, label, onInk = false, ...rest }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; onInk?: boolean;
+} & Record<`data-${string}`, string> & { "aria-description"?: string }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} {...rest}
+      className={cx("grid size-[15px] shrink-0 place-items-center border transition-colors",
+        onInk ? "border-paper text-paper" : cx("border-ink", checked ? "bg-ink text-paper" : "bg-panel hover:bg-hover"))}>
+      {checked && <Icon name="check" className="size-3" />}
     </button>
   );
 }

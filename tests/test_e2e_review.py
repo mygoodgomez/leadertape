@@ -5,7 +5,8 @@ import shutil
 
 import pytest
 
-from e2e import AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, found, in_review, pick, shoot
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
+                 pick, shoot)
 
 
 def canvas_inks(page):
@@ -209,36 +210,230 @@ CONTRAST = """([text, back]) => {
 }"""
 
 
-def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(server, page):
-    """A track much longer or shorter than the release says is in orange, in its Release column: on the row the
-    review is on, which is ink (black in light mode, near white in dark), in the orange the page has for text on ink:
-    dark mode's orange for text in light mode, light mode's in dark. As the track's number is when it has something
-    to check. Light mode's reads as text does (4.5:1); dark mode's is the darkest orange the page has."""
-    from playwright.sync_api import expect
-    job, headers = found(page, server)
-    first = page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"][0]
-    r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers,
-                           data={"trims": {"0": {"end": round(first["starts_at"] + 20, 3)}}})     # 15 s short of 0:35
-    assert r.ok, r.text()
-    page.set_viewport_size({"width": 1320, "height": 840})          # wide enough for the Release column
+def too_long(page, server, *others) -> str:
+    """The page open on a rip in review whose second track is said to be 53 s longer than the release (as if it had been
+    measured so), with `others` to check about it. Returns its plan's address."""
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    plan = jobs.plan(job)
+    plan.report.checks = []
+    for text, kind in (("53 s longer than the release.", "cut_off"), *others):
+        plan.report.warn(f"“Second”: {text}", kind, plan.items[1].id)
+    jobs.write_plan(plan, jobs.folder(job) / "plan.json")
     page.goto(f"{server}#/rip/{job}")
-    row = page.get_by_role("button", name="Track 1: First")
+    return f"{server}api/jobs/{job}/plan"
+
+
+def to_check(page, words):
+    """The action bar's line of what's left to check."""
+    return page.get_by_text(words, exact=True)
+
+
+def test_a_release_length_that_differs_reads_on_the_selected_row_in_the_browser(server, page):
+    """A track much longer than the release says it at its row's end: the triangle in orange, the words not. On the
+    row that's open, which is ink (black in light mode, near white in dark), the triangle is in the orange the page has
+    on ink: dark mode's in light mode, light mode's in dark."""
+    from playwright.sync_api import expect
+    page.set_viewport_size({"width": 1320, "height": 840})          # wide enough for all of its words
+    too_long(page, server)
+    row = page.get_by_role("button", name="Track 2: Second")
     row.click()
     expect(row).to_have_attribute("aria-expanded", "true")
-    release = row.get_by_text("0:35", exact=True)
-    expect(release).to_be_visible()
+    words, sign = row.get_by_text("53 s longer than the release"), row.locator("[data-icon=alert]")
+    expect(words).to_be_visible()
     page.mouse.move(*AWAY)
-    for scheme, colour, least in (("light", "rgb(255, 123, 71)", 4.5), ("dark", "rgb(196, 54, 0)", 3.9)):
+    for scheme, colour, ink in (("light", "rgb(255, 123, 71)", "rgb(17, 17, 17)"), ("dark", "rgb(196, 54, 0)", "rgb(236, 236, 234)")):
         page.emulate_media(color_scheme=scheme)
-        expect(release).to_have_css("color", colour)
-        assert page.evaluate(CONTRAST, [release.element_handle(), row.element_handle()]) >= least, scheme
+        expect(sign).to_have_css("color", colour)
+        behind = row.locator("..")
+        expect(behind).to_have_css("background-color", ink)
+        assert page.evaluate(CONTRAST, [words.element_handle(), behind.element_handle()]) >= 7, scheme
+        assert page.evaluate(CONTRAST, [sign.element_handle(), behind.element_handle()]) >= 3, scheme    # (a sign, not words)
     page.emulate_media(color_scheme="light")
+
+
+def test_a_length_that_differs_is_said_once_in_the_browser(server, page):
+    """What's to check about a track is on its row and nowhere else, with how many more there are, and its close-up has
+    the triangle. Open, the track lists each. Looks right takes one off the count in the action bar, which never stops
+    the files being made."""
+    from playwright.sync_api import expect
+    page.set_viewport_size({"width": 1320, "height": 840})
+    too_long(page, server, ("the preview wasn't found here.", "not_found"))
+    said = page.get_by_text(re.compile("53 s longer"))
+    row = page.get_by_role("button", name="Track 2: Second")
+    expect(row).to_contain_text("53 s longer")
+    expect(row).to_contain_text("+ 1 more")
+    expect(said).to_have_count(1)
+    expect(page.get_by_role("button", name="2 end, something to check")).to_be_visible()
+    expect(page.get_by_role("button", name="2 start, something to check")).to_be_visible()     # (the preview's)
+    expect(page.get_by_role("button", name="1 end", exact=True)).to_be_visible()
+    expect(to_check(page, "2 to check")).to_be_visible()
+    expect(page.get_by_role("button", name="Make 2 MP3s")).to_be_enabled()
+    row.click()
+    opened = page.locator("#track-1")
+    expect(opened.get_by_role("button", name="Looks right")).to_have_count(2)
+    opened.get_by_role("listitem").filter(has_text="53 s longer than the release").get_by_role("button", name="Looks right").click()
+    expect(said).to_have_count(0)
+    expect(row).to_contain_text("The preview wasn't found here")
+    expect(to_check(page, "1 to check")).to_be_visible()
+    opened.get_by_role("button", name="Looks right").click()
+    expect(to_check(page, "Nothing left to check")).to_be_visible()
+
+
+def test_a_track_left_out_in_the_browser(server, page):
+    """Unticking Make leaves a track out: it stays in the list, what's to check about it doesn't count, and the main
+    button makes one fewer. With none ticked there's nothing to make, which the button says. ⌘Z ticks it again, and
+    what was to check is back."""
+    from playwright.sync_api import expect
+    plan_url = too_long(page, server)
+    make = lambda: [t["make"] for t in page.request.get(plan_url).json()["tracks"]]
+    second, first = page.get_by_role("checkbox", name="Make “Second”"), page.get_by_role("checkbox", name="Make “First”")
+    expect(second).to_have_attribute("aria-checked", "true")
+    expect(to_check(page, "1 to check")).to_be_visible()
+    second.click()
+    expect(second).to_have_attribute("aria-checked", "false")
+    row = page.get_by_role("button", name="Track 2: Second")
+    expect(row).to_contain_text("left out")
+    expect(row).to_have_attribute("aria-expanded", "false")                          # the tick isn't the row
+    expect(page.get_by_text("2 tracks · 1 left out", exact=True)).to_be_visible()
+    expect(to_check(page, "Nothing left to check")).to_be_visible()
+    expect(page.get_by_text(re.compile("53 s longer"))).to_have_count(0)
+    expect(page.get_by_role("button", name="Make 1 MP3", exact=True)).to_be_enabled()
+    expect(page.get_by_role("button", name="Make 1 MP3", exact=True)).to_have_text("Make 1 MP3 →")
+    assert make() == [True, False]
+    first.click()
+    none = page.get_by_role("button", name="Make 0 MP3s")
+    expect(none).to_be_disabled()
+    expect(none.locator("..")).to_have_attribute("aria-description", "Every track is left out. Tick Make on one to make it.")
+    first.click()
+    expect(page.get_by_role("button", name="Make 1 MP3", exact=True)).to_be_enabled()
+    for _ in range(3):
+        page.keyboard.press("Meta+z")
+    expect(page.get_by_role("button", name="Make 2 MP3s")).to_be_enabled()
+    expect(to_check(page, "1 to check")).to_be_visible()
+    assert make() == [True, True]
+
+
+def test_only_the_tracks_ticked_are_made_in_the_browser(server, page):
+    """A track that's left out isn't among the files being made, or on Done."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.get_by_role("checkbox", name="Make “First”").click()
+    page.get_by_role("button", name="Make 1 MP3", exact=True).click()
+    files = files_box(page).get_by_role("listitem")
+    expect(files).to_have_count(1, timeout=120_000)
+    expect(files).to_contain_text("TEST Artist - Second.mp3")
+    expect(page.get_by_text(re.compile(r"^1 MP3 // "))).to_be_visible()
+
+
+def test_the_close_ups_in_the_browser(server, page):
+    """Each track's start and end, close up: one pressed is gone to, becomes the one selected, and is heard. J and K go
+    through them all in order, hearing each. Folded away, they stay so on another rip, and after a reload."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.set_viewport_size({"width": 1320, "height": 840})
+    ups = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    expect(ups).to_have_text(["1 start", "1 end", "2 start", "2 end"])
+    tracks = page.request.get(page.url.split("#")[0] + "api/jobs/" + page.url.split("/")[-1] + "/plan").json()["tracks"]
+    at = [t[k] for t in tracks for k in ("starts_at", "ends_at")]
+    selected = lambda: ups.evaluate_all("(all) => all.map((b) => b.getAttribute('aria-pressed'))").index("true")
+
+    def heard(n, go):
+        """`go`, which plays a couple of seconds either side of edge `n`."""
+        with page.expect_request(lambda r: "/audio?" in r.url) as asked:
+            go()
+        start, end = (float(re.search(rf"[?&]{k}=([\d.]+)", asked.value.url)[1]) for k in ("start", "end"))
+        assert start == pytest.approx(max(0, at[n] - 2), abs=0.01) and end == pytest.approx(at[n] + 2, abs=0.6)
+        assert selected() == n and ups.evaluate_all("(all) => all.filter((b) => b.ariaPressed === 'true').length") == 1
+
+    heard(2, ups.nth(2).click)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    heard(1, lambda: page.keyboard.press("j"))
+    heard(0, lambda: page.keyboard.press("j"))
+    for n in (1, 2, 3):
+        heard(n, lambda: page.keyboard.press("k"))
+    page.keyboard.press("Space")
+
+    fold = page.get_by_role("button", name="Close-ups", exact=True)
+    expect(fold).to_have_attribute("aria-expanded", "true")
+    fold.click()
+    expect(ups).to_have_count(0)
+    page.reload()
+    expect(fold).to_have_attribute("aria-expanded", "false")
+    analysed(page, server)                                                # another rip
+    expect(fold).to_have_attribute("aria-expanded", "false")
+    expect(ups).to_have_count(0)
+    fold.click()
+    expect(ups).to_have_count(4)
+
+
+@pytest.mark.looks("Review.tsx", "ReviewTracks.tsx", "CloseUps.tsx", "Waveform.tsx", "main.tsx", "RipStages.tsx")
+def test_the_tracks_are_on_screen_as_review_opens_in_the_browser(server, page):
+    """At 1320 by 840, with the close-ups showing, every track is above the action bar as the review opens, with nothing
+    scrolled. And nothing on the page is wider than it is, at that width or in the smallest window."""
+    from playwright.sync_api import expect
+    page.set_viewport_size({"width": 1320, "height": 840})
+    too_long(page, server)
+    expect(page.get_by_role("button", name="1 start", exact=True)).to_be_visible()
+    last = page.get_by_role("button", name="Track 2: Second")
+    expect(last).to_be_visible()
+    box, bar = last.bounding_box(), page.get_by_role("button", name="Make 2 MP3s").bounding_box()
+    # Two tracks here, and room for the four of a 12-inch: a row is 32 px.
+    assert box["y"] + box["height"] + 2 * 32 <= bar["y"] - 9, (box, bar)     # (the button is 10 px down in its bar)
+    last.click()
+    for width in (1320, 1100):
+        page.set_viewport_size({"width": width, "height": 840})
+        # Once the waveforms are drawn at the new width, a moment after the window has it; if they never are, it fails.
+        main = page.get_by_role("main").element_handle()
+        page.wait_for_function("([m, w]) => innerWidth === w && m.scrollWidth <= m.clientWidth", arg=[main, width])
+        opened = page.locator("#track-1").bounding_box()
+        for name in ("Play the start", "Play the end", "Set the start to", "Set the end to"):
+            b = page.get_by_role("button", name=name).bounding_box()
+            assert opened["x"] < b["x"] and b["x"] + b["width"] < opened["x"] + opened["width"], (width, name)
+
+
+def test_the_keys_show_while_command_is_held_in_the_browser(server, page):
+    """⌘ held shows the keys on their buttons; let go, or pressed with another key, they're gone."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    page.get_by_role("button", name="Track 1: First").click()
+    keys = page.locator("[data-key]")
+    expect(keys).to_have_count(0)
+    page.keyboard.down("Meta")
+    expect(keys).to_have_text(["Space", "J", "K", "I", "O"])
+    page.keyboard.up("Meta")
+    expect(keys).to_have_count(0)
+    page.keyboard.press("Meta+z")
+    page.wait_for_timeout(500)
+    expect(keys).to_have_count(0)
+
+
+def test_the_genre_is_chosen_on_the_release_s_heading_in_the_browser(server, page):
+    """A release with no genre says so on its heading, with some to choose from; one pressed is its genre, and there's
+    nothing left to check."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    plan = jobs.plan(job)
+    [(key, release)] = plan.found.items()
+    release.genre, release.style_hints = "", ["Tech House", "Techno"]
+    plan.report.checks = []
+    plan.report.warn("No genre for TEST Artist – TEST EP: set one under Edit release info.", "release", about="genre", release=key)
+    jobs.write_plan(plan, jobs.folder(job) / "plan.json")
+    page.goto(f"{server}#/rip/{job}")
+    heading = page.locator("#release-0")
+    expect(heading.get_by_text("No genre", exact=True)).to_be_visible()
+    expect(to_check(page, "1 to check")).to_be_visible()
+    heading.get_by_role("button", name="Techno", exact=True).click()
+    expect(heading.get_by_text("No genre", exact=True)).to_have_count(0)
+    expect(to_check(page, "Nothing left to check")).to_be_visible()
+    assert page.request.get(f"{server}api/jobs/{job}/plan").json()["releases"][0]["genre"] == "Techno"
 
 
 def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     """The EQ's switch sends no EQ when off, and its bands again when on, even after a reload; a track's start typed
-    in its row is set there, said to be set by hand, and Auto (that edge) or Revert (both) puts it back where
-    Leadertape had it."""
+    in its row is set there, said to be set by hand, and Auto puts it back where Leadertape had it; with both set by
+    hand, Revert puts back both."""
     from playwright.sync_api import expect
     bands = {"bell_hz": 1000, "bell_db": 2, "high_shelf_hz": 9000, "high_shelf_db": -3}
     # Once the inspector's names have their example (asked for a moment after they're shown): the reload below
@@ -274,7 +469,9 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     expect(row.get_by_text("Set by hand", exact=True)).to_be_visible()     # the start; the end is auto-detected
     expect(row.get_by_text("Auto-detected", exact=True)).to_be_visible()
     shoot(page, "2g-review-a-track-open")
-    # Auto puts the one edge back on its own; Revert puts both back.
+    # Auto puts the one edge back on its own. With both set there's Revert, which puts both back as one change.
+    revert = page.get_by_role("button", name="Revert", exact=True)
+    expect(revert).to_have_count(0)
     with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
         row.get_by_role("button", name="Start: back to auto-detected").click()
     expect(row.get_by_text("Set by hand", exact=True)).to_have_count(0)
@@ -284,11 +481,17 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
         start.press("Enter")
     assert plan()["tracks"][1]["start_set"]
+    end, ended = page.get_by_label("End", exact=True), plan()["tracks"][1]["ends_at"]
+    end.fill(f"{int((ended - 0.5) // 60)}:{(ended - 0.5) % 60:06.3f}")
     with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
-        page.get_by_role("button", name="Revert", exact=True).click()
-    expect(page.get_by_role("button", name="Revert", exact=True)).to_be_hidden()
+        end.press("Enter")
+    assert plan()["tracks"][1]["end_set"]
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        revert.click()
+    expect(revert).to_be_hidden()
     track = plan()["tracks"][1]
     assert not track["start_set"] and track["starts_at"] == pytest.approx(before, abs=0.002)
+    assert not track["end_set"] and track["ends_at"] == pytest.approx(ended, abs=0.002)
 
 
 def test_a_click_marked_by_hand_in_the_browser(server, page):
@@ -376,7 +579,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     assert plan()["marks"] == [] and listed.count() == 0
 
     # A CLICK flag shows an × beside it while the pointer is on it, which removes the mark. (The view is 20 s around
-    # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 180 px high.)
+    # the first track's end; the flag starts at the click, along the bottom of the zoomed view, 140 px high.)
     page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + 60, button="right")
     with page.expect_response(is_edit, timeout=10_000):
         page.get_by_role("menu", name="Click").get_by_role("menuitem").click()
@@ -388,7 +591,7 @@ def test_a_click_marked_by_hand_in_the_browser(server, page):
     x = box["x"] + box["width"] * ((m["found"] if m["found"] is not None else m["at"]) - (end - 10)) / 20
     remove = page.get_by_role("button", name="Remove this mark")
     expect(remove).to_have_count(0)
-    page.mouse.move(x + 20, box["y"] + 172)
+    page.mouse.move(x + 20, box["y"] + 132)
     expect(remove).to_be_visible()
     with page.expect_response(is_edit, timeout=10_000):
         remove.click()

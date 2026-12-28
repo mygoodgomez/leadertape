@@ -41,7 +41,7 @@ from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..rip import archive, art, migrate
 from ..rip.output import OutputSpec
-from ..rip.plan import Options, Plan
+from ..rip.plan import ALL_LEFT_OUT, Options, Plan
 from ..sound import audio
 from ..sound.sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 from .notices import Notifier, rip_name
@@ -885,6 +885,8 @@ class JobManager:
             job = self.get(job_id)
             if job.status not in ("review", "done"):
                 raise LeadertapeError("The tracks have to be found before the files can be made.")
+            if (plan := self.plan(job_id)) and not plan.making:
+                raise LeadertapeError(ALL_LEFT_OUT)
             self.recording_there(job)
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
             if not replace:

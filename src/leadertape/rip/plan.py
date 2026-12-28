@@ -7,8 +7,8 @@ It's saved in four parts, by where each thing comes from:
 
 - `measured`: what ID tracks found. The recordings, the releases as they were found, the tracks and which release's
   each is, the sides, the checks. Nothing but ID'ing the tracks writes it.
-- `decided`: what the person chose. The settings, the starts and ends and track changes set by hand, the tags, the
-  checks dealt with, the clicks marked. An edit changes this alone.
+- `decided`: what the person chose. The settings, the starts and ends and track changes set by hand, the tracks left
+  out, the tags, the checks dealt with, the clicks marked. An edit changes this alone.
 - `derived`: worked out from those two, again after each edit that bears on it. Where each track is, the cleanup's
   stages. Kept so that a rip opens without the recording being read.
 - `made`: what the last make of the files did.
@@ -62,11 +62,14 @@ MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs
 MADE_REPORT = ("checks", "notes", "chain", "cleanup_notes")
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
+GAP_NEAR = 6.0           # a gap this near (s) to where the release has a track end is where it could end
+GAP_LEVEL = -45.0        # the loudest a gap is (dBFS): louder, the tracks may run into each other (track_edges)
 LENGTH_NOTE_S = 2.0      # every track this much longer (or shorter) than the release: say so
 NO_WOW = "No side of this recording wobbles enough to need correction."
 NO_SPEED_READING = ("No locked groove was recorded that the turntable's speed could be measured from: let the needle "
                     "ride it for 15 seconds at the end of a side.")
 NO_SPEED = "The turntable's speed was right, to within 0.1%, so there's nothing to correct."
+ALL_LEFT_OUT = "Every track is left out: tick Make on one to make it."
 WRONG = "wrong"          # what a check of kind "speed" is about, when the record was played at the wrong speed altogether
 WRONG_SPEED = "The record was played at the wrong speed: record it again at the right one."
 
@@ -119,6 +122,7 @@ class Item:
     cap_hit: bool = False
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
+    make: bool = True               # whether it gets a file: False, the person left it out
 
     @property
     def file(self) -> Path | None:
@@ -364,11 +368,16 @@ class Plan:
         return next((s for s in self.sides if s.id == self.items[index].side), None)
 
     @property
+    def making(self) -> list[Item]:
+        """The tracks that get a file: all but those left out."""
+        return [it for it in self.items if it.make]
+
+    @property
     def base_name(self) -> str:
         """The release's name (the first, when there are several), for the report, so rips recorded
         on the same day, which share a folder, each keep theirs."""
         from .tagging import safe_filename
-        rel = self.releases[self.items[0].release_id] if self.items else None
+        rel = self.releases[(self.making or self.items)[0].release_id] if self.items else None
         name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
         if len(self.releases) > 1:
             name += f" + {len(self.releases) - 1} more"
@@ -378,7 +387,7 @@ class Plan:
     def out_dir(self) -> Path:
         """The rip's folder, where the report goes: the first track's, as the folder's name can come from
         its tags."""
-        return self.folder_of(self.items[0]) if self.items else self.options.out_root
+        return self.folder_of((self.making or self.items)[0]) if self.items else self.options.out_root
 
     @property
     def report_file(self) -> Path:
@@ -403,7 +412,7 @@ class Plan:
     @property
     def folders(self) -> list[Path]:
         """Every folder the tracks' files go in, in the tracks' order: one, or one for each release, say."""
-        return list(dict.fromkeys(self.folder_of(it) for it in self.items)) or [self.options.out_root]
+        return list(dict.fromkeys(self.folder_of(it) for it in self.making or self.items)) or [self.options.out_root]
 
     @property
     def folder(self) -> Path:
@@ -411,8 +420,8 @@ class Plan:
         return Path(os.path.commonpath(self.folders))
 
     def plan_files(self) -> list[dict[str, Path]]:
-        """Each track's file per format, as the templates name them. Names that collide in a folder get
-        ' (2)' and so on."""
+        """Each track's file per format, as the templates name them; none for one that's left out. Names that collide
+        in a folder get ' (2)' and so on, one left out counting too: leaving it out renames no other."""
         spec = self.options.output
         used: set[tuple[str, str]] = set()
         out = []
@@ -423,7 +432,7 @@ class Plan:
             while (str(folder).lower(), name.lower()) in used:
                 name, n = f"{base} ({n})", n + 1
             used.add((str(folder).lower(), name.lower()))
-            out.append({f: spec.path(folder, name, f) for f in spec.formats})
+            out.append({f: spec.path(folder, name, f) for f in spec.formats} if it.make else {})
         return out
 
     # --- the recording's cached files ---------------------------------------------------------------
@@ -541,15 +550,38 @@ class Plan:
                                              upper=upper, offset=self.offset)
         for it, seg in zip(self.items, segments):
             it.segment = seg
-        self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
         # One moved by hand is where the person wants it.
         self.report.settled |= {c.id for c in self.report.checks if c.kind == "split" and c.track in self.overrides}
-        for i, it in enumerate(self.items):
+        for i in range(len(self.items)):
             self._apply_trim(i)
+        self.check_lengths()
+
+    def check_lengths(self) -> None:
+        """The checks on whether a track is cut off or too long, as the tracks are now, in the lengths the page shows."""
+        from .sound_code import track_edges
+        self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
+        for i, it in enumerate(self.items):
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
             trimmed = it.trim_in is not None or it.trim_out is not None
-            if not trimmed and (warning := track_edges.cut_off_warning(it.segment)):
+            if not trimmed and (warning := track_edges.cut_off_warning(it.segment, self.made_length(i))):
                 self.report.add(cut_off(it, it.out_title, warning))
+
+    def set_make(self, index: int, make: bool) -> None:
+        """Make a file of track `index`, or leave it out. It stays in the list, and the others keep their numbers."""
+        if not 0 <= index < len(self.items):
+            raise LeadertapeError(f"There's no track {index}.")
+        self.items[index].make = make
+
+    def gap_after(self, index: int) -> float | None:
+        """Where a track that comes out longer than the release says could end instead (s, recording): the quiet spot
+        nearest to where the release has it end, if there's one within GAP_NEAR of that. None with no such spot."""
+        seg = self.items[index].segment
+        if not seg.reference or self.made_diff(index) <= 0:
+            return None
+        ends = seg.cut_start + seg.reference / (self.speed_fix(index) or 1.0)
+        near = [c.time for c in seg.candidates if c.level <= GAP_LEVEL and abs(c.time - ends) <= GAP_NEAR
+                and seg.cut_start + MIN_TRACK < c.time < seg.cut_end - GAP_NEAR / 2]
+        return self.offset + min(near, key=lambda t: abs(t - ends)) if near else None
 
     def dismiss(self, check: str) -> None:
         """Mark a warning or an uncertain track change as checked, by its id: it's off the list, and stays off it when
@@ -613,11 +645,19 @@ class Plan:
 
     def to_check(self) -> list[Check]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
-        from making the MP3s."""
+        from making the MP3s. Not those about a track that's left out: they're there again once it isn't."""
         done = self.corrected()
-        found = [c for c in self.report.open() if c.id not in done and c.kind not in FYI]
-        made = [c for c in self.result.open() if c.made and c.kind not in FYI] if self.result else []
+        found = [c for c in self.report.open() if c.id not in done and c.kind not in FYI and self._matters(c)]
+        made = [c for c in self.result.open() if c.made and c.kind not in FYI and self._matters(c)] if self.result else []
         return sorted(found, key=lambda c: c.kind != "split") + made            # (sorted keeps their order)
+
+    def _matters(self, c: Check) -> bool:
+        """Whether a check is about something that's made: a track that isn't left out, or for a track change, either of
+        the two it's between."""
+        i = next((i for i, it in enumerate(self.items) if it.id == c.track), None)
+        if i is None:
+            return True
+        return any(it.make for it in self.items[i:i + 2 if c.kind == "split" else i + 1])
 
     # --- clicks marked by hand ---------------------------------------------------------------------------
 
@@ -786,6 +826,7 @@ class Plan:
         if on and (why := self.speed_why()):
             raise LeadertapeError(why)
         self.options.fix_speed = on
+        self.check_lengths()             # (it makes every track a little longer or shorter)
 
     def made_length(self, index: int) -> float:
         """Track `index`'s file's length (s): its in to out point, longer or shorter by the speed it's corrected by."""
@@ -875,6 +916,7 @@ class Plan:
             "decided": {
                 "options": options, "splits": self.overrides,
                 "trims": {i: t for i, t in trims.items() if any(edge is not None for edge in t.values())},
+                "make": {it.id: it.make for it in self.items if not it.make},
                 "tags": {it.id: it.tags for it in self.items if it.tags},
                 "releases": {key: edits for key, edits in self.release_edits.items() if edits},
                 "settled": sorted(self.report.settled), "marks": self.marks},
@@ -900,6 +942,7 @@ class Plan:
             trim = decided["trims"].get(row["id"], {})
             it = _load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
                               "trim_out": trim.get("end"), "tags": decided["tags"].get(row["id"], {}),
+                              "make": decided["make"].get(row["id"], True),
                               **(made["tracks"].get(row["id"], {}) if made else {})})
             if row["release_track"] is not None:
                 it.track = found[it.release_id].tracks[row["release_track"]]
@@ -934,7 +977,7 @@ class Plan:
 
 def cut_off(it: Item, title: str, warning: str) -> Check:
     """The check that a track (`title`, as it's called now) may be cut off."""
-    return Check(check_id("cut_off", it.id), f"“{title}” {warning}.", "cut_off", it.id)
+    return Check(check_id("cut_off", it.id), f"“{title}”: {warning}.", "cut_off", it.id)
 
 
 def mark_time(t: float) -> str:

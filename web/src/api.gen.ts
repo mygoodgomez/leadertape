@@ -376,12 +376,15 @@ export interface PlanCheck {
   kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
   track: number | null;
   at: number | null;
+  release: string | null;
+  about: string;
 }
 
 export interface PlanEdit {
   splits?: Record<string, number>;
   tags?: Record<string, Record<string, string>>;
   trims?: Record<string, TrimEdit>;
+  make?: Record<string, boolean>;
   dismiss?: string[];
   cleanup?: CleanupEdit | null;
   loud?: LoudEdit | null;
@@ -423,6 +426,7 @@ export interface PlanRelease {
   total: number;
   catno: string | null;
   missing: MissingTrack[];
+  genre_ideas: string[];
 }
 
 export interface PlanSettings {
@@ -465,6 +469,8 @@ export interface PlanTrack {
   min_start: number;
   max_end: number;
   checks: string[];
+  make: boolean;
+  gap: number | null;
   edited: string[];
 }
 

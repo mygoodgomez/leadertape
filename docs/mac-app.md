@@ -589,7 +589,7 @@ A rip's folder has its `job.json` (where it's got to, and what was asked for), a
   checksum, and no path into it is saved.
 - **The plan's four parts:** `measured`, what ID tracks found (the recordings, the releases, the tracks, the sides with
   their wow and speed, the checks); `decided`, what the person chose (the settings, the starts, ends and track changes
-  set by hand, the tags, the checks dealt with, the clicks marked); `derived`, worked out from those two (where each
+  set by hand, the tracks left out, the tags, the checks dealt with, the clicks marked); `derived`, worked out from those two (where each
   track is, the cleanup's stages); and `made`, what the last make did. An edit changes what was decided, and derives
   again what follows from it.
 - **By id, never by place or by words.** A track's id is its release with its position there, or its title, so it's the

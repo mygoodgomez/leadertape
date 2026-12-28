@@ -41,6 +41,20 @@ def test_a_plan_as_the_page_shows_it(plan, tmp_path):
     assert Path(page["first_file"]).is_relative_to(tmp_path)
 
 
+def test_a_track_left_out_and_a_release_with_no_genre(plan, tmp_path):
+    page = views.summarise(plan, "TEST-rip", tmp_path)
+    assert [t["make"] for t in page["tracks"]] == [True, True] and "First" in page["first_file"]
+    (release,) = plan.releases.values()
+    release.genre, release.style_hints = "", ["Electronic", "Experimental", "Deep House", "Dub Techno", "Leftfield"]
+    plan.set_make(0, False)
+    page = views.summarise(plan, "TEST-rip", tmp_path)
+    schemas.Plan.model_validate(page)
+    assert [t["make"] for t in page["tracks"]] == [False, True] and "Second" in page["first_file"]
+    assert page["releases"][0]["genre_ideas"] == ["House", "Techno", "Experimental"]
+    release.genre = "Techno"
+    assert views.summarise(plan, "TEST-rip", tmp_path)["releases"][0]["genre_ideas"] == []
+
+
 def test_the_split_after_a_track(plan):
     split = views.split_info(plan, 0)
     assert split["time"] == 63.5 and not split["flagged"] and split["doubt"] is None and not split["moved"]

@@ -126,6 +126,7 @@ class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
     trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
+    make: dict[int, bool] = {}                  # track index → whether it gets a file, or is left out
     dismiss: list[str] = []                     # things to check, ticked off: their ids
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
@@ -712,6 +713,8 @@ class PlanTrack(Out):
     min_start: float                 # how far its start and end can go: the splits either side of it
     max_end: float
     checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
+    make: bool                       # whether it gets a file: false, it's left out
+    gap: float | None                # for one longer than the release says: the quiet spot (s) it could end at instead
     edited: list[str]
 
 
@@ -727,6 +730,8 @@ class PlanCheck(Out):
     kind: CheckKind
     track: int | None                # the track it's about; for a split, the track before it
     at: float | None                 # where in the recording it is (s), for something at a moment in a track
+    release: str | None              # the release it's about (its id), when it's about one's tags or cover
+    about: str                       # which it is, of the things of its kind there can be to say ("genre": none)
 
 
 class MissingTrack(Out):
@@ -752,6 +757,7 @@ class PlanRelease(Out):
     total: int
     catno: str | None                # its catalogue number, if known
     missing: list[MissingTrack]      # its tracks that aren't on the recording, in its order
+    genre_ideas: list[str]           # with no genre: up to three to offer, from its style tags
 
 
 class CleanSettings(Out):

@@ -46,6 +46,7 @@ def test_plan_survives_saving(job, tmp_path):
     plan.save(path)
     again = Plan.load(path)
     assert again.to_dict() == plan.to_dict()
+    assert [it.make for it in again.items] == [True, True]
     rel = again.releases[again.items[0].release_id]
     assert again.items[0].track is None or again.items[0].track in rel.tracks
 
@@ -609,6 +610,88 @@ def test_a_dismissed_warning_stays_dismissed_after_edits(job):
     assert not again.report.find("cut_off", first)
 
 
+def test_a_track_left_out_gets_no_file_and_changes_no_other(job):
+    """Left out, a track stays in the list with its start and end, and gets no file: the other's number, total and name are
+    as they were. The cue sheet and the splits beside the recording, which are of the recording, still have it. Left
+    in again, it's made."""
+    longer(job)
+    job.output.archive = True
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    first, second = plan.items
+    for n, it in enumerate(plan.items, 1):                          # as on a release that numbers them
+        it.track.number, it.track.position = n, f"A{n}"
+    plan.releases[first.release_id].total = 2
+    names = [f["mp3"].name for f in plan.plan_files()]
+    plan.set_make(0, False)
+    assert [f.name for files in plan.plan_files() for f in files.values()] == names[1:]
+    _, got = quiet(pipeline.render, plan)
+    assert not first.files and [f.name for f in second.files.values()] == names[1:]
+    assert [f.name for f in plan.folder.glob("*.mp3")] == names[1:]
+    tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json",
+                                      str(second.file)], capture_output=True, text=True).stdout)["format"]["tags"]
+    assert tags["track"] == "2/2"
+    assert {e.track for e in got if e.kind == "made"} == {2}
+    splits = json.loads(next(job.audio.parent.glob("* - splits.json")).read_text())
+    assert [(t["title"], len(t["files"])) for t in splits["tracks"]] == [("First", 0), ("Second", 1)]
+    assert "TITLE \"First\"" in next(job.audio.parent.glob("*.cue")).read_text()
+    report = plan.report_file.read_text()
+    assert "- Left out, so not made: A1 First." in report and "TEST Artist - First" not in report
+    plan.set_make(0, True)
+    quiet(pipeline.render, plan)
+    assert [f.name for f in sorted(plan.folder.glob("*.mp3"))] == names
+    plan.set_make(0, False), plan.set_make(1, False)
+    with pytest.raises(LeadertapeError, match="^Every track is left out"):
+        quiet(pipeline.render, plan)
+
+
+def test_a_check_on_a_track_left_out_isnt_there_until_its_put_back(job):
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    first, second = (it.id for it in plan.items)
+    plan.report.checks = []
+    plan.report.warn("TEST first", "clipping", first)
+    plan.report.warn("TEST second", "clipping", second)
+    plan.report.warn("TEST the recording", "hum")
+    plan.report.doubt(first, plan.items[0].segment.split_after.time, "TEST change")
+    texts = lambda: {c.text for c in plan.to_check()}              # noqa: E731
+    assert texts() == {"TEST first", "TEST second", "TEST the recording", "TEST change"}
+    plan.set_make(0, False)                                        # (the change is where the second starts, too)
+    assert texts() == {"TEST second", "TEST the recording", "TEST change"}
+    plan.set_make(1, False)
+    assert texts() == {"TEST the recording"}
+    plan.set_make(0, True)
+    assert texts() == {"TEST first", "TEST the recording", "TEST change"}
+
+
+def test_a_length_difference_is_said_once(job):
+    """A track far longer than the release says has a check of its own, so the change beside it doesn't say so too; one
+    not far enough off for that has it said there."""
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    segments = [it.segment for it in plan.items]
+    segments[0].flags, segments[0].abrupt_end = [], False
+    segments[0].reference = segments[0].file_length - 30
+    assert pipeline.collect_flags(plan.items, segments, None) == []
+    segments[0].flags = ["TEST another reason"]
+    assert pipeline.collect_flags(plan.items, segments, None)[0]["reasons"] == ["TEST another reason"]
+    segments[0].flags, segments[0].reference = [], segments[0].file_length + 8
+    (flagged,) = pipeline.collect_flags(plan.items, segments, None)
+    assert flagged["reasons"] == [f"“First” is {8} s shorter than the release"]
+
+
+def test_the_gap_a_track_that_s_too_long_could_end_at(job):
+    """The quiet spot nearest to where the release has it end, within a few seconds, and quiet enough to be a gap."""
+    from leadertape.sound.sound_types import Candidate
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    seg = plan.items[1].segment
+    seg.reference = seg.file_length - 15
+    ends = seg.cut_start + seg.reference
+    seg.candidates = [Candidate(ends + 5, -80), Candidate(ends - 1.5, -70), Candidate(ends + 0.5, -20)]
+    assert plan.gap_after(1) == pytest.approx(plan.offset + ends - 1.5)
+    seg.candidates = [Candidate(ends + 9, -80), Candidate(ends + 0.5, -20)]
+    assert plan.gap_after(1) is None
+    seg.reference, seg.candidates = seg.file_length + 15, [Candidate(ends, -80)]
+    assert plan.gap_after(1) is None                              # it's shorter than the release says
+
+
 # --- the four parts of a saved plan, and ids ----------------------------------------------------------------------
 
 def saved(plan) -> dict:
@@ -630,7 +713,8 @@ def test_an_edit_changes_what_was_decided_and_what_follows_from_it_alone(job):
              lambda p: p.set_cover(key, job.out_root / "TEST cover.png"), lambda p: p.set_cover(key, None),
              lambda p: p.mark(20.0, (19.95, 20.05)), lambda p: p.unmark(20.0),
              lambda p: p.dismiss(p.to_check()[0].id), lambda p: p.set_eq(None),
-             lambda p: p.set_output(type(p.options.output)(formats=["flac"]))]
+             lambda p: p.set_output(type(p.options.output)(formats=["flac"])), lambda p: p.set_make(0, False),
+             lambda p: p.set_make(0, True)]
     moves = [lambda p: p.move_split(0, p.items[0].segment.split_after.time - 0.4),
              lambda p: p.set_trim(0, start=1.5), lambda p: p.set_trim(1, end=p.items[1].segment.cut_end - 1.25),
              lambda p: p.set_cleanup(CleanSpec(declick="normal", tracks={2}), None)]
@@ -648,13 +732,14 @@ def test_an_edit_changes_what_was_decided_and_what_follows_from_it_alone(job):
 
 def test_tracks_found_again_keep_what_was_decided(job):
     """ID tracks run again, as a new measured part with what was decided kept and the rest derived again: a start set by
-    hand and a dismissed check are still so, and so is one that's worded another way now. (No button does this yet.)"""
+    hand, a track left out and a dismissed check are still so, and so is one that's worded another way now. (No button does this yet.)"""
     plan, _ = quiet(pipeline.analyse, job, offline())
     first, second = (it.id for it in plan.items)
     plan.set_trim(1, start=plan.items[1].segment.cut_start + 0.3337)
     plan.set_tags(0, title="First (Edit)")
     genre = next(c for c in plan.to_check() if c.about == "genre")
     plan.dismiss(genre.id)
+    plan.set_make(0, False)
     changed = plan.items[0].segment.split_after.time
     plan.move_split(0, changed - 0.3)
     old = saved(plan)
@@ -670,6 +755,7 @@ def test_tracks_found_again_keep_what_was_decided(job):
     found.set_cleanup(found.options.clean, found.options.loud)
     assert [it.id for it in found.items] == [first, second] and found.items[0].out_title == "First (Edit)"
     assert found.items[1].trim_in == plan.items[1].trim_in == found.items[1].segment.cut_start
+    assert [it.make for it in found.items] == [False, True]
     assert said["text"] not in [c.text for c in found.to_check()]
     assert "TEST the same thing" not in pipeline.render_report(found, dry_run=True)
     assert [c.id for c in found.to_check()] == [c.id for c in plan.to_check()]

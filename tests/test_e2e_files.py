@@ -26,7 +26,7 @@ def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypat
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     title = making.get_by_text("Waiting for the recording to stop", exact=True)
     try:
-        page.get_by_role("button", name="Make MP3s").click()
+        page.get_by_role("button", name="Make 2 MP3s").click()
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
         # Held up by the recording, and why: nothing is wrong, so it's a plain notice.
         expect(title).to_be_visible()
@@ -52,7 +52,7 @@ def test_making_the_files_in_the_browser(server, page):
     long enough to see the rows."""
     from playwright.sync_api import expect
     analysed(page, server, cleanup={"declick": "normal", "dehiss": 6}, tags={1: {"title": "Second (Edit)"}})
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     # While they're made, a row per track, made a track at a time (each cleaned first); recording waits.
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
@@ -80,7 +80,7 @@ def test_making_the_files_in_the_browser(server, page):
     shoot(page, "3-review-made")
     # Make MP3s (never "again") asks before replacing the ones there, the tracks (not the report, which is written
     # anew with them): Cancel leaves everything as it was.
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
     expect(ask).to_contain_text("2 files with these names are already in")
     expect(ask.get_by_role("listitem")).to_have_text(["TEST Artist - First.mp3", "TEST Artist - Second (Edit).mp3"])
@@ -88,7 +88,7 @@ def test_making_the_files_in_the_browser(server, page):
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
     expect(page.get_by_text("Made", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     ask.get_by_role("button", name="Replace").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
 
@@ -168,7 +168,7 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
 
     # Asked before replacing them: the folder and each file listed show it in the Finder, and the question stays. One
     # moved away meanwhile says so, in the dialog. (The report isn't listed: it's written anew without asking.)
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     ask = page.get_by_role("dialog", name="Replace files")
     shown.clear()
     ask.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$")).click()
@@ -209,7 +209,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     monkeypatch.setattr(encoding, "encode_track", held)
     plan_url = analysed(page, server, cleanup={"declick": "normal"})
     job = plan_url.split("/")[-2]
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     first, second = making.get_by_role("listitem").first, making.get_by_role("listitem").nth(1)
     expect(first).to_contain_text("Made", timeout=60_000)
@@ -484,7 +484,7 @@ def test_a_make_waiting_its_turn_in_the_browser(server, page):
             s.querySelector('h2')?.textContent === 'Making files'
             && [...s.querySelectorAll('li span')].some((x) => x.textContent === 'Made')); })
             .observe(document.body, { subtree: true, childList: true, characterData: true }); }""")
-        page.get_by_role("button", name="Make MP3s").click()
+        page.get_by_role("button", name="Make 2 MP3s").click()
         page.get_by_role("dialog", name="Replace files").get_by_role("button", name="Replace").click()
         making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
         expect(making.get_by_text("waiting", exact=True)).to_be_visible(timeout=10_000)
@@ -543,7 +543,7 @@ def test_a_made_rip_stays_made_in_the_browser(server, page):
     out = live_jobs(server).plan(job).out_dir
     for f in list(out.iterdir()):
         f.unlink()
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)
     expect(page.get_by_role("dialog", name="Replace files")).to_have_count(0)
 

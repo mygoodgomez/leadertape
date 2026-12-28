@@ -21,7 +21,7 @@ from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
 from . import archive, art, checking, encoding, output, recorded, recording_cache, release_info, tagging
-from .plan import MADE, Item, Options, Plan, Recording, Report, Side, cut_off
+from .plan import ALL_LEFT_OUT, MADE, Item, Options, Plan, Recording, Report, Side, cut_off
 from .reporting import render_report
 
 TYPED = 1e3      # what leaving out a track from a typed list costs: a list typed out is what was recorded
@@ -113,6 +113,8 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     plan = Plan(recordings=[Recording.of(src, checksum, info)], date=date, options=opts, items=items, found=releases,
                 report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
                 sides=plan_sides(sides, wows, speeds, checksum))
+    if opts.fix_speed or opts.speed:
+        plan.check_lengths()             # (they're said as the files come out)
     if opts.fix_wow and not plan.wow_sides():
         log(f"  {NO_WOW_TO_FIX}")
         report.notes.append(NO_WOW_TO_FIX)
@@ -188,6 +190,8 @@ def render(plan: Plan) -> Path:
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
     cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
     spec = opts.output
+    if not plan.making:
+        raise LeadertapeError(ALL_LEFT_OUT)
     corrects = plan.corrected()                # (corrected as they're made: not to check in what's made)
     report = copy.deepcopy(plan.report)      # so a second render doesn't repeat the first one's warnings
     report.checks = [c for c in report.open() if c.id not in corrects]
@@ -218,11 +222,13 @@ def render(plan: Plan) -> Path:
     if stages or marks:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
-    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start for it in items])
+    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start if it.make else 0.0 for it in items])
     corrected: dict[int, tuple[wow.WowReading, float, list[tuple[float, np.ndarray]]]] = {}  # side → its tracks as made
     if opts.fix_wow and not plan.wow_sides():
         log(NO_WOW_TO_FIX)
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
+        if not it.make:
+            continue
         events.checkpoint()
         rel = releases[it.release_id]
         title = it.out_title
@@ -294,7 +300,7 @@ def render(plan: Plan) -> Path:
     log(f"Done in {time.time() - plan.started:.0f}s.")
     if opts.notify:
         with contextlib.suppress(OSError):      # the files are made either way
-            inputs.notify(f"{len(items)} tracks in “{plan.folder.name}”"
+            inputs.notify(f"{len(plan.making)} tracks in “{plan.folder.name}”"
                           + (f", {n} to check" if (n := len(report.actionable()) + len(report.uncertain)) else ""))
     return out_dir
 
@@ -383,9 +389,9 @@ def collect_flags(items: list[Item], segments: list[track_edges.Segment], db: np
         reasons = list(seg.flags)
         nxt = items[i + 1]
         for who, s in ((it, seg), (nxt, segments[i + 1])):
-            if abs(s.file_diff) > 6:
-                reasons.append(f"“{who.title}” comes out {abs(s.file_diff):.0f} s {'longer' if s.file_diff > 0 else 'shorter'} "
-                               f"than the release says ({track_edges.length_vs_release(s)})")
+            # (One far enough off to have a check of its own says so there.)
+            if abs(s.file_diff) > 6 and not track_edges.cut_off_warning(s):
+                reasons.append(f"“{who.title}” is {track_edges.length_vs_release(s.file_length, s.reference)}")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})
     return flagged

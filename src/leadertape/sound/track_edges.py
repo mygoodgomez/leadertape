@@ -358,6 +358,11 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(n, end + PAD * FPS) / FPS,
                           reference=ref)
+            if ref:                          # the quiet spots it could end at instead, as those before it have
+                lo = max(start + int(0.5 * ref * FPS), start + int(ref * FPS) - 25 * FPS)
+                hi = min(end, start + int(ref * FPS) + 20 * FPS)
+                seg.candidates = [Candidate(time=(lo + j) / FPS, level=float(half[lo + j]))
+                                  for j in (local_minima(half[lo:hi], 2 * FPS) if hi > lo else [])]
             if n - end > 60 * FPS:           # (not the needle lift's own sound)
                 tail = sound_after(db, end + FPS, music_thr, lifted_at(db, start, n))
                 if tail is not None:
@@ -633,20 +638,17 @@ def is_abrupt_end(db: np.ndarray, end: int) -> bool:
     return float(to_db((10 ** (tail / 10)).mean())) > -30
 
 
-def cut_off_warning(seg: Segment) -> str | None:
+def cut_off_warning(seg: Segment, made: float | None = None) -> str | None:
     """Whether the track looks cut off, or too long. Its length is the file's, from its in point to its
-    out point, as the track list shows it, so the two always say the same."""
+    out point, as the track list shows it, so the two always say the same. `made`: the file's length (s) when that
+    isn't quite it, as the turntable's speed is corrected; it's what's said, and has no say in whether there is one."""
     if not seg.reference:
-        if seg.abrupt_end:
-            return "stops abruptly: check it isn't cut off"
-        return None
+        return "stops abruptly, so check it isn't cut off" if seg.abrupt_end else None
     d = seg.file_diff
+    said = length_vs_release(seg.file_length if made is None else made, seg.reference)
     if d < -10 or (d < -3.5 and seg.abrupt_end):
-        how = "stops abruptly" if seg.abrupt_end else "is short"
-        return f"may be cut off: it {how} and is {-d:.1f} s shorter than the release ({length_vs_release(seg)})"
-    if d > 6:
-        return f"is {d:.1f} s longer than the release ({length_vs_release(seg)}); it may include part of another track"
-    return None
+        return f"stops abruptly, {said}" if seg.abrupt_end else said
+    return said if d > 6 else None
 
 
 def rival_flag(rivals: list[Candidate], offset: float) -> str:
@@ -658,9 +660,11 @@ def rival_flag(rivals: list[Candidate], offset: float) -> str:
     return f"other spots almost as quiet, at {', '.join(when[:-1])} and {when[-1]}, could be the change"
 
 
-def length_vs_release(seg: Segment) -> str:
-    """'5:55 against 5:58': the file's length and the release's, as m:ss."""
-    return f"{format_length(seg.file_length)} against {format_length(seg.reference or 0.0)}"
+def length_vs_release(length: float, release: float) -> str:
+    """'53 s longer than the release', in whole seconds: from the two lengths as the track list shows them, each cut to
+    the second, so the two never disagree."""
+    d = int(length) - int(release)
+    return f"{abs(d)} s {'shorter' if d < 0 else 'longer'} than the release"
 
 
 def level_profile(db: np.ndarray, center: float, span: float = 8.0, step: float = 0.25) -> str:

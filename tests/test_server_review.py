@@ -261,3 +261,28 @@ def test_a_click_marked_by_hand_is_found_kept_and_cleaned(client, tmp_path):
     assert removed[around].max() > 0.1 and np.delete(removed, np.r_[around]).max() < 1e-3
     assert edit({"unmark": [20.25]}).json()["marks"][0]["at"] == 10.0
     assert np.abs(heard("removed")).max() < 1e-3
+
+
+def test_a_track_left_out_gets_no_file(client, tmp_path):
+    """`make` says which tracks get a file. One that's left out keeps its place and what was set of it, with nothing
+    to check about it; every one left out, there's nothing to make."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    change = lambda **edit: client.patch(f"/api/jobs/{job_id}/plan", json=edit)
+    before = client.get(f"/api/jobs/{job_id}/plan").json()
+    assert [t["make"] for t in before["tracks"]] == [True, True]
+    plan = change(make={"0": False}, tags={"0": {"title": "First (Edit)"}}).json()
+    assert [(t["make"], t["title"]) for t in plan["tracks"]] == [(False, "First (Edit)"), (True, "Second")]
+    assert not [c for c in plan["checks"] if c["track"] == 0]
+    assert change(make={"7": False}).status_code == 400                    # no such track
+
+    assert change(make={"1": False}).status_code == 200
+    r = client.post(f"/api/jobs/{job_id}/render")
+    assert r.status_code == 400 and r.json()["detail"] == "Every track is left out: tick Make on one to make it."
+    assert client.get(f"/api/jobs/{job_id}").json()["status"] == "review"        # nothing queued
+
+    assert change(make={"1": True}).status_code == 200
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    [made] = (tmp_path / "out").rglob("*.mp3")
+    assert made.name == "TEST Artist - Second.mp3"

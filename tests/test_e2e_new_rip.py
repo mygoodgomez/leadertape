@@ -26,16 +26,16 @@ def test_rip_in_the_browser(server, tmp_path, page):
     page.get_by_role("button", name="ID tracks", exact=True).click()
     expect(in_review(page)).to_be_visible(timeout=60_000)
     # The release's track that isn't on the recording is listed under it too, as not recorded.
-    missing = page.locator('[data-tip="Not on the recording"]')
+    missing = page.locator('[data-tip^="Not on the recording"]')
     expect(missing).to_have_count(1)
-    expect(missing).to_contain_text(re.compile(r"Longer One.*2:40.*No"))
+    expect(missing).to_contain_text(re.compile(r"Longer One.*2:40.*not on the recording"))
     box = missing.bounding_box()
     x = box["x"] + box["width"] * 0.6
     page.mouse.move(x, box["y"] + box["height"] / 2)
-    expect(page.get_by_role("tooltip")).to_have_text("Not on the recording")
+    expect(page.get_by_role("tooltip")).to_have_text("Not on the recording, so there's nothing to make")
     assert abs(tail_at(page) - x) <= 2                          # under the pointer, not at the row's start
     page.mouse.move(*AWAY)
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
     # Where they are is the way there: the folder line, not a "Show in Finder" button.
     expect(files_box(page).get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
@@ -62,7 +62,7 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
     page.get_by_role("switch", name="Cue sheet beside the recording").click()
     expect(page.get_by_text("Beside the recording, named after it.")).to_be_visible()
     shoot(page, "f2-2-cue-sheet")
-    page.get_by_role("button", name="Make MP3s").click()
+    page.get_by_role("button", name="Make 2 MP3s").click()
     expect(files_box(page).get_by_text("TEST Artist - First.mp3")).to_be_visible(timeout=120_000)
     expect(files_box(page).get_by_text(f"// cue sheet in {in_words}")).to_be_visible()
     shoot(page, "f2-3-done")

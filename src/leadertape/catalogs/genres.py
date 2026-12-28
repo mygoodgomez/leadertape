@@ -33,6 +33,7 @@ RULES: list[tuple[str, str]] = [
     (r"\bidm\b|electronica", "Electronica"),
 ]
 BROAD = list(dict.fromkeys(genre for _, genre in RULES))
+SAY_NOTHING = {"electronic", "dance", "dance & edm", "edm", "club", "music", "vinyl"}      # tags that name no genre
 
 
 def broad(tag: str) -> str | None:
@@ -42,6 +43,14 @@ def broad(tag: str) -> str | None:
         if re.search(pattern, t):
             return genre
     return None
+
+
+def ideas(tags: list[str], most: int = 3) -> list[str]:
+    """Genres to offer for a release that has none, from its style tags: the broad ones they mean, then the tags that
+    match no rule but say something, as they are ("Experimental"; not "Electronic")."""
+    known = [g for tag in tags if (g := broad(tag))]
+    plain = [tag.strip() for tag in tags if not broad(tag) and tag.strip().lower() not in SAY_NOTHING]
+    return list(dict.fromkeys(filter(None, known + plain)))[:most]
 
 
 def choose(tags: list[str]) -> str:

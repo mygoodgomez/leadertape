@@ -12,7 +12,7 @@ from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, 
                  made_seen, resize, serve, shoot, tail_at, until)
 
 
-@pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "Record.tsx", "Shell.tsx")
+@pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "Shell.tsx")
 def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     """The pointing hand over whatever a click acts on, whatever kind it is; "not allowed" over a disabled button. And
     only what's drawn answers a click: a bracketed button, [ like this ], on its brackets and what's between them, not
@@ -30,7 +30,7 @@ def test_the_pointer_says_what_a_click_does_in_the_browser(server, page):
     assert cursor(record) == "not-allowed"
     analysed(page, server)
     edit = page.locator("#release-0").get_by_role("button", name="Edit release info")
-    for clickable in (edit, page.get_by_role("button", name="Make MP3s"), page.get_by_role("switch").first,
+    for clickable in (edit, page.get_by_role("button", name="Make 2 MP3s"), page.get_by_role("switch").first,
                       page.get_by_role("button", name=re.compile(r"^Track 1: ")), page.locator("summary")):
         assert cursor(clickable) == "pointer", clickable
     # Just outside the brackets, still inside the button's own box: nothing.
@@ -53,7 +53,7 @@ def test_buttons_turn_over_under_the_pointer_and_never_go_orange_in_the_browser(
     from playwright.sync_api import expect
     analysed(page, server)
     page.mouse.move(*AWAY)
-    make = page.get_by_role("button", name="Make MP3s")
+    make = page.get_by_role("button", name="Make 2 MP3s")
     expect(make).to_have_css("background-color", INK)
     make.hover()
     expect(make).to_have_css("background-color", PANEL)
@@ -437,7 +437,7 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     recent.click()
     # (Made, and its success screen seen: its review, which says it was made.)
     expect(page.get_by_text("Made", exact=True)).to_be_visible()
-    expect(page.get_by_role("button", name="Make MP3s")).to_be_visible()
+    expect(page.get_by_role("button", name="Make 2 MP3s")).to_be_visible()
     # Collapsed, the recent rips are their covers, each named after its rip, and open it.
     page.get_by_role("banner").get_by_role("button", name="Sidebar").click()
     expect(sidebar).to_have_attribute("data-state", "collapsed")
