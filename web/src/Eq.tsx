@@ -122,7 +122,7 @@ function Bands({ eq }: { eq: EqSettings }) {
       {parts.map(({ band, text, on }, i) => (
         <span key={band}>
           {i > 0 && <span className="text-faint"> // </span>}
-          <span className={on ? "text-accent-ink" : undefined}>{i ? text : text[0].toUpperCase() + text.slice(1)}</span>
+          <span className={on ? "text-ink" : undefined}>{i ? text : text[0].toUpperCase() + text.slice(1)}</span>
         </span>
       ))}
     </>

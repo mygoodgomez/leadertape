@@ -8,7 +8,9 @@ import { ActionBar } from "./frame";
 import { go } from "./nav";
 import { RecordPanel, RecordingStage } from "./Record";
 import { ReleaseInfoField, isSearch, sendable, useRipTracklist } from "./Tracklist";
-import { Button, Callout, Icon, Section, cx, useConfirmDelete, help, whatGoes } from "./ui";
+import {
+  Button, Callout, cx, help, Icon, Section, useConfirmDelete, Warn, whatGoes,
+} from "./ui";
 
 const BEFORE_TRACKS: Job["status"][] = ["new", "recording", "recorded"];
 
@@ -75,7 +77,7 @@ export function BeforeTracks({ job, onChanged, onJob, notice }: {
       <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} empty={empty}
         cover={job.art_url} disabled={!tracklist.loaded} memo={job.id} fit={job.fit}
         onKeep={async () => { onJob?.(await api.keepFit(job.id)); onChanged(); }} />
-      {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
+      {tracklist.error && <Warn small className="mt-2">The release info wasn't kept: {tracklist.error}</Warn>}
     </>
   );
 
@@ -143,7 +145,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
       <div className="mt-5 space-y-5 [&>section]:mt-0">
         {job.take_problem && <Callout title={job.take_problem} />}
         {notice}
-        {error && <Callout tone="red" title={error} onDismiss={() => setError(null)} />}
+        {error && <Callout kind="failed" title={error} onDismiss={() => setError(null)} />}
         <Section title="Release info" aside={stopped ? "If it was wrong, change it, then try again" : undefined}>
           {field}
         </Section>

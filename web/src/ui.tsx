@@ -530,9 +530,9 @@ export function LineBar({ fraction, label, className }: { fraction: number | nul
   );
 }
 
-/** Something said about the page in a dashed box: what happened to a make, what the report has to check. */
+/** Something said about the page in a quiet box: what happened to a make, what the report has to check. */
 export function Note({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx("border border-dashed border-line-strong bg-panel px-4 py-3 text-sm", className)}>{children}</div>;
+  return <div className={cx("border border-faint bg-panel px-4 py-3 text-sm", className)}>{children}</div>;
 }
 
 /** A small × that removes something (a file, a rip). */
@@ -933,15 +933,21 @@ export function Stripes({ className }: { className?: string }) {
   );
 }
 
-/** A window's title bar: a box, hairlines either side of the spaced-out title, and anything else at the end.
+/** A window's title bar: a square, hairlines either side of the spaced-out title, and anything else at the end. A
+ * window over the page has its close button where the square is (`onClose`).
  * `squeeze`: short of room, the aside narrows too (a part of it marked `truncate` gives way), rather than
  * running out of the bar. */
-export function TitleBar({ title, aside, className, squeeze = false }: {
-  title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean;
+export function TitleBar({ title, aside, className, squeeze = false, onClose }: {
+  title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean; onClose?: () => void;
 }) {
   return (
     <div className={cx("flex h-control items-center gap-2 border-b border-ink px-2", className)}>
-      <span aria-hidden className="grid size-3 shrink-0 place-items-center border border-ink"><span className="size-1 bg-ink" /></span>
+      {onClose ? (
+        <button type="button" onClick={onClose} aria-label="Close" {...help("Close (Esc)")}
+          className="-ml-1 grid size-small shrink-0 place-items-center border border-ink transition-colors hover:bg-ink hover:text-paper">
+          <Icon name="close" className="size-3.5" />
+        </button>
+      ) : <span aria-hidden className="mx-0.5 size-[9px] shrink-0 bg-ink" />}
       <Stripes className="max-w-24 sm:max-w-none" />
       <h2 className="caps-wide shrink-0 px-1">{title}</h2>
       <Stripes />
@@ -962,15 +968,16 @@ export function Section({ title, aside, children, className, bodyClassName, id }
   );
 }
 
-/** Controls that belong together, in a dashed box with its name set into the top edge. */
+/** Controls that belong together, under their name: a stretch of the inspector as wide as it is, divided from the one
+ * before it by a line. */
 export function Group({ legend, aside, children, className, id }: {
   legend: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; id?: string;
 }) {
   return (
-    <div id={id} className={cx("relative min-w-0 scroll-mt-14 scroll-mb-20 border border-dashed border-line-strong px-3 pt-5 pb-3 sm:px-4", className)}>
-      <div className="absolute inset-x-2 top-0 flex -translate-y-1/2 items-center justify-between gap-2 leading-5">
-        <span className="caps bg-panel px-1.5">{legend}</span>
-        {aside && <span className="min-w-0 bg-panel px-1.5 text-xs text-mute">{aside}</span>}
+    <div id={id} className={cx("min-w-0 scroll-mt-14 scroll-mb-20 border-t border-ink px-4 pt-3.5 pb-5 first:border-t-0", className)}>
+      <div className="mb-3 flex min-h-small items-center justify-between gap-2">
+        <span className="caps">{legend}</span>
+        {aside && <span className="min-w-0 text-xs text-mute">{aside}</span>}
       </div>
       {children}
     </div>
@@ -1094,28 +1101,73 @@ export function Label({ children, className }: { children: ReactNode; className?
   return <div className={cx("caps text-mute", className)}>{children}</div>;
 }
 
-/** Something to know: amber (orange) to look at, red (orange, filled) gone wrong, zinc (grey) just so. */
-export function Callout({ tone = "amber", title, children, onDismiss }: {
-  tone?: "amber" | "red" | "zinc"; title: ReactNode; children?: ReactNode; onDismiss?: () => void;
-}) {
-  const look = {
-    amber: ["border-accent", "text-accent-ink", "border-accent"],
-    red: ["border-accent", "bg-accent text-white", "border-accent"],
-    zinc: ["border-dashed border-line-strong", "text-ink", "border-line-strong"],
-  }[tone];
+/** A square with one icon in it, beside the words it's about: look at this (white on orange), it's right (a tick on
+ * ink), or there's nothing to check it against (a question mark, dashed). Never a cross: a cross means Close. */
+export function Sign({ kind, className }: { kind: "look" | "right" | "unknown"; className?: string }) {
+  const look = { look: "bg-accent text-on-accent", right: "bg-ink text-paper", unknown: "border border-dashed border-faint text-mute" }[kind];
   return (
-    <div className={cx("border bg-panel", look[0])}>
-      <div className={cx("flex items-start gap-2.5 px-3 py-2 text-sm", look[1], !!children && cx("border-b border-dashed", look[2]))}>
-        {tone !== "zinc" && <Icon name="alert" className="mt-0.5 size-4 shrink-0" />}
-        <div className="min-w-0 flex-1 font-medium">{title}</div>
-        {onDismiss && (
-          <button type="button" onClick={onDismiss} aria-label="Dismiss" {...help("Dismiss")}
-            className="-my-0.5 grid size-5 shrink-0 place-items-center opacity-70 hover:opacity-100">
-            <Icon name="close" className="size-3" />
-          </button>
+    <span aria-hidden data-sign={kind} className={cx("grid size-[36px] shrink-0 place-items-center", look, className)}>
+      {kind === "unknown" ? <span className="text-lg">?</span> : <Icon name={kind === "look" ? "alert" : "check"} className="size-4" />}
+    </span>
+  );
+}
+
+/** A warning in a line: the triangle in orange, the words in ink. Orange says where to look, and words are never in it. */
+export function Warn({ children, className, small = false, alert = false }: {
+  children: ReactNode; className?: string; small?: boolean; alert?: boolean;       // alert: read out as it comes up
+}) {
+  return (
+    <p className={cx("flex items-start gap-2 text-ink", small ? "text-xs" : "text-sm", className)}>
+      <Icon name="alert" className={cx("shrink-0 text-accent-ink", small ? "mt-px size-3.5" : "mt-0.5 size-4")} />
+      <span role={alert ? "alert" : undefined} className="min-w-0 flex-1">{children}</span>
+    </p>
+  );
+}
+
+/** A notice on the page, by how loud it has to be:
+ * - `failed`: hazard tape over a sign, then what failed.
+ * - `look`: a sign, what's wrong in bold, what to do about it under that, and the button that does it at the right
+ *   (`actions`). `tall`: the sign down the notice's whole side, for one read from the turntable.
+ * - `plain`: just so you know, or waiting (with a `spinner`). Nothing is wrong, so nothing is orange. */
+export function Callout({ kind = "look", title, children, actions, onDismiss, spinner = false, tall = false }: {
+  kind?: "failed" | "look" | "plain"; title: ReactNode; children?: ReactNode; actions?: ReactNode;
+  onDismiss?: () => void; spinner?: boolean; tall?: boolean;
+}) {
+  const close = onDismiss && (
+    <button type="button" onClick={onDismiss} aria-label="Dismiss" {...help("Dismiss")}
+      className="grid size-small shrink-0 place-items-center text-mute transition-colors hover:text-ink">
+      <Icon name="close" className="size-3.5" />
+    </button>
+  );
+  if (kind === "failed") {
+    return (
+      <div data-notice={kind} className="border border-ink bg-panel text-sm">
+        <div aria-hidden className="tape h-2 border-b border-ink" />
+        <div className="flex items-stretch">
+          <Sign kind="look" className="h-auto min-h-[36px] border-r border-ink" />
+          <div className="min-w-0 flex-1 px-3 py-2 font-medium">{title}</div>
+          {close && <div className="px-1.5 py-1.5">{close}</div>}
+        </div>
+        {(children || actions) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink px-4 py-3">
+            {children && <div className="min-w-0 flex-1 basis-60">{children}</div>}{actions}
+          </div>
         )}
       </div>
-      {children && <div className="px-3 py-3 text-sm">{children}</div>}
+    );
+  }
+  return (
+    <div data-notice={kind} className={cx("flex border bg-panel text-sm", kind === "look" ? "border-ink" : "border-faint", !tall && "gap-3 p-3")}>
+      {kind === "look" ? <Sign kind="look" className={tall ? "h-auto w-[40px] border-r border-ink" : undefined} />
+        : spinner && <Spinner className="mt-0.5" />}
+      <div className={cx("flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2", tall && "px-3 py-3")}>
+        <div className="min-w-0 flex-1 basis-60">
+          <div className="font-bold">{title}</div>
+          {children && <div className={kind === "plain" ? "text-mute" : undefined}>{children}</div>}
+        </div>
+        {actions && <div className="flex shrink-0 flex-wrap items-center gap-3">{actions}</div>}
+      </div>
+      {close && <div className={tall ? "py-2.5 pr-2" : "-m-1"}>{close}</div>}
     </div>
   );
 }
@@ -1175,15 +1227,10 @@ function OpenModal({ onClose, title, width = "narrow", footer, children }: Modal
         width === "wide" ? "w-[min(68rem,calc(100vw-3rem))]" : width === "medium" ? "w-[min(52rem,calc(100vw-3rem))]"
           : "w-[min(38rem,calc(100vw-3rem))]",
         "max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:border-0")}>
-      <TitleBar title={title} className="shrink-0" aside={
-        <button type="button" onClick={onClose} aria-label="Close" {...help("Close (Esc)")}
-          className="-mr-1 grid size-7 place-items-center text-mute transition-colors hover:text-ink">
-          <Icon name="close" className="size-3.5" />
-        </button>
-      } />
+      <TitleBar title={title} className="shrink-0" onClose={onClose} />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
       {footer && (
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-ink px-4 py-3 sm:px-5">
+        <div className="mx-4 flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line py-3 sm:mx-5">
           {footer}
         </div>
       )}

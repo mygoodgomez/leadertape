@@ -13,7 +13,10 @@ import { CheckLine, InputPicker, Meters, MonitorButton, useInputs, useTake } fro
 import { useSystemSettings } from "./systemSettings";
 import { discogsUsable } from "./discogs";
 import { setTheme, useTheme } from "./theme";
-import { Button, Callout, Icon, LoadingInterfaces, Section, Segmented, Select, Spinner, Switch, Tabs, cx, help, homePath, pathText } from "./ui";
+import {
+  Button, Callout, cx, help, homePath, Icon, LoadingInterfaces, pathText, Section, Segmented, Select, Spinner,
+  Switch, Tabs, Warn,
+} from "./ui";
 
 const PANES = [
   { id: "general", label: "General" },
@@ -85,7 +88,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
           {saved ? <span className="bg-ink px-1.5 py-0.5 text-paper">Saved</span> : ""}
         </span>
       </div>
-      {error && <p className="mt-4 text-sm text-accent-ink">{error}</p>}
+      {error && <Warn className="mt-4">{error}</Warn>}
       <div className="mt-5 flex flex-col gap-5 [&>section]:mt-0">
         {pane === "general" ? <General />          // (needs none of the server's settings)
           : !s ? <div className="mt-11 flex justify-center text-mute"><Spinner /></div>
@@ -181,15 +184,13 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
       <Section title="Recording">
         {devices === null || !status ? <LoadingInterfaces className="h-control" />
           : devices.length === 0 || !choice ? (
-            <Callout title="No audio interface found">
-              {why && <p className="mb-2 text-mute">{why}</p>}
-              <p className="flex flex-wrap items-center gap-x-2">
-                Plug the interface in, then refresh the list
-                <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
-                  {...help("List the interfaces again")}>
-                  <Icon name="reset" className="size-3.5" />
-                </Button>
-              </p>
+            <Callout title="No audio interface found" actions={
+              <Button variant="quiet" small onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
+                <Icon name="reset" className="size-3.5" />
+              </Button>
+            }>
+              {why && <p className="text-mute">{why}</p>}
+              <p>Plug the interface in, then refresh the list</p>
             </Callout>
           ) : (
             <div className="space-y-5">
@@ -204,9 +205,9 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </button>
                 </div>
                 {kept.device && !keptIsHere(devices, kept) && (
-                  <p className="mt-1.5 text-xs text-accent-ink">
+                  <Warn small className="mt-1.5">
                     “{kept.device}” isn't plugged in now: “Record” records from “{dev?.name}”.
-                  </p>
+                  </Warn>
                 )}
               </Row>
               <Row label="Level" wide hint="Leadertape can't change the interface's gain: turn its knob.">
@@ -397,8 +398,9 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
   // What's typed and refused, else the folder that's set, if it can't be used now.
   const line = why ?? (now?.problem ? { text: now.problem, refused: now.refused } : null);
   const said = line && (
-    <p className="mt-1.5 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+    <p className="mt-1.5 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span>
+        <Icon name="alert" className="mr-2 inline-block size-3.5 align-[-2px] text-accent-ink" />
         <span role="alert">{checking ? "Checking…" : line.text}</span>{" "}
         <button type="button" onClick={again} disabled={checking} aria-label="Check the folder again"
           {...help("Check the folder again")}
@@ -485,7 +487,8 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
             onChange={(v) => { onChange({ ...s.notify, on: v }); if (v) askPerson(); }} />
           {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
           {allowed === "denied" && on && !flag && (
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-accent-ink">
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <Icon name="alert" className="-mr-1 size-3.5 shrink-0 text-accent-ink" />
               Notifications are switched off for Leadertape in {where ?? "System Settings"}.
               <Button variant="quiet" onClick={host.openNotificationSettings}>Open System Settings</Button>
             </p>

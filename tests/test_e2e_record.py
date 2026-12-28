@@ -10,7 +10,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import AWAY, LIGHT_INK, PAGE, STARTS, record_phase, serve, served, shoot, until_idle
+from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, serve, served, shoot, until_idle
 
 
 @pytest.fixture
@@ -100,7 +100,15 @@ def test_record_in_the_browser(record_server, page):
     sidebar = page.get_by_role("navigation", name="Sidebar")
     expect(sidebar.get_by_role("list", name="Recent").get_by_role("link", name=re.compile(r"^Recording, Today at "))
            ).to_contain_text("Recording")                                         # its chip, under Recent
-    expect(page.get_by_text("Start the side again", exact=True)).to_be_visible(timeout=20_000)
+    again = page.get_by_text("Start the side again", exact=True)
+    expect(again).to_be_visible(timeout=20_000)
+    look = notice_look(again)
+    assert (look["kind"], look["tape"], look["sign"]) == ("look", False, "look")
+    # The sign runs down the whole side of the notice, and only it is orange: the words beside it are ink.
+    sign = again.locator("xpath=ancestor::*[@data-notice][1]/*[@data-sign]")
+    box, notice = sign.bounding_box(), sign.locator("xpath=..").bounding_box()
+    assert box["width"] == 40 and box["height"] == notice["height"] - 2                   # inside its edges
+    expect(again).to_have_css("color", "rgb(17, 17, 17)")
     expect(page.get_by_text(re.compile(r"Clipped [\d,]+ times, first at 0:1"))).to_be_visible()
     expect(page.get_by_text("It's there with the needle up, so it's the setup")).to_be_visible()
     expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)

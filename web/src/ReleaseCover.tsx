@@ -2,7 +2,9 @@
 
 import { useRef, useState } from "react";
 import { api, problem, type PlanRelease } from "./api";
-import { BRACKETED, Brackets, Disc, Spinner, cx, help } from "./ui";
+import {
+  BRACKETED, Brackets, cx, Disc, help, Spinner, Warn,
+} from "./ui";
 
 /** Choose release `release`'s cover: one kept with `api.keepCover` (its name), or null for the release's own. */
 export type OnCover = (release: string, cover: string | null, before: string | null) => void;
@@ -73,7 +75,7 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
       </button>
       <input ref={input} type="file" accept="image/*,.heic,.heif,.avif,.webp" hidden aria-label="Choose a cover image"
         onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
-      {error && <p className="mt-2 text-xs text-accent-ink">{error}</p>}
+      {error && <Warn small className="mt-2">{error}</Warn>}
     </div>
   );
 }

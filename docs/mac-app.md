@@ -128,7 +128,8 @@ Decisions that shape the rest:
 
 **The page**
 
-- Use the page's own parts (`web/src/ui.tsx`) and colours. No rounded corners, no new font.
+- How it looks is in [design-system.md](design-system.md). Use the page's own parts (`web/src/ui.tsx`) and colours. No
+  rounded corners, no new font.
 - It's a *recording*, not a take. *Release info* is what you give a rip; "tracklist" is only the list of tracks. *ID
   tracks*, *ID'ing tracks*. The *interface* and its *inputs*. *Volume* for how loud the files are; "level" only for the
   input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s.

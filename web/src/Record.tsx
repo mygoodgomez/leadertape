@@ -18,8 +18,8 @@ import { useSystemSettings } from "./systemSettings";
 import { hatch, setup, useWidth } from "./Waveform";
 import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
 import {
-  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, Icon, Label, LoadingInterfaces, Section, Select, Spinner, StatusChip,
-  colours, cx, duration, num, size, help, Tip,
+  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, colours, cx, duration, help, Icon, Label,
+  LoadingInterfaces, num, Section, Select, size, Spinner, StatusChip, Tip, Warn,
 } from "./ui";
 
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
@@ -231,7 +231,7 @@ export function MonitorButton({ status, microphone, setStatus }: {
   };
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {why && <p className="max-w-64 text-right text-xs text-accent-ink" aria-live="polite">{why}</p>}
+      {why && <div className="max-w-64" aria-live="polite"><Warn small>{why}</Warn></div>}
       {/* (A disabled button can't give its reason itself in every browser: the wrapper does.) */}
       <span {...help(tip)}>
         <button type="button" aria-pressed={on} disabled={microphone} onClick={press}
@@ -383,27 +383,23 @@ function Alerts({ status, onDismiss, onStop }: {
   return (
     <div aria-live="polite" className="space-y-3 px-5 pt-4">
       {runOut && (
-        <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)}>
-          <p>{runOut.text}</p>
-          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-            <Button variant="quiet" small className="-ml-1.5" onClick={onStop}>Stop now</Button>
-            <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
-          </p>
+        <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)} actions={<>
+          <Button variant="quiet" onClick={onStop}>Stop now</Button>
+          <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
+        </>}>
+          {runOut.text}
         </Callout>
       )}
       {restart.length > 0 && (
-        <div className="border border-accent bg-panel">
-          <div className="flex items-center gap-2 border-b border-dashed border-accent caps px-3 py-1.5 text-accent-ink">
-            <Icon name="alert" className="size-3.5" /> Start the side again
-          </div>
-          <ul className="space-y-2 px-3 py-2.5 text-sm text-accent-ink">
+        <Callout tall title="Start the side again">
+          <ul className="space-y-1">
             {restart.map((m) => (
               <li key={m.id} className="flex items-start gap-2">
                 <span className="min-w-0 flex-1">{m.text}</span><Dismiss id={m.id} onDismiss={onDismiss} />
               </li>
             ))}
           </ul>
-        </div>
+        </Callout>
       )}
     </div>
   );
@@ -420,7 +416,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
   const info = messages.filter((m) => m.level === "info" && m.id !== "run_out");
   const line = (m: RecordMessage) => (
     <li key={m.id} className="flex items-start gap-2">
-      <Icon name="alert" className="mt-0.5 size-3.5 shrink-0" />
+      <Icon name="alert" className={cx("mt-0.5 size-3.5 shrink-0", m.level === "fix" && "text-accent-ink")} />
       <span className="min-w-0 flex-1">{m.text}</span>
       {m.id === "needle_up" && recording && <Button variant="quiet" small className="-my-1" onClick={onStop}>Stop now</Button>}
       <Dismiss id={m.id} onDismiss={onDismiss} />
@@ -431,7 +427,7 @@ function Notes({ status, recording, onDismiss, onStop }: {
       {fix.length > 0 && (
         <div>
           <Label className="mb-2">To fix before the next record</Label>
-          <ul className="space-y-2 text-sm text-accent-ink">{fix.map(line)}</ul>
+          <ul className="space-y-2 text-sm">{fix.map(line)}</ul>
         </div>
       )}
       <ul className="space-y-2 text-sm">
@@ -533,18 +529,18 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
 
   return (
     <Section title="Record" aside={<DiskLeft seconds={diskLeft} />}>
-      {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+      {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
       {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
           the meter says). */}
       {status.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
-        <div className="mb-5"><Callout tone="red" title={status.error} onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
+        <div className="mb-5"><Callout kind="failed" title={status.error} onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
       )}
       <div className="space-y-6">
         <div>
           <Label className="mb-2">Interface</Label>
           {devices === null || choice === null ? <LoadingInterfaces className="h-control" />
             : devices.length === 0 ? (
-              <p className="text-sm text-accent-ink">{why ?? "No audio interface found. Plug it in, then"} <Button variant="quiet" small onClick={reload}>Look again</Button></p>
+              <Warn>{why ?? "No audio interface found. Plug it in, then"} <Button variant="quiet" small onClick={reload}>Look again</Button></Warn>
             ) : changing || !dev ? (
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={setChoice} disabled={busy === "record"} /></div>
@@ -582,7 +578,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
         </div>
       </div>
 
-      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-dotted border-line-strong pt-4">
+      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
         <span {...help(waitFor ?? undefined)}>
           <Button variant="primary" onClick={record} busy={busy === "record"}
             disabled={!!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
@@ -611,7 +607,7 @@ export function CheckLine({ status, live, onMeasureAgain }: {
     return (
       <p className={cx("text-sm", quiet)} aria-live="polite">
         {status.mode === "record" && status.phase !== "idle" ? "The interface is recording."
-          : live.error ? <span className="text-accent-ink">{live.error}</span>
+          : live.error ? <span className="text-ink"><Icon name="alert" className="mr-2 inline-block size-3.5 align-[-2px] text-accent-ink" />{live.error}</span>
           : live.elsewhere ? `Another window is listening to “${live.elsewhere}”.`
           : <>Listening to the interface<Spinner /></>}
       </p>
@@ -684,11 +680,11 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
   return (
     <>
       <Section title="Record it now" aside={diskLeft !== null && <DiskLeft seconds={diskLeft} />} className={className}>
-        {error && <div className="mb-5"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+        {error && <div className="mb-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
         {/* What went wrong with the last take, said once (Record may have said it already; a check's, the line under
             the meter says). */}
         {status?.error && phase === "idle" && status.mode !== "check" && status.error !== error && (
-          <div className="mb-5"><Callout tone="red" title={status.error}
+          <div className="mb-5"><Callout kind="failed" title={status.error}
             onDismiss={() => api.clearRecordResult().then(setStatus).catch(() => {})} /></div>
         )}
         {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
@@ -738,7 +734,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             </>
           )}
         {/* Record, in its box: what happens at Stop beside it. */}
-        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-dashed border-line-strong pt-4">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4">
           <MicrophoneRefused />
           <p className="mr-auto min-w-0 text-sm text-ink-2">
             {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
@@ -769,7 +765,8 @@ function MicrophoneRefused() {
     : microphone.opens ? `System Settings opens at ${microphone.pane}.`
     : `System Settings opens: go to ${microphone.pane}.`;
   return (
-    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm text-accent-ink">
+    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <Icon name="alert" className="-mr-1 size-4 shrink-0 text-accent-ink" />
       Leadertape isn't allowed to record from your interface.
       {allowed === "denied" ? (
         <Button variant="quiet" onClick={host.askForMicrophone}
@@ -869,7 +866,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
     <>
       <Section title="Recording" bodyClassName=""
         aside={saving ? "Saving" : status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}>
-        {error && <div className="px-5 pt-4"><Callout tone="red" title={error} onDismiss={() => setError(null)} /></div>}
+        {error && <div className="px-5 pt-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
         {recording && <Alerts status={status} onStop={stop} onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />}
         <div className="flex items-center gap-x-10 gap-y-4 px-5 py-4">
           <div className="shrink-0">
@@ -895,7 +892,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         <Section title="Release info">
           <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
           {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
-          {tracklist.error && <p className="mt-2 text-xs text-accent-ink">The release info wasn't kept: {tracklist.error}</p>}
+          {tracklist.error && <Warn small className="mt-2">The release info wasn't kept: {tracklist.error}</Warn>}
         </Section>
         <Section title="Notes">
           <Notes status={status} recording={recording} onStop={stop}
