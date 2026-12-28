@@ -26,10 +26,11 @@ def add(app: FastAPI, shared: Shared) -> None:
         if not 0 < end - start <= 120:
             raise LeadertapeError("Look for clicks in at most 2 minutes at a time.")
         from ...rip.sound_code import clean
-        margin = clean.clicks.CONTEXT                       # what declick needs to see either side
+        fixes = plan.fix_stages
+        margin = clean.clicks.CONTEXT + clean.fix_context(fixes)        # what declick needs to see either side
         lo = max(0.0, start - margin)
-        x = clean.read_segment(plan.recording, lo, end + margin, plan.info)
         sr = plan.info["sample_rate"]
+        x = clean.fixed(clean.read_segment(plan.recording, lo, end + margin, plan.info), sr, fixes, lo)
         _, found = clean.clicks.repair(x, sr, stage.params["k"], round(lo * sr))
         times = [lo + c.start / sr for c in found]
         return {"times": [round(t, 4) for t in times if start <= t <= end]}

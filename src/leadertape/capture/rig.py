@@ -11,6 +11,7 @@
 - **Channel faults**: a channel that's next to silent (a loose plug, a cartridge lead off its pin), one
   that's consistently quieter than the other (two input gains set differently, or the cartridge), and one
   wired the wrong way round, so the bass, which a record has in the middle, cancels between them.
+  Each of these, and hum, is also given as data (`Fault`), with what was measured of it, to be fixed in the files.
 - **Dropouts**: the music cutting to digital silence on every channel for a moment. A record can't do that
   (its noise never stops), so it's the computer or the audio interface missing audio while recording.
 """
@@ -19,8 +20,9 @@ import numpy as np
 from scipy.signal import welch
 
 from ..inputs import format_time
-from ..sound.levels import Levels, to_db
-from ..sound.sound_types import SPEED_MIN_S, SPEED_TOL, SPEEDS, speed_mismatch  # noqa: F401  (exported from here too)
+from ..sound.levels import BASS_BIN, Levels, to_db
+from ..sound.sound_types import (SIDES, SPEED_MIN_S, SPEED_TOL, SPEEDS, Fault,  # noqa: F401  (exported from here too)
+                                 speed_mismatch)
 
 ANALYSIS_SR = 8000           # the analysis copy (audio.ANALYSIS_SR)
 
@@ -113,43 +115,78 @@ def speed_warning(found: tuple[float, str, str]) -> str:
 
 # --- channels ----------------------------------------------------------------------------------------------
 
-def channel_warnings(lv: Levels, spans: list[tuple[float, float]]) -> dict[str, str]:
-    """What's wrong with the left and right channels, over the tracks' music (`spans`, s, recording time): what it's
-    about → what to say of it."""
+def channel_faults(lv: Levels, spans: list[tuple[float, float]], turned: bool | None = None) -> list[Fault]:
+    """What's wrong with the left and right channels, over the tracks' music (`spans`, s, recording time). `turned`:
+    whether one's upside down, when that's known already (`upside_down`)."""
     if lv.power.ndim != 2 or lv.power.shape[1] < 2:
-        return {}
+        return []
     per_track = []
     for a, b in spans:
         p = lv.power[lv.frames(a, b), :2].astype(np.float64)
         if len(p):
             per_track.append(p.mean(axis=0))
     if not per_track:
-        return {}
+        return []
     left, right = np.mean(per_track, axis=0)
     if max(left, right) <= 0:
-        return {}
+        return []
     diff = to_db(np.sqrt(left)) - to_db(np.sqrt(right))       # dB, left over right
-    quiet, loud = ("right", "left") if diff > 0 else ("left", "right")
+    quiet = 1 if diff > 0 else 0
     if abs(diff) >= DEAD_DB:
-        return {"silent": f"The {quiet} channel is next to silent, {abs(diff):.0f} dB under the {loud}. Check its "
-                          "cable and the cartridge's leads, and record again."}
-    out = {}
+        return [Fault("silent", quiet, round(float(abs(diff)), 3))]
+    out = []
     diffs = [to_db(np.sqrt(l)) - to_db(np.sqrt(r)) for l, r in per_track if l > 0 and r > 0]
     if len(diffs) >= 2 and (all(d >= BALANCE_DB for d in diffs) or all(d <= -BALANCE_DB for d in diffs)):
-        out["balance"] = (f"The {quiet} channel is {abs(diff):.1f} dB quieter than the {loud} on every track. Set the "
-                          "audio interface's two input gains the same; if they are, the cartridge may need aligning.")
-    c = channel_correlation(lv, spans)
-    if c is not None and c <= POLARITY:
-        out["polarity"] = ("One channel is wired the wrong way round, so the bass cancels and it sounds hollow. Put "
-                           "each of the cartridge's four leads on the pin of its own colour, and record again.")
+        out.append(Fault("balance", quiet, round(float(abs(diff)), 3)))
+    if turned is None:
+        c = channel_correlation(lv, spans)
+        turned = c is not None and c <= POLARITY
+    if turned:
+        out.append(Fault("polarity", 1))
     return out
+
+
+def channel_warning(f: Fault) -> str:
+    """What to say of a fault of the channels."""
+    if f.kind == "polarity":
+        return ("One channel is wired the wrong way round, so the bass cancels and it sounds hollow. Put each of the "
+                "cartridge's four leads on the pin of its own colour, and record again.")
+    quiet, loud = SIDES[f.channel], SIDES[1 - f.channel]
+    if f.kind == "silent":
+        return (f"The {quiet} channel is next to silent, {f.db:.0f} dB under the {loud}. Check its cable and the "
+                "cartridge's leads, and record again.")
+    return (f"The {quiet} channel is {f.db:.1f} dB quieter than the {loud} on every track. Set the audio interface's "
+            "two input gains the same; if they are, the cartridge may need aligning.")
+
+
+def channel_warnings(lv: Levels, spans: list[tuple[float, float]]) -> dict[str, str]:
+    """The same in words: what it's about → what to say of it."""
+    return {f.kind: channel_warning(f) for f in channel_faults(lv, spans)}
+
+
+def upside_down(lv: Levels, start: float = 0.0) -> bool:
+    """Whether one of the two channels is wired the wrong way round, told from the recording as a whole, `start` (s) on:
+    before its tracks are found, as they're found in both channels added together, where the bass would cancel. A
+    needle set down thumps the channels against each other, however they're wired, so no moment counts for more than the
+    music's loud ones do."""
+    if lv.power.ndim != 2 or lv.power.shape[1] < 2 or not len(lv.bass):
+        return False
+    power = lv.power[lv.frames(start, len(lv.power) / lv.fps), :2].astype(np.float64).sum(axis=0)
+    if power.min() * 10 ** (DEAD_DB / 10) <= power.max():       # (one's next to silent: what's in it is the other's)
+        return False
+    bass = lv.bass[max(int(start / BASS_BIN), 0):].astype(np.float64)
+    loud = bass[:, 0] + bass[:, 1]
+    if not len(loud) or loud.max() <= 0:
+        return False
+    most = np.percentile(loud, 90)
+    ll, rr, lr = (bass * np.minimum(1.0, most / np.maximum(loud, 1e-30))[:, None]).sum(axis=0)
+    return ll > 1e-12 and rr > 1e-12 and bool(lr / np.sqrt(ll * rr) <= POLARITY)
 
 
 def channel_correlation(lv: Levels, spans: list[tuple[float, float]]) -> float | None:
     """How alike the two channels' bass is over `spans`: 1 the same, −1 one upside down."""
     if not len(lv.bass):
         return None
-    from ..sound.levels import BASS_BIN
     s = np.zeros(3)
     for a, b in spans:
         s += lv.bass[max(int(a / BASS_BIN), 0):max(int(b / BASS_BIN), 0)].sum(axis=0)

@@ -83,3 +83,15 @@ def trash(tmp_path, monkeypatch):
 
 def in_folder(folder: Path) -> list[str]:
     return sorted(p.name for p in folder.iterdir())
+
+
+def with_faults(jobs, job_id: str) -> None:
+    """Give a rip's recording two faults of the setup, as ID'ing would have found them (the TEST recording has none): its
+    left channel 1.8 dB quieter, and its right one upside down."""
+    from leadertape.capture import rig
+    from leadertape.sound.sound_types import Fault
+    plan = jobs.plan(job_id)
+    plan.faults = [Fault("balance", 0, 1.8), Fault("polarity", 1)]
+    for f in plan.faults:
+        plan.report.warn(rig.channel_warning(f), "channels", about=f.kind)
+    jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")

@@ -2,8 +2,8 @@
 
 Only the requested window (plus a little context) is processed, so a preview takes seconds. It's cleaned
 as the make cleans each track (clean.Cleaner), so it sounds as the files will, and with the off-centre wow corrected
-when that's on (wow.py): Cleaned, not Removed, which is what the cleanup alone took out. The planned gain for the track the window starts in is
-applied (with the limiter, for --loud), so it sounds roughly like the MP3 will. The limiter's make-up
+when that's on (wow.py): Cleaned, not Removed, which is what the cleanup and the fixes alone changed. The planned gain
+for the track the window starts in is applied (with the limiter, for --loud), so it sounds roughly like the MP3 will. The limiter's make-up
 gain isn't repeated here, so a limited track's preview can be a few tenths of a dB quieter.
 """
 
@@ -56,7 +56,8 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
     if not 0 < end - start <= MAX_SECONDS:
         raise LeadertapeError(f"A preview must be between 0 and {MAX_SECONDS:g} s long.")
     marks = plan.marked()
-    if variant == "removed" and not plan.stages and not plan.options.clean:    # (Only marked: nothing, or its marks)
+    stages = [*plan.fix_stages, *plan.stages]
+    if variant == "removed" and not stages and not plan.options.clean:    # (Only marked: nothing, or its marks)
         raise LeadertapeError("This rip has no cleanup steps, so nothing is removed.")
     gain, limiter = (gain or planned_gain(plan, track_at(plan, start))) if level_match else (0.0, "")
     ceiling = plan.options.loud.ceiling_dbtp if plan.options.loud else 0.0
@@ -68,7 +69,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             clean.cut(plan.recording, start, end, raw)
             body, a, b = raw, 0.0, end - start
         else:
-            cleaner = clean.Cleaner(plan.recording, work, plan.stages, plan.gap, [], plan.noise, marks)
+            cleaner = clean.Cleaner(plan.recording, work, stages, plan.gap, [], plan.noise, marks)
             body, offset = cleaner.span(start, end)
             a, b = start - offset, end - offset
             if warp:
@@ -83,6 +84,7 @@ def preview(plan: Plan, start: float, end: float, variant: str, dest: Path, *, l
             x = clean.read_segment(plan.recording, start, end, info).astype(np.float64)
             y = clean.read_segment(body, a, b, info).astype(np.float64)
             pcm = ((x - y) * 10 ** (gain / 20)).T
+            pcm /= max(np.abs(pcm).max(), 1.0)           # (a channel turned over is taken out twice as loud as it was)
             audio.run_ffmpeg(["-v", "error", "-y", "-f", "f64le", "-ar", str(info["sample_rate"]),
                               "-ac", str(info["channels"]), "-i", "pipe:0", "-c:a", "pcm_s16le", str(dest)],
                              input=np.ascontiguousarray(pcm).tobytes())

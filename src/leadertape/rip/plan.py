@@ -37,9 +37,9 @@ from pathlib import Path
 from .. import LeadertapeError, events, paths
 from ..catalogs.metadata import Release, Track
 from ..inputs import format_time
-from ..sound.sound_types import (MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, LoudSpec, Marked, NoiseMap, Segment,
-                                 SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, signed_speed,
-                                 speed_mismatch)
+from ..sound.sound_types import (FAULTS, MARK_VERSION, SPEED_THRESHOLD, CleanSpec, EqSpec, Fault, LoudSpec, Marked, NoiseMap,
+                                 Segment, SpeedReading, Stage, TrackCleanStats, WowReading, agreed_speed, fix_stages,
+                                 signed_speed, speed_mismatch)
 from . import migrate, output
 from .output import OutputSpec
 
@@ -95,6 +95,7 @@ class Options:
     fix_wow: bool = False                    # correct the once-a-turn wow of the sides deep enough to (see wow.py)
     fix_speed: bool = False                  # correct the turntable's speed, as measured (see speed.py)...
     speed: float | None = None               # ...or as given (`--speed`): 1.004 is 0.4% fast, for every track
+    fixes: set[str] = field(default_factory=set)      # the faults of the setup fixed in the files, by kind (Plan.faults)
     output: OutputSpec = field(default_factory=OutputSpec)    # the formats, level and names
 
 
@@ -296,6 +297,9 @@ class Plan:
     result: Report | None = None    # the report as of the last render, with its own warnings and notes
     noise: NoiseMap | None = None   # every stretch of groove noise, which dehiss learns from (None: the gap alone)
     marks: list[Mark] = field(default_factory=list)   # clicks marked by hand, in order
+    # What's wrong with the turntable or what recorded it that can be fixed in the files (rig.py): none for a rip whose
+    # tracks were ID'd before it could be.
+    faults: list[Fault] = field(default_factory=list)
     started: float = field(default_factory=time.time)
     releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
 
@@ -330,12 +334,18 @@ class Plan:
     @property
     def analysis_file(self) -> Path:
         """The mono 8 kHz analysis copy (.npy)."""
-        return paths.analysis_files(self.cache, self.offset)[0]
+        return paths.analysis_files(self.cache, self.offset, self.turned)[0]
 
     @property
     def peaks_file(self) -> Path:
         """Waveform peaks for drawing (.npy)."""
-        return paths.analysis_files(self.cache, self.offset)[1]
+        return paths.analysis_files(self.cache, self.offset, self.turned)[1]
+
+    @property
+    def turned(self) -> bool:
+        """Whether one of the recording's channels is upside down. It's turned back in the analysis copy, which its
+        tracks are found in, and in the files only once that's asked for (`fixes`)."""
+        return any(f.kind == "polarity" for f in self.faults)
 
     @property
     def offset(self) -> float:
@@ -458,7 +468,8 @@ class Plan:
         if not wanted.exists() and not self.recording.is_file():
             raise LeadertapeError(f"Can't find “{self.recording.name}”.")
         self.cache.mkdir(parents=True, exist_ok=True)
-        return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only)
+        return recording_cache.analysis_copy(self.recording, self.cache, self.offset, peaks_only=peaks_only,
+                                             turned=self.turned)
 
     def level_db(self) -> "np.ndarray":
         from .sound_code import track_edges
@@ -644,10 +655,12 @@ class Plan:
 
     def corrected(self) -> set[str]:
         """The things to check (their ids) that a correction turned on deals with: a side's wow, with Wow on, and the
-        turntable's speed, with Turntable speed on (not a record played at the wrong speed altogether). They're no
-        longer to check while it's on (Notes still says what was measured), and are again if it's turned off."""
+        turntable's speed, with Turntable speed on (not a record played at the wrong speed altogether); and a fault of
+        the setup that's being fixed. They're no longer to check while it's on (Notes still says what was measured), and
+        are again if it's turned off."""
         return {c.id for c in self.report.checks if (c.kind == "wow" and self.options.fix_wow)
-                or (c.kind == "speed" and c.about != WRONG and self.options.fix_speed)}
+                or (c.kind == "speed" and c.about != WRONG and self.options.fix_speed)
+                or self.fix_for(c) in self.options.fixes}
 
     def to_check(self) -> list[Check]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
@@ -751,6 +764,29 @@ class Plan:
         self.stages, self.gap, self.noise, self.report.chain = clean.plan_chain(
             self.options.clean, loud, self.offset, [it.segment for it in self.items], sound,
             self.report.cleanup_notes)
+
+    def fix_for(self, check: Check) -> str | None:
+        """The fault a check is about, if it's one that can be fixed in the files: its kind."""
+        kind = check.about if check.kind == "channels" else check.kind if check.kind == "hum" else None
+        return kind if any(f.kind == kind for f in self.faults) else None
+
+    def fixing(self) -> list[Fault]:
+        """The faults fixed in the files, in the order they are."""
+        return sorted((f for f in self.faults if f.kind in self.options.fixes), key=lambda f: FAULTS.index(f.kind))
+
+    @property
+    def fix_stages(self) -> list[Stage]:
+        """The stages that fix them, before the cleanup's (`stages`): every track goes through these."""
+        return fix_stages(self.faults, self.options.fixes)
+
+    def set_fix(self, kind: str, on: bool) -> None:
+        """Fix a fault of the setup in the files, or don't. Only one that was found can be."""
+        if not on:
+            self.options.fixes.discard(kind)
+        elif any(f.kind == kind for f in self.faults):
+            self.options.fixes.add(kind)
+        else:
+            raise LeadertapeError("That wasn't found in this recording, so there's nothing to fix.")
 
     def set_wow(self, on: bool) -> None:
         """Correct the once-a-turn wow of the sides deep enough to need it, or don't. It can only be turned on when
@@ -942,7 +978,7 @@ class Plan:
                             "release_track": it.track and next(
                                 n for n, t in enumerate(self.found[it.release_id].tracks) if t is it.track)}
                            for it in self.items],
-                "sides": self.sides, "unrecorded": self.unrecorded, "checks": measured,
+                "sides": self.sides, "faults": self.faults, "unrecorded": self.unrecorded, "checks": measured,
                 "notes": self.report.notes},
             "decided": {
                 "options": options, "splits": self.overrides,
@@ -1008,6 +1044,7 @@ class Plan:
         return cls(recordings=recordings, date=measured["date"], options=options, items=items, found=found,
                    report=report, unrecorded=measured["unrecorded"], stages=_load(list[Stage], derived["stages"]),
                    gap=_load(tuple[float, float], derived["gap"]), sides=_load(list[Side], measured["sides"]),
+                   faults=_load(list[Fault], measured["faults"]),
                    overrides=_load(dict[str, float], decided["splits"]),
                    release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
                    noise=_load(NoiseMap, derived["noise"]), marks=_load(list[Mark], decided["marks"]),

@@ -15,6 +15,7 @@ export type OutputLevel = "peak" | "as-recorded";
 export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
 export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up";
 export type AdviceLevel = "restart" | "fix" | "info";
+export type Fix = "silent" | "balance" | "polarity" | "hum";
 export type KeepAs = "flac" | "wav";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
@@ -167,6 +168,13 @@ export interface FitCheck {
   other_name?: string;
   hold: boolean;
   speed?: boolean;
+}
+
+/** A fault of the setup that was found and can be fixed in the files, on every track: its name, as its switch says it ("Left channel +1.8 dB"), and whether it's on. It's off until it's asked for. */
+export interface FixSettings {
+  kind: "silent" | "balance" | "polarity" | "hum";
+  name: string;
+  on: boolean;
 }
 
 export interface FolderNow {
@@ -423,6 +431,7 @@ export interface PlanCheck {
   at: number | null;
   release: string | null;
   about: string;
+  fix: "silent" | "balance" | "polarity" | "hum" | null;
 }
 
 export interface PlanEdit {
@@ -436,6 +445,7 @@ export interface PlanEdit {
   eq?: EqEdit | null;
   wow?: boolean | null;
   speed?: boolean | null;
+  fix?: Record<string, boolean>;
   output?: OutputEdit | null;
   covers?: Record<string, string | null>;
   mark?: MarkEdit | null;
@@ -481,6 +491,7 @@ export interface PlanSettings {
   output: OutputSettings;
   wow: WowSettings;
   speed: SpeedSettings;
+  fixes: FixSettings[];
   levels: CleanupLevel[];
 }
 

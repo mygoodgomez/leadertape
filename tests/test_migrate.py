@@ -243,11 +243,13 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
         for c in page["checks"]:                       # what a page is told now that it wasn't then
             assert c.pop("id") and {"release", "about"} <= set(c)
             del c["release"], c["about"]
+            assert c.pop("fix") is None                # (what it measured of a fault wasn't kept)
         for t in page["tracks"]:
             assert t.pop("make") and t.pop("gap", None) is None
         for r in page["releases"]:
             r.pop("genre_ideas")
         del page["settings"]["levels"]
+        assert page["settings"].pop("fixes") == []
         assert page.pop("kept") == []                  # (no make of it was stopped)
         for k in ("wow", "speed"):
             for new in ("said", "fine"):
@@ -314,7 +316,7 @@ def test_version_9_keeps_what_was_set_by_hand_by_id():
 def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     """A plan saved before a track could be left out has every one ticked. A check on a track's length says how far off it
     is in whole seconds, as its row has the two lengths; nothing else about it changes, its id least of all. Its
-    recording's samples' checksum isn't known."""
+    recording's samples' checksum isn't known, and what was wrong with the setup can't be fixed in its files."""
     d = fixture("plan-v9.json")
     first, second = (t["id"] for t in d["measured"]["tracks"])
     segments = d["derived"]["segments"]
@@ -328,12 +330,13 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
          "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
-    assert new["decided"] == {**was["decided"], "make": {}}
+    assert new["decided"] == {**was["decided"], "make": {}, "options": {**was["decided"]["options"], "fixes": []}}
     assert [c.pop("text") for c in new["derived"]["cut_off"]] == [
         "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
     for c in was["derived"]["cut_off"]:
         del c["text"]
     was["measured"]["recordings"][0]["samples"] = None
+    was["measured"]["faults"] = []
     assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
     plan = Plan.from_dict(fixture("plan-v9.json"))
     assert [it.make for it in plan.items] == [True, True]

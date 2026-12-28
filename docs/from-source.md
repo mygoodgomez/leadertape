@@ -164,6 +164,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
       - `clicks.py`: declick's own click repair, and the clicks marked by hand.
       - `crackle.py`: decrackle's targeted crackle repair.
       - `hiss.py`: dehiss, learned from a stretch of plain groove noise.
+      - `hum.py`: mains hum measured between the tracks, and taken out only as far as it's the hum.
       - `limiter.py`: the true-peak limiter `--loud` uses.
   - `catalogs/`: finding what a record is.
     - `tracklist.py`: reads the tracklist text (Leadertape's format, links, pasted pages, typed lists) into blocks of rows, or says what it needs.
@@ -244,6 +245,7 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `sound/cleanup/clean.py`, `sound/cleanup/clicks.py` | `sound/test_clean.py`, `sound/test_clicks.py` |
 | `sound/sound_types.py`, `rip/sound_code.py` | `test_sound_code.py`, `test_plan.py`, `sound/test_clean.py`, `test_server_cleanup.py` |
 | `sound/cleanup/crackle.py` | `sound/test_crackle.py` |
+| `sound/cleanup/hum.py`, a fault of the setup fixed in the files | `sound/test_fixes.py`, `test_server_cleanup.py`, `test_e2e_cleanup.py` |
 | `sound/cleanup/limiter.py` | `sound/test_limiter.py`, `sound/test_loud.py` |
 | `sound/levels.py` | `sound/test_levels.py` |
 | `capture/rig.py` | `sound/test_rig.py` |

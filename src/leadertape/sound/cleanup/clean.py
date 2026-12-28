@@ -1,7 +1,8 @@
 """Optional cleanup of the recording before it's cut into tracks, and optional loudness per track.
 
 Nothing here runs unless asked for. The repair steps run in the order declick → decrackle → derumble →
-mono bass → dehiss, over a track at a time (`Cleaner`), so each track can be made as soon as it's cleaned.
+mono bass → dehiss, over a track at a time (`Cleaner`), so each track can be made as soon as it's cleaned. A fault
+of the setup that's being fixed (the channels, mains hum: hum.py) is fixed before them, on every track, cleaned or not.
 Each comes out as a 32-bit float WAV, in step with the recording, so every split point found on the original
 still applies. Loudness is set per track when encoding.
 
@@ -38,9 +39,9 @@ from ... import LeadertapeError, events
 from .. import audio, track_edges
 from ..sound_types import (BELL_HZ, BELL_Q, DEHISS_DB, DEHISS_DEFAULT, DERUMBLE_HZ,  # noqa: F401  (exported from here too)
                            DERUMBLE_ORDER, EQ_DB, HIGH_SHELF_HZ, LEVELS, LIMITER_NAMES, LOW_SHELF_HZ, MONO_BASS_HZ,
-                           PRESETS, CleanSpec, EqSpec, LoudSpec, NoiseMap, Stage, TrackCleanStats, check_mono_bass, hz_text,
-                           limiter_name, plan_stages as plan, without_gap)
-from . import clicks, crackle, hiss
+                           PRESETS, CleanSpec, EqSpec, HumAt, LoudSpec, NoiseMap, Stage, TrackCleanStats, check_mono_bass,
+                           hz_text, limiter_name, mixed, plan_stages as plan, without_gap)
+from . import clicks, crackle, hiss, hum
 
 def float_filters(*filters: str) -> str:
     """Filters joined for ffmpeg's -af, run in floating point. ffmpeg filters work in the sample format they're
@@ -67,6 +68,8 @@ def chain_key(stages: list[Stage], gap: tuple[float, float] | None, noise: "Nois
             d["detector"] = crackle.VERSION
         if s.step == "dehiss":
             d["version"] = hiss.VERSION if s.engine == "hiss" else AFFTDN_VERSION
+        if s.step == "hum":
+            d["version"] = hum.VERSION
         data.append(d)
     data.append(gap)
     if noise and len(noise.stretches) > 1:              # (one stretch is the gap: named as before)
@@ -113,6 +116,65 @@ def run_ffmpeg_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> N
         filters = [f"apad=pad_len={delay}", *filters, f"atrim=start_sample={delay}", "asetpts=PTS-STARTPTS"]
     audio.run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-af", float_filters(*filters),
                       "-c:a", "pcm_f32le", "-rf64", "auto", dest.name], cwd=dest.parent, length=info["duration"])
+
+
+# --- a fault of the setup, fixed ----------------------------------------------------------------------
+
+def fix_channels(x: np.ndarray, stages: list[Stage]) -> np.ndarray:
+    """The two channels as `stages` make them: one turned upside down or up, or in place of the other. Turned upside
+    down, or used on both sides, its samples are the same ones."""
+    return np.stack([x[of] if gain == 1.0 else x[of] * np.float32(gain) for of, gain in mixed(stages)])
+
+
+def fixed(x: np.ndarray, sr: int, stages: list[Stage], at: float) -> np.ndarray:
+    """`x`, which starts at `at` (s, recording), with the faults in `stages` fixed. Right from `fix_context` in."""
+    if channels := [s for s in stages if s.engine == "channels"]:
+        x = fix_channels(x, channels)
+    for s in stages:
+        if s.engine == "hum":
+            x = without_hum(x, sr, s, at).astype(np.float32)
+    return x
+
+
+def fix_context(stages: list[Stage]) -> float:
+    """What the fixes need to see either side of a stretch (s)."""
+    return hum.CONTEXT if any(s.engine == "hum" for s in stages) else 0.0
+
+
+def asked(fixes: list[Stage], stages: list[Stage]) -> list[dict]:
+    """The stages as a slice to listen to is named by."""
+    return [{**asdict(s), **({"version": hum.VERSION} if s.engine == "hum" else {})} for s in [*fixes, *stages]]
+
+
+def run_channels_pass(src: Path, dest: Path, stages: list[Stage], info: dict) -> None:
+    run_chunked(src, dest, info, 0, lambda x, lead, keep, _at: fix_channels(x[:, lead:lead + keep], stages))
+
+
+def run_hum_pass(src: Path, dest: Path, stage: Stage, info: dict, at: int = 0) -> None:
+    """Take the hum out of the whole file a chunk at a time (hum.py), src starting at sample `at` of the recording."""
+    sr = info["sample_rate"]
+    run_chunked(src, dest, info, math.ceil(hum.CONTEXT * sr), lambda x, lead, keep, start:
+                without_hum(x, sr, stage, (at + start) / sr)[:, lead:lead + keep])
+
+
+def without_hum(x: np.ndarray, sr: int, stage: Stage, at: float) -> np.ndarray:
+    p = stage.params
+    return hum.taken_out(x, sr, p["harmonics"], p["mains"], [HumAt(*h) for h in p["heard"]], at)
+
+
+def hum_turned_down(src: Path, stages: list[Stage], info: dict) -> float:
+    """How much quieter the fix makes the hum between the tracks (dB), measured as it was found. `stages`: the fixes."""
+    stage, channels = stages[-1], stages[:-1]
+    sr, before, after = info["sample_rate"], [], []
+    for middle, _, _ in stage.params["heard"]:
+        a = max(0.0, middle - hum.CONTEXT - hum.PIECE / 2)
+        x = read_segment(src, a, middle + hum.CONTEXT + hum.PIECE / 2, info)
+        if channels:
+            x = fix_channels(x, channels)
+        i, j = round((middle - a - hum.PIECE / 2) * sr), round((middle - a + hum.PIECE / 2) * sr)
+        for heard, y in ((before, x), (after, without_hum(x, sr, stage, a))):
+            heard.append(hum.measure(y[:, max(i, 0):j], sr, stage.params["mains"], stage.params["harmonics"], middle))
+    return hum.turned_down(before, after)
 
 
 # --- derumble and mono bass ---------------------------------------------------------------------------
@@ -295,7 +357,8 @@ def find_gap(segments: list, offset: float, sound: np.ndarray) -> tuple[float, f
 
 MARGIN = 2.0     # (s) cleaned either side of a stretch, then left out: more than any pass needs at an edge
                  # (derumble's and mono bass's filters, one FIR a channel together, reach 0.5 s each way,
-                 # declick 0.3 s (clicks.CONTEXT), decrackle 0.1 s, dehiss 0.1 s (hiss.CONTEXT))
+                 # declick 0.3 s (clicks.CONTEXT), decrackle 0.1 s, dehiss 0.1 s (hiss.CONTEXT)). Taking hum out needs
+                 # hum.CONTEXT more, only when it's done
 
 
 def passes_of(stages: list[Stage]) -> list[list[Stage]]:
@@ -317,7 +380,7 @@ def cut(src: Path, start: float, end: float, dest: Path) -> None:
 
 class Cleaner:
     """Runs the chain over a stretch of the recording at a time: a track, or a preview's window. Each stretch is
-    cleaned with MARGIN either side, so it comes out as it would from cleaning the whole recording.
+    cleaned with `margin` either side, so it comes out as it would from cleaning the whole recording.
 
     Clicks marked by hand (`marks`) are repaired first, on the recording as it is (clicks.repair_marked). They're
     not part of the chain's key, so marking one makes only the stretches it's in again, and the stretches of groove
@@ -337,6 +400,10 @@ class Cleaner:
         self.info = audio.probe(src)
         self.key = chain_key(stages, gap, self.map)
         self.passes = passes_of(stages)
+        self.margin = MARGIN + fix_context(stages)
+        channels = [s for s in stages if s.engine == "channels"]
+        # The channel to see that it's in step by, when the two are changed: one that's still itself, the same way up.
+        self.same = next(c for c, (of, gain) in enumerate(mixed(channels)) if of == c and gain > 0) if channels else None
         self.marks = sorted(marks or [], key=lambda m: m.start)
         self.clicks = 0                                  # repaired by declick, in the stretches cleaned
         self.marked = 0                                  # marked by hand and repaired, in them
@@ -357,10 +424,10 @@ class Cleaner:
 
     def span(self, start: float, end: float, *, refresh: bool = False) -> tuple[Path, float]:
         """start..end (s, in the recording) cleaned: a 32-bit float WAV that starts `offset` s into the recording
-        (MARGIN before `start`, or at 0). Returns (file, offset). Says how far it's got (events.progress)."""
+        (`margin` before `start`, or at 0). Returns (file, offset). Says how far it's got (events.progress)."""
         sr = self.info["sample_rate"]
-        a = max(0, math.floor((start - MARGIN) * sr))
-        b = min(round(self.info["duration"] * sr), math.ceil((end + MARGIN) * sr))
+        a = max(0, math.floor((start - self.margin) * sr))
+        b = min(round(self.info["duration"] * sr), math.ceil((end + self.margin) * sr))
         marks = self._marks_in(a, b)
         key = self.key
         if marks:                       # (the marks in it, and how they're repaired, name it too)
@@ -378,7 +445,7 @@ class Cleaner:
             return dest, a / sr
         before, marked = self.clicks, self.marked
         self._chain(a / sr, b / sr, dest, self._gap_noise)
-        lag = alignment_lag(self.src, dest, self.info, a / sr, (b - a) / sr)
+        lag = alignment_lag(self.src, dest, self.info, a / sr, (b - a) / sr, self.same)
         if lag:
             dest.unlink()
             raise LeadertapeError(f"the cleaned audio came out {lag} samples out of step with the original")
@@ -472,8 +539,8 @@ class Cleaner:
         if self._noise is None:
             self._noise = []
             for k, (g0, g1) in enumerate(self.map.stretches):
-                a = max(0.0, g0 - MARGIN)
-                b = min(self.info["duration"], g1 + MARGIN)
+                a = max(0.0, g0 - self.margin)
+                b = min(self.info["duration"], g1 + self.margin)
                 at = (g0 - a, g1 - a)
                 with events.reporting(None):                      # a few seconds each, within the first track's
                     self._noise.append(self._chain(a, b, self.workdir / f"noise-{self.key}-{k}.wav",
@@ -496,6 +563,10 @@ class Cleaner:
                 self.clicks += found
         elif engine == "crackle":
             run_crackle_pass(src, dest, group[0], info)
+        elif engine == "channels":
+            run_channels_pass(src, dest, group, info)
+        elif engine == "hum":
+            run_hum_pass(src, dest, group[0], info, at)
         elif engine == "hiss":
             check = run_hiss_pass(src, dest, group[0], info, noise(), at)
             if count:
@@ -655,9 +726,10 @@ def read_segment(path: Path, start: float | None, end: float | None, info: dict)
     return x[: len(x) // ch * ch].reshape(-1, ch).T
 
 
-def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0, length: float | None = None) -> int:
+def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0, length: float | None = None,
+                  channel: int | None = None) -> int:
     """How many samples the cleaned file is shifted from the original (0 when aligned). The cleaned file can be
-    `length` s of it from `offset` s on.
+    `length` s of it from `offset` s on. `channel`: the one to go by, when a fix changes the other against it.
 
     Phase-only correlation of the mid (the mean of the channels), above 500 Hz, away from the low end that
     derumble and mono bass take out. It can't see the side's timing: mono bass, the one step that filters the
@@ -665,8 +737,8 @@ def alignment_lag(original: Path, cleaned: Path, info: dict, offset: float = 0.0
     lags = []
     for frac in (0.2, 0.5, 0.8):
         t = (info["duration"] if length is None else length) * frac
-        a = read_segment(original, offset + t, offset + t + 4, info).mean(axis=0)
-        b = read_segment(cleaned, t, t + 4, info).mean(axis=0)
+        a, b = read_segment(original, offset + t, offset + t + 4, info), read_segment(cleaned, t, t + 4, info)
+        a, b = (a.mean(axis=0), b.mean(axis=0)) if channel is None else (a[channel], b[channel])
         n = min(len(a), len(b))
         if n < 1000 or np.abs(a[:n]).max() < 1e-3:
             continue
@@ -686,10 +758,12 @@ FRAME = 0.002               # 2 ms frames for finding repairs and drum hits
 
 
 def track_stats(original: Path, cleaned: Path, start: float, end: float, info: dict,
-                removed_file: Path | None = None, offset: float = 0.0) -> TrackCleanStats:
+                removed_file: Path | None = None, offset: float = 0.0,
+                fixed: tuple[Path, float] | None = None) -> TrackCleanStats:
     """Compare the cleaned track with the original, a chunk at a time; optionally save the difference. Every
     step leaves what it doesn't take out in step, so the difference is what was taken out. The cleaned file
-    starts `offset` s into the original."""
+    starts `offset` s into the original. `fixed`: with a fault of the setup fixed, the original with that alone (the
+    file, and where it starts in the original), which the cleanup's figures are then against."""
     from scipy.signal import butter, sosfilt, welch
 
     sr, ch = info["sample_rate"], info["channels"]
@@ -717,6 +791,11 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
             r = a - b
             if writer:
                 writer.stdin.write(r.T.astype(np.float32).tobytes())
+            if fixed:
+                a = read_segment(fixed[0], t - fixed[1], t1 - fixed[1], info)[:, :n].astype(np.float64)
+                n = a.shape[1]
+                b = b[:, :n]
+                r = a - b
             sum_a += float((a ** 2).sum())
             sum_r += float((r ** 2).sum())
             if n >= 8192:

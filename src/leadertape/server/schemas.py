@@ -122,6 +122,10 @@ class MarkEdit(BaseModel):
     search: list[float] = Field(min_length=2, max_length=2)
 
 
+# A fault of the setup that can be fixed in the files (sound_types.FAULTS).
+Fix = Literal["silent", "balance", "polarity", "hum"]
+
+
 class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
@@ -133,6 +137,7 @@ class PlanEdit(BaseModel):
     eq: EqEdit | None = None                    # given (even as null): the new EQ
     wow: bool | None = None                     # given: correct the off-centre wow (refused when no side needs it)
     speed: bool | None = None                   # given: correct the turntable's speed (refused when it was right)
+    fix: dict[Fix, bool] = {}                   # a fault → whether it's fixed in the files (refused if it wasn't found)
     output: OutputEdit | None = None            # given: the new formats, level and names
     covers: dict[str, str | None] = {}          # release id → a cover kept with POST /covers, or null: its own
     mark: MarkEdit | None = None                # a click marked by hand, to look for and clean
@@ -793,6 +798,7 @@ class PlanCheck(Out):
     at: float | None                 # where in the recording it is (s), for something at a moment in a track
     release: str | None              # the release it's about (its id), when it's about one's tags or cover
     about: str                       # which it is, of the things of its kind there can be to say ("genre": none)
+    fix: Fix | None                  # the fault it's about, when that can be fixed in the files: for PlanEdit.fix
 
 
 class MissingTrack(Out):
@@ -869,6 +875,14 @@ class SpeedSettings(Out):
     fine: bool
 
 
+class FixSettings(Out):
+    """A fault of the setup that was found and can be fixed in the files, on every track: its name, as its switch says
+    it ("Left channel +1.8 dB"), and whether it's on. It's off until it's asked for."""
+    kind: Fix
+    name: str
+    on: bool
+
+
 class CleanupLevel(Out):
     """What one of the levels sets: Off, Gentle, Normal and Strong, as the page calls them (sound_types.PRESETS)."""
     level: Preset
@@ -885,6 +899,7 @@ class PlanSettings(Out):
     output: OutputSettings
     wow: WowSettings
     speed: SpeedSettings
+    fixes: list[FixSettings]         # those there are to fix, on or not; none for a recording without a fault
     levels: list[CleanupLevel]       # each level there is, for the page to set, and to say which this is
 
 

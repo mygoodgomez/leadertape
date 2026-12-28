@@ -10,7 +10,7 @@ from ..catalogs import genres
 from ..inputs import format_time
 from ..rip import output
 from ..rip.plan import NO_SPEED, Plan, relative
-from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, PRESETS, CleanSpec
+from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, FAULTS, PRESETS, CleanSpec
 from .jobs import cover_url
 
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
@@ -107,7 +107,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
         "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
         "start": plan.offset, "releases": releases, "tracks": tracks,
         "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at,
-                    "release": c.release, "about": c.about} for c in checks],
+                    "release": c.release, "about": c.about, "fix": plan.fix_for(c)} for c in checks],
         "made": plan.result is not None and made,
         "kept": [i for i, it in enumerate(plan.items) if it.id in kept],
         "files_word": plan.options.output.words,
@@ -129,6 +129,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
                     "fine": not plan.wow_sides() and plan.wow_measured()},
             "speed": {"on": plan.options.fix_speed, "by": plan.speed_text(), "why": plan.speed_why(),
                       "said": plan.speed_said(), "fine": plan.speed_why() == NO_SPEED},
+            "fixes": [{"kind": f.kind, "name": f.fix, "on": f.kind in plan.options.fixes}
+                      for f in sorted(plan.faults, key=lambda f: FAULTS.index(f.kind))],
             "levels": [{"level": name, **{k: getattr(CleanSpec(**preset), k) for k in ("derumble", "declick", "decrackle", "dehiss")}}
                        for name, preset in (("none", {}), *PRESETS.items())],
         },
@@ -194,7 +196,9 @@ def split_info(plan: Plan, i: int) -> dict | None:
 
 def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
-    out = ["Click repair (only the clicks marked by hand)"] if plan.options.clean and plan.options.clean.declick == "marked" else []
+    out = [f.fix for f in plan.fixing()]
+    if plan.options.clean and plan.options.clean.declick == "marked":
+        out.append("Click repair (only the clicks marked by hand)")
     for s in plan.stages:
         level = next((k for k, v in CLICK_LEVELS.items() if v == s.params.get("k")), "")
         out.append({

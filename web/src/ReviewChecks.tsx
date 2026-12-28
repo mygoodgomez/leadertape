@@ -1,8 +1,9 @@
 // The things to check about the whole recording, above it: one row each. (One about a track is on its row, and one
 // about a release on its heading: ReviewTracks.tsx. Which goes where: checks.ts.)
 
-import type { CheckKind, Plan, PlanCheck } from "./api";
+import type { CheckKind, Fix, Plan, PlanCheck } from "./api";
 import { dismissWord, said } from "./checks";
+import { FIX_TIPS } from "./Cleanup";
 import { BRACKETED, Brackets, Icon, Tip, cx, help } from "./ui";
 
 /** Each kind's name (short: the tip says what it means), and what it means. */
@@ -14,9 +15,9 @@ export const KINDS: Record<CheckKind, [string, string?]> = {
   clipping: ["Clipping", "The recording level was too high here: the waveform is cut flat where it hit the top of the recording's range. Listen to the recording, and if it crackles or distorts, record the side again aiming between −16 and −6 dBFS."],
   dropout: ["Dropout", "The music cuts to digital silence for a moment, which a record can't do. The computer or audio interface missed some audio while recording. Record it again with a larger buffer size."],
   quiet: ["Too quiet", "The recording level was too low. If this app turns up the volume, the noise of what was recorded will come up too. Record the side again aiming between −16 and −6 dBFS."],
-  hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Fix this and re-record."],
+  hum: ["Hum", "A mains hum (50 or 60 Hz and its harmonics) between the tracks, most often from the turntable's ground wire. Connect it and record again."],
   wow: ["Off-centre", "The record's hole isn't at the centre of its grooves, so held notes rise and fall in pitch once a turn, more towards the label. Re-centre the record and record the side again, or turn on Wow in Cleanup."],
-  channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Fix this and re-record."],
+  channels: ["Channels", "Something's wrong with the left and right channels: one silent, one quieter on every track, or one wired the wrong way round. Put it right and record again."],
   preview: ["No preview", "Other tracks on the release had preview audio to find in the recording, but this one didn't, so it was placed by its length and the gaps around it. Listen to check it's the right track."],
   tracklist: ["Tracklist", "A track that may or may not be on the recording, or isn't on the release found (so it gets no track number)."],
   screenshot: ["Screenshot", "The screenshot cut off some text, so a title or album may be incomplete. Check the tags."],
@@ -42,13 +43,24 @@ export function destination(c: PlanCheck, plan: Plan, onShowAt: (t: number) => v
   return null;
 }
 
-/** What can be done about a check, in brackets: go to it, and take it off the list. */
-export function CheckActions({ check, to, onDismiss, className }: {
-  check: PlanCheck; to: Destination | null; onDismiss: () => void; className?: string;
+/** What a check's kind means, and that it can be fixed here too, when it can. */
+function meaning(c: PlanCheck): string | undefined {
+  return c.fix ? `${KINDS[c.kind][1]} When you can't, Fix puts it right in the files.` : KINDS[c.kind][1];
+}
+
+/** What can be done about a check, in brackets: go to it, fix it in the files, and take it off the list. */
+export function CheckActions({ check, to, onFix, onDismiss, className }: {
+  check: PlanCheck; to: Destination | null; onFix?: (fix: Fix) => void; onDismiss: () => void; className?: string;
 }) {
+  const { fix } = check;
   return (
     <span className={cx("flex shrink-0 gap-3", className)}>
       {to && <button type="button" className={cx(BRACKETED, "leading-5")} onClick={to.go}><Brackets>{to.label}</Brackets></button>}
+      {fix && onFix && (
+        <button type="button" className={cx(BRACKETED, "leading-5")} onClick={() => onFix(fix)} {...help(FIX_TIPS[fix])}>
+          <Brackets>Fix</Brackets>
+        </button>
+      )}
       <button type="button" className={cx(BRACKETED, "leading-5")} onClick={onDismiss} {...help("Take this off the list")}>
         <Brackets>{dismissWord(check.kind)}</Brackets>
       </button>
@@ -56,8 +68,9 @@ export function CheckActions({ check, to, onDismiss, className }: {
   );
 }
 
-export function RecordingChecks({ checks, plan, onShowAt, onCleanup, onDismiss }: {
-  checks: PlanCheck[]; plan: Plan; onShowAt: (t: number) => void; onCleanup: () => void; onDismiss: (id: string) => void;
+export function RecordingChecks({ checks, plan, onShowAt, onCleanup, onFix, onDismiss }: {
+  checks: PlanCheck[]; plan: Plan; onShowAt: (t: number) => void; onCleanup: () => void; onFix: (fix: Fix) => void;
+  onDismiss: (id: string) => void;
 }) {
   if (!checks.length) return null;
   return (
@@ -66,10 +79,10 @@ export function RecordingChecks({ checks, plan, onShowAt, onCleanup, onDismiss }
         <li key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-b border-line px-3.5 py-3 last:border-b-0">
           <span className="flex w-32 shrink-0 items-start gap-2 font-medium">
             <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
-            <Tip tip={KINDS[c.kind][1]}>{KINDS[c.kind][0]}</Tip>
+            <Tip tip={meaning(c)}>{KINDS[c.kind][0]}</Tip>
           </span>
           <p className="min-w-0 flex-[1_1_18rem]">{said(c, plan.tracks)}</p>
-          <CheckActions check={c} to={destination(c, plan, onShowAt, onCleanup)} onDismiss={() => onDismiss(c.id)} className="ml-auto" />
+          <CheckActions check={c} to={destination(c, plan, onShowAt, onCleanup)} onFix={onFix} onDismiss={() => onDismiss(c.id)} className="ml-auto" />
         </li>
       ))}
     </ul>

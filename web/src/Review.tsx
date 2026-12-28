@@ -4,10 +4,10 @@
 // change is saved straight away and can be undone with ⌘Z.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, problem, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
+import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
 import { RecordingChecks, destination } from "./ReviewChecks";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
-import { asItWas, cleanupNow } from "./levels";
+import { asItWas, cleanupNow, differs, fixing } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
 import { EqPanel } from "./Eq";
 import { edgeOf, placeChecks, toCheckText } from "./checks";
@@ -129,11 +129,9 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
     return () => player.stop();
   }, [job.id]);
 
-  // With nothing to clean there's nothing removed, and with no EQ or wow correction either, nothing but the
-  // original to hear: that's what plays, and the row says why.
+  // With nothing changed, there's only the original to hear: that's what plays, and the row says why.
   const cleaning = !!plan.settings.clean;
-  const nothing = variant === "removed" ? !cleaning
-    : variant === "cleaned" && !cleaning && !plan.settings.eq && !plan.settings.wow.on;
+  const nothing = variant !== "original" && !differs(plan, variant);
   const playing: Variant = nothing ? "original" : variant;
 
   // The EQ is played in the page (not baked into the audio from the server), on Cleaned only: Original is
@@ -404,6 +402,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const problems = plan.tracks.flatMap((tr) => (placed.tracks[tr.index] ?? [])
     .flatMap((c) => { const edge = edgeOf(c, tr); return edge ? [{ track: tr.index, edge }] : []; }));
   const dismiss = (id: string) => edit({ dismiss: [id] });
+  const fix = (kind: Fix) => edit({ fix: { [kind]: true } }, { fix: { [kind]: false } });
   const to = (c: PlanCheck) => destination(c, plan, showMoment, showCleanup);
   const actions: TrackActions = {
     onOpen: openTrack,
@@ -429,7 +428,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const none = !plan.tracks.some((tr) => tr.make);
   return (
     <div>
-      <RecordingChecks checks={placed.whole} plan={plan} onShowAt={showMoment} onCleanup={showCleanup} onDismiss={dismiss} />
+      <RecordingChecks checks={placed.whole} plan={plan} onShowAt={showMoment} onCleanup={showCleanup} onFix={fix} onDismiss={dismiss} />
       <section ref={waveformBox} className="@container scroll-mt-4 scroll-mb-4 border border-ink bg-panel">
         <TitleBar title={<span {...help(about)}>Recording</span>} squeeze aside={
           <>
@@ -483,9 +482,9 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
           </span>
           <Timecode tracks={plan.tracks} />
           <Segmented label="What to hear" value={variant} onChange={setVariant}
-            options={[{ value: "original", label: "Original", hint: variantHint("original", cleaning) },
-              { value: "cleaned", label: "Cleaned", hint: variantHint("cleaned", cleaning, plan.settings.wow.on) },
-              { value: "removed", label: "Removed", hint: variantHint("removed", cleaning) }]} />
+            options={[{ value: "original", label: "Original", hint: variantHint(plan, "original") },
+              { value: "cleaned", label: "Cleaned", hint: variantHint(plan, "cleaned") },
+              { value: "removed", label: "Removed", hint: variantHint(plan, "removed") }]} />
           {nothing && (
             <span className="flex items-center gap-2 text-sm" role="status">
               It's off.
@@ -613,11 +612,18 @@ function loadingText(variant: Variant) {
   return variant === "original" ? "Loading the audio…" : variant === "cleaned" ? "Cleaning this stretch…" : "Working out what's been removed…";
 }
 
-function variantHint(variant: Variant, cleaning: boolean, wow = false) {
-  if (variant === "removed") return "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
-  if (variant === "cleaned") return wow ? "As the files will sound, with the cleanup, the EQ and the off-centre wow corrected."
-    : "As the files will sound, with the cleanup and the EQ.";
-  return cleaning ? "The recording as it is, without the cleanup or the EQ, at the files' level."
+function variantHint(plan: Plan, variant: Variant) {
+  const { clean, wow, fixes } = plan.settings;
+  if (variant === "removed") {
+    if (fixes.some((f) => f.on && f.kind !== "hum")) {
+      return "What the cleanup and the fixes change: with a channel turned up or over, some of the music too.";
+    }
+    return fixing(plan) ? "Only what's taken out: you should hear clicks, hiss and the hum, not drums."
+      : "Only what the cleanup takes out: you should hear clicks and hiss, not drums.";
+  }
+  const cleanup = fixing(plan) ? "the fixes, the cleanup" : "the cleanup";
+  if (variant === "cleaned") return `As the files will sound, with ${cleanup}${wow.on ? ", the EQ and the off-centre wow corrected" : " and the EQ"}.`;
+  return clean || fixing(plan) ? `The recording as it is, without ${cleanup} or the EQ, at the files' level.`
     : "The recording, without the EQ, at the files' level.";
 }
 

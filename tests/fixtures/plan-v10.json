@@ -140,6 +140,42 @@
     }
    }
   ],
+  "faults": [
+   {
+    "kind": "hum",
+    "channel": null,
+    "db": 47.2,
+    "mains": 50.0,
+    "harmonics": [
+     50.0,
+     150.0
+    ],
+    "heard": [
+     {
+      "at": 63.1,
+      "hz": 49.98,
+      "levels": [
+       [
+        0.0011,
+        0.0004
+       ],
+       [
+        0.0012,
+        0.0004
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "kind": "balance",
+    "channel": 0,
+    "db": 1.804,
+    "mains": null,
+    "harmonics": [],
+    "heard": []
+   }
+  ],
   "unrecorded": [],
   "checks": [
    {
@@ -210,6 +246,9 @@
    "fix_wow": true,
    "fix_speed": true,
    "speed": null,
+   "fixes": [
+    "balance"
+   ],
    "output": {
     "formats": [
      "aiff",

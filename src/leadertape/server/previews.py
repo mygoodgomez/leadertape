@@ -45,7 +45,7 @@ class PreviewCache:
                 self.gains[gkey] = gain
         # The wow's correction, for Cleaned: made again when it's switched on or off.
         warp = preview.time_map(plan, start) if variant == "cleaned" else None
-        key = inputs.sha256_text(json.dumps([start, end, variant, [dataclasses.asdict(s) for s in plan.stages],
+        key = inputs.sha256_text(json.dumps([start, end, variant, clean.asked(plan.fix_stages, plan.stages),
                                              plan.gap, plan.noise and dataclasses.asdict(plan.noise), gain,
                                              clean.clicks.VERSION, clean.hiss.VERSION,
                                              [clean.clicks.MARK_VERSION, *map(dataclasses.asdict, plan.marked())]]

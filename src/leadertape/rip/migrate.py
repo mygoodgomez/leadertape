@@ -164,7 +164,9 @@ def _plan_9(d: dict) -> dict:
 def _plan_10(d: dict) -> dict:
     """10: what's decided has which tracks are left out (`make`, by the track's id, false for one that is): none
     before. A check that a track is cut off or too long says by how much in whole seconds, and no longer repeats the two
-    lengths beside it. A recording has its samples' checksum (`samples`): not known, for one from before."""
+    lengths beside it. A recording has its samples' checksum (`samples`): not known, for one from before. The faults of
+    the setup that can be fixed in the files are kept with what was measured of them (`faults`), and which are fixed
+    (`fixes`): none, for a rip from before, until its tracks are ID'd again."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
     for t in d["measured"]["tracks"]:
@@ -177,8 +179,10 @@ def _plan_10(d: dict) -> dict:
             abrupt = "stops abruptly, " if "it stops abruptly" in c["text"] else ""
             c = {**c, "text": f"{title[0]}: {abrupt}{abs(off)} s {'shorter' if off < 0 else 'longer'} than the release."}
         cut_off.append(c)
-    measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]]}
-    return {**d, "measured": measured, "decided": {**decided, "make": {}}, "derived": {**derived, "cut_off": cut_off}}
+    measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
+                "faults": []}
+    return {**d, "measured": measured, "decided": {**decided, "make": {}, "options": {**decided["options"], "fixes": []}},
+            "derived": {**derived, "cut_off": cut_off}}
 
 
 # What a track had from the last make of its files, in version 8.
