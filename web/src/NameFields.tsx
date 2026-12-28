@@ -110,8 +110,6 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
   const box = useRef<HTMLUListElement>(null);
   const [focus, setFocus] = useState<{ block: number } | null>(null);          // where the keyboard goes once it's drawn
   const [held, setHeld] = useState<number | null>(null);                        // the block being dragged
-  const now = useRef(name);
-  now.current = name;
   const items = () => [...box.current!.querySelectorAll<HTMLElement>("[data-block]")];
   useLayoutEffect(() => {
     if (!focus) return;
@@ -137,7 +135,7 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
   const hold = (e: PointerEvent, n: number) => {
     if (e.button !== 0 || (e.target as Element).closest("input, [data-cross]")) return;
     const from = { x: e.clientX, y: e.clientY }, was = name;
-    let at = n, dragging = false;
+    let at = n, dragging = false, to = name;                                      // (`to` is what it's come to, drawn or not)
     const move = (e: globalThis.PointerEvent) => {
       if (!dragging && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 4) return;
       dragging = true;
@@ -149,7 +147,8 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
       if (over < 0 || over === at) return;
       const r = items()[over].getBoundingClientRect(), middle = r.left + r.width / 2;
       if (over > at ? e.clientX < middle : e.clientX > middle) return;
-      onType(moved(now.current, at, over));
+      to = moved(to, at, over);
+      onType(to);
       at = over;
       setHeld(at);
     };
@@ -159,7 +158,7 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
       window.removeEventListener("pointercancel", done);
       setHeld(null);
       if (dragging && e.type === "pointercancel") onType(was);
-      else if (at !== n) onChange(now.current);
+      else if (at !== n) onChange(to);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", done);

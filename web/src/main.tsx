@@ -40,11 +40,21 @@ onHost("navigate", ({ hash }) => {
 });
 onHost("undo", () => undoInField());
 
+/** The page's stylesheet has loaded, which names its fonts: this can run before it has. (Under Vite there's none to wait
+ * for.) */
+function styled(): Promise<unknown> {
+  const coming = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter((link) => !link.sheet);
+  return Promise.all(coming.map((link) => new Promise((done) => {
+    link.addEventListener("load", done);
+    link.addEventListener("error", done);
+  })));
+}
+
 /** The title bar's name can be drawn in the page's font. Asked for by name: `document.fonts.ready` is ready already
  * while nothing laid out has asked for a font yet. One that doesn't load, or takes a second, holds nothing up. */
 function titleFont(): Promise<unknown> {
   return Promise.race([
-    document.fonts.load('700 1rem "JetBrains Mono Variable"', "Leadertape"),
+    styled().then(() => document.fonts.load('700 1rem "JetBrains Mono Variable"', "Leadertape")),
     new Promise((done) => setTimeout(done, 1000)),
   ]).catch(() => {});
 }

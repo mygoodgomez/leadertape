@@ -522,6 +522,25 @@ def test_eq_off_and_on_and_a_track_s_start_typed_in_the_browser(server, page):
     assert not track["end_set"] and track["ends_at"] == pytest.approx(ended, abs=0.002)
 
 
+def test_a_start_dragged_is_set_where_it_was_let_go_in_the_browser(server, page):
+    """And not where the page last drew it: on a busy Mac, the pointer's last move and its letting go can come with nothing
+    drawn between the two."""
+    from e2e import let_go
+    plan_url = analysed(page, server)
+    start = lambda: page.request.get(plan_url).json()["tracks"][1]["starts_at"]
+    page.get_by_role("button", name="Show the start of 2").click()
+    was = start()
+    zoomed = page.get_by_label(re.compile(r"^Zoomed view"))
+    box = zoomed.bounding_box()
+    middle, y, second = box["x"] + box["width"] / 2, box["y"] + 8, box["width"] / 20
+    page.mouse.move(middle + 5, y)
+    page.mouse.down()
+    page.mouse.move(middle + second, y, steps=3)
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url):
+        let_go(page, zoomed, middle + 2 * second, y)
+    assert start() == pytest.approx(was + 2, abs=0.1)
+
+
 def test_a_click_marked_by_hand_in_the_browser(server, page):
     """C marks a click: while playing, in the stretch just heard, and while stopped, at the playhead; ⌘Z takes it off,
     and so does its ×. It's listed under Clicks, cleaned only while Clicks is on (Only marked too). C outside
