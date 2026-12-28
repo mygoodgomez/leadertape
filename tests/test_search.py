@@ -306,6 +306,15 @@ def test_only_a_catalogs_pictures_are_fetched_for_the_page(client, monkeypatch):
                        f"https://coverartarchive.org/release-group/{group}/front-250"]
 
 
+def test_how_much_there_is_on_the_release_picked(client, ferric):
+    """Its tracks and their length together, read at its catalog; with a track's length missing, no length."""
+    length = lambda link: client.post("/api/search/length", json={"link": link})          # noqa: E731
+    assert length(EP).json() == {"tracks": 2, "seconds": 55}
+    ferric.lengths[EP] = [35, None]
+    assert length(EP).json() == {"tracks": 2, "seconds": None}
+    assert length("https://example.com/other").status_code == 400
+
+
 def test_the_lookup_shown_for_a_typed_list_is_the_one_id_tracks_uses(client, ferric):
     text = "Halden Ross – Night Shift EP\nA1  Track 1\nA2  Track 2\n"
     got = client.post("/api/tracklist/lookup", json={"text": text}).json()

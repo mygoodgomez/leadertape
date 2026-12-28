@@ -82,10 +82,18 @@ class Shared:
         n = self.defaults().notify
         return n.on and getattr(n, kind)
 
-    def rip_settings(self) -> Settings:
+    def rip_settings(self, choices: schemas.RipChoices | None = None) -> Settings:
+        """A new rip's settings: as Settings says, but for what was chosen for it (`choices`: only the fields given)."""
         d = self.defaults()
-        return Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
-                        loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
+        settings = Settings(clean=d.clean, derumble=d.derumble, mono_bass=d.mono_bass, loud=d.loud,
+                            loud_target=d.loud_target, loud_max_gr_db=d.loud_max_gr_db, output=d.output.spec())
+        if choices is None:
+            return settings
+        given = choices.model_fields_set & set(schemas.RipChoices.model_fields)
+        chosen = choices.model_dump(include=given - {"output"})
+        if "output" in given:
+            chosen["output"] = choices.output.spec()
+        return dataclasses.replace(settings, **chosen)
 
     # --- what the job manager and the recorder ask ------------------------------------------------
 

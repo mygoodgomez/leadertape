@@ -72,9 +72,9 @@ def test_settings_and_offline(server, page):
 
     # New rips start with the saved default. Auto-stop is in Settings only, not ticked on New rip.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(page.get_by_text("with normal cleanup applied and peaks at −1 dB")).to_be_visible()
-    expect(page.get_by_role("main").get_by_role("link", name="Settings")).to_have_attribute(
-        "href", "#/settings/files-and-output")
+    makes = page.get_by_role("region", name="This rip will make")
+    expect(makes.get_by_role("combobox", name="Cleanup")).to_have_text("CleanupNormal")
+    expect(makes.get_by_role("combobox", name="Volume")).to_have_text("VolumePeak −1 dB")
     expect(page.get_by_text("Stop by itself when the record ends")).to_have_count(0)
 
     # With the server unreachable, a banner says so; it goes when the server answers again.
@@ -301,10 +301,9 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     from playwright.sync_api import expect
 
     from leadertape.catalogs import discogs
-    hint = lambda: page.get_by_text(re.compile(r"^Bandcamp.*: brings the tracks"))          # noqa: E731
+    hint = lambda: page.get_by_text(re.compile(r"^Or paste a .* link, or type the tracks"))          # noqa: E731
     page.goto(server)
-    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
-    expect(page.get_by_text("A search", exact=True)).to_be_visible()
+    expect(hint()).to_have_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.")
     page.goto(server + "#/settings/discogs")
     expect(page.get_by_text("Without it, paste the release's Discogs page instead of its link.")).to_be_visible()
     expect(page.get_by_text("isn't affiliated with, sponsored or endorsed by Discogs", exact=False)).to_be_visible()
@@ -312,12 +311,12 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     page.get_by_role("button", name="Save").click()
     expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp, Discogs or MusicBrainz: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Or paste a Discogs, MusicBrainz or Bandcamp link, or type the tracks, one a line.")
     page.goto(server + "#/settings/discogs")
     page.get_by_role("button", name="Remove").click()
     expect(page.get_by_label("Discogs token")).to_be_visible()
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.")
     # The app's own key: Discogs is there, and Settings has no Discogs pane, as there's nothing in it to set. Its
     # address opens General.
     (tmp_path / "discogs-app.json").write_text('{"key": "TEST-key", "secret": "TEST-secret"}')
@@ -329,7 +328,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(page.get_by_label("Discogs token")).to_have_count(0)
     shoot(page, "83-settings-own-key")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp, Discogs or MusicBrainz: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Or paste a Discogs, MusicBrainz or Bandcamp link, or type the tracks, one a line.")
     # Discogs turns the key away: a token is asked for, and its links aren't suggested.
     monkeypatch.setattr(discogs, "_turned_away", True)
     page.goto(server + "#/settings/general")
@@ -338,7 +337,7 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(page.get_by_label("Discogs token")).to_be_visible()
     shoot(page, "83-settings-discogs-key-turned-away")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
-    expect(hint()).to_have_text("Bandcamp or MusicBrainz: brings the tracks, lengths, year, label and cover.")
+    expect(hint()).to_have_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.")
 
 
 def test_the_files_pane_in_the_browser(own_folders, page):
@@ -423,8 +422,9 @@ def test_the_files_pane_in_the_browser(own_folders, page):
 
     # New rip says where its recording and its files go.
     page.goto(server)
-    expect(page.get_by_text("The file is copied into Music › Leadertape › Raw Recordings and opens as a rip.")).to_be_visible()
-    expect(page.get_by_text("peaks at −1 dB, in Music › Leadertape › Processed Rips.")).to_be_visible()
+    expect(page.get_by_text("The file is copied into Music › Leadertape › Raw Recordings.")).to_be_visible()
+    makes = page.get_by_role("region", name="This rip will make")
+    expect(makes.get_by_text("Music › Leadertape › Processed Rips", exact=True)).to_be_visible()
     shoot(page, "f3-3-new-rip")
 
 

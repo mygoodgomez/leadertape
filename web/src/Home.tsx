@@ -1,6 +1,6 @@
-// New rip, in two steps. 1: the recording, made now (Record) or a file you already have (dropped anywhere on
-// the page, or chosen). 2: its release info, which goes with either, or can wait. Either way the rip starts at
-// once, and its page takes it from there.
+// New rip: a recording, made now (Record) or a file you already have (dropped anywhere on the page, or chosen); its
+// release info, which goes with either, or can wait; and what this rip will make. Either way the rip starts at once, and
+// its page takes it from there.
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AppSettings } from "./api";
@@ -8,22 +8,19 @@ import { host } from "./host";
 import { go } from "./nav";
 import { RecordItNow } from "./Record";
 import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
-import { Button, Callout, Icon, Section, Spinner, Step, fileName, help, num, pathText } from "./ui";
+import { carryPick, usePick } from "./ReleaseSearch";
+import { Button, Callout, Icon, Section, Spinner, fileName, help, pathText } from "./ui";
+import { WillMake } from "./WillMake";
+import { choices, type Chosen, type RipChoices } from "./choices";
 
-const CLEAN_NAMES: Record<AppSettings["clean"], string> = {
-  none: "no cleanup", light: "gentle cleanup", standard: "normal cleanup", heavy: "strong cleanup",
-};
 const AUDIO = /\.(aiff?|wav|flac|mp3)$/i;
 const ACCEPT = ".aif,.aiff,.wav,.flac,.mp3,.txt";
-const LINK = "underline decoration-dotted underline-offset-4 hover:text-ink";
-
-/** −9 or −9.5: a minus sign, and a decimal only when there is one. */
-const plain = (n: number) => num(n, Number.isInteger(n) ? 0 : 1);
 
 export function NewRipPage() {
   const [text, setText] = useState("");
   const check = useCheck(text);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [chosen, setChosen] = useState<Chosen>({});            // what this rip makes that Settings doesn't say
   const [upload, setUpload] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,18 +34,23 @@ export function NewRipPage() {
   const search = isSearch(text);                // words to find the release by: not release info to send
   const tracklistProblem = text.trim() && !search && check && !check.readable ? check.problem : null;
 
-  /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
-  const ripOf = (name: string) => startRip((info) => api.start({ recording: name, ...info }));
+  const makes = settings ? choices(settings, chosen) : {};
+  /** On to the rip, the release picked here with it. */
+  const on = (id: string) => { carryPick("new", id); go(`/rip/${id}`); };
 
-  /** A rip made by `make`, given the release info in the box (if there's any, and it can be read); then on to it. */
-  async function startRip(make: (info: { tracklist_text?: string }) => Promise<{ id: string }>) {
+  /** A rip of a recording in the Recordings folder, with the release info in the box (if any); then on to it. */
+  const ripOf = (name: string) => startRip((given) => api.start({ recording: name, ...given }));
+
+  /** A rip made by `make`, given what it will make and the release info in the box (if there's any, and it can be read);
+   * then on to it. */
+  async function startRip(make: (given: RipChoices & { tracklist_text?: string }) => Promise<{ id: string }>) {
     if (tracklistProblem) {
       setError(`The release info can't be read (${tracklistProblem}) Fix it, or empty the box and give it on the rip.`);
       return;
     }
     try {
-      const job = await make(text.trim() && !search ? { tracklist_text: text } : {});
-      go(`/rip/${job.id}`);
+      const job = await make({ ...makes, ...(text.trim() && !search && { tracklist_text: text }) });
+      on(job.id);
     } catch (e) {
       setError(problem(e));
     }
@@ -98,7 +100,7 @@ export function NewRipPage() {
 
   /** A recording on this Mac, by its path, made a rip of where it is: not copied, and left where it is when the
    * rip is deleted. */
-  const ripWhereItIs = (path: string) => startRip((info) => api.ripWhereItIs({ path, ...info }));
+  const ripWhereItIs = (path: string) => startRip((given) => api.ripWhereItIs({ path, ...given }));
 
   // A file dropped anywhere on the page. The listeners stay put; they call whatever `add` is now.
   const latestAdd = useRef(add);
@@ -128,6 +130,7 @@ export function NewRipPage() {
   }, []);
 
   const given = text.trim() !== "" && !search && !tracklistProblem;
+  const picked = usePick("new", text).pressing !== null;
   return (
     <>
       {dragging && (
@@ -138,26 +141,20 @@ export function NewRipPage() {
         </div>
       )}
 
-      <Step n={1} title="Recording" aside="make one now, or use one you already have" />
-      <div className="mt-2.5 grid grid-cols-[minmax(0,1.7fr)_auto_minmax(0,1fr)] [&>section]:mt-0">
-        <RecordItNow tracklistText={given ? text : null} tracklistProblem={tracklistProblem}
-          onRecording={(id) => go(`/rip/${id}`)} />
-        <div aria-hidden className="flex w-11 flex-col items-center">
-          <span className="w-px flex-1 border-l border-line-strong" />
-          <span className="caps py-2 text-mute">or</span>
-          <span className="w-px flex-1 border-l border-line-strong" />
-        </div>
-        <Section title="Use a file">
+      <div className="grid grid-cols-[minmax(0,1.75fr)_auto_minmax(0,1fr)] [&>section]:mt-0">
+        <RecordItNow tracklistText={given ? text : null} tracklistProblem={tracklistProblem} makes={makes} onRecording={on} />
+        <span className="self-center px-[9px] text-xs text-mute">or</span>
+        <Section title="Use a file" className="flex flex-col" bodyClassName="flex flex-1 flex-col p-5">
           {error && <div className="mb-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
           {notice && <p className="mb-4 text-xs text-ink-2">{notice}</p>}
           <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-label="Choose a file"
             onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-          <div className="flex flex-col items-center border border-dashed border-line-strong px-4 py-4 text-center">
+          <div className="flex flex-1 flex-col items-center justify-center border border-dashed border-line-strong px-3 py-4 text-center">
             <Icon name="folder" className="size-5" />
-            <p className="mt-2.5 text-sm font-medium">Drop a recording you already have</p>
-            <p className="mt-1.5 text-xs leading-relaxed text-mute">WAV, AIFF, FLAC or MP3. One at a time: each is a rip of its own.</p>
+            <p className="mt-2.5 text-sm font-bold">Drop a recording here</p>
+            <p className="mt-1 text-sm text-mute">WAV, AIFF, FLAC or MP3, one at a time</p>
             {upload === null ? (
-              <Button variant="quiet" className="mt-2.5" onClick={chooseFile}>Choose a file</Button>
+              <Button variant="quiet" className="mt-1.5" onClick={chooseFile}>Choose a file</Button>
             ) : (
               <div className="mt-3 w-full max-w-xs text-left">
                 <div className="flex justify-between text-xs"><span>Adding the recording<Spinner /></span><span className="tabular">{Math.round(upload * 100)}%</span></div>
@@ -167,32 +164,20 @@ export function NewRipPage() {
                 </div>
               </div>
             )}
-            <p className="mt-2.5 text-xs leading-relaxed text-mute">
-              {host.native ? "The file stays where it is" : <>The file is copied into {settings
+            <p className="mt-2 text-xs text-mute">
+              {host.native ? "The file stays where it is." : <>The file is copied into {settings
                 ? <span {...help(settings.recordings_folder)}>{pathText(settings.recordings_folder)}</span>
-                : "the folder for recordings"}</>} and opens as a rip. Release info filled in below goes with it; if it's empty, the rip asks for it.
+                : "the folder for recordings"}.</>}
             </p>
           </div>
         </Section>
       </div>
 
-      <Step n={2} title="Release info" aside="Tell us what's in your recording" className="mt-7" />
-      <div className="mt-2.5 [&>section]:mt-0">
-        <Section title="Release info">
-          <ReleaseInfoField text={text} onText={setText} check={check}
-            note={given && "“ID tracks” will start by itself when the recording is in."} />
-        </Section>
-      </div>
+      <Section title="Release info" aside={picked ? undefined : "now, while it records, or after"} className="mt-[18px]!">
+        <ReleaseInfoField text={text} onText={setText} check={check} backLabel="Change" />
+      </Section>
 
-      {settings && (
-        <p className="mt-3 text-xs text-mute">
-          By default, makes {settings.making} with {CLEAN_NAMES[settings.clean]} applied and {settings.loud
-            ? `the volume raised to ${plain(settings.loud_target)} LUFS (with at most ${plain(settings.loud_max_gr_db)} dB limiting)`
-            : settings.output.level === "as-recorded" ? "the volume as recorded" : "peaks at −1 dB"},
-          in <span {...help(settings.files_folder)}>{pathText(settings.files_folder)}</span>.
-          You can change all of this in <a href="#/settings/files-and-output" className={LINK}>Settings</a>.
-        </p>
-      )}
+      {settings && <WillMake settings={settings} chosen={chosen} onChoose={setChosen} />}
     </>
   );
 }

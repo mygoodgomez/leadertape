@@ -1,12 +1,12 @@
 // Searching the catalogs from the release info box (issue #31): one line that isn't a link is a search, asked a second
-// after typing stops; the pressings found, grouped by album, are picked to put their link in the box. Then the pick,
-// with "Back to the results", and on a rip whose recording is in, whether it fits the recording (FitNote). For a typed
-// list, the release ID tracks will look up, and the others ("Not this one?").
+// after typing stops; the pressings found, grouped by album, are picked to put their link in the box. Then the pick, in
+// the box's place, with a way back to the results, and on a rip whose recording is in, whether it fits the recording
+// (FitLine). For a typed list, the release ID tracks will look up, and the others ("Not this one?").
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, problem, type AlbumFound, type FitCheck, type Pressing, type SearchAnswer } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, problem, type AlbumFound, type FitCheck, type Pressing, type ReleaseLength, type SearchAnswer } from "./api";
 import {
-  Brackets, Button, Callout, Cover, cx, Icon, Label, Spinner, Warn,
+  Brackets, Button, Callout, Cover, cx, duration, Icon, Label, Spinner, Warn,
 } from "./ui";
 
 export const SEARCH_FROM = 4;              // characters: a shorter line isn't searched
@@ -136,25 +136,37 @@ function Found({ answer, late, onPick }: { answer: SearchAnswer; late: boolean; 
   }
   return (
     <div>
-      <Label className="mb-3 flex flex-wrap gap-x-2">
-        <span className="font-bold text-ink">{total} found</span><span>// “{answer.line}”</span><span>// vinyl first</span>
-        {late && <span className="flex items-center gap-1.5">// <Spinner /> more to come</span>}
-      </Label>
-      <div className="space-y-5">
+      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <Label className="flex flex-wrap gap-x-2">
+          <span className="font-bold text-ink">{total} found</span><span>// vinyl first</span>
+          {late && <span className="flex items-center gap-1.5">// <Spinner /> more to come</span>}
+        </Label>
+        <CatalogsCredit pressings={answer.albums.flatMap((a) => a.pressings)} />
+      </div>
+      <div className="space-y-4">
         {answer.albums.map((a) => <AlbumRows key={`${a.artist}\n${a.title}`} album={a} onPick={onPick} />)}
       </div>
-      {answer.albums.some((a) => a.pressings.some((p) => p.discogs)) && (
-        <p className="mt-3 text-right text-xs text-mute">
-          <a href="https://www.discogs.com" target="_blank" rel="noreferrer"
-            className="underline decoration-dotted underline-offset-4 hover:text-ink">Data provided by Discogs</a>
-        </p>
-      )}
     </div>
   );
 }
 
-/** An album found: its first pressing's cover, title // artist, label, year // N pressings, then the pressings, the
- * first 5 and "N more pressings" (which brings in the rest of its pressings from the catalogs). */
+/** Where what's found comes from, once, at its head: "Data provided by Discogs" (as Discogs's terms ask) "and
+ * MusicBrainz", each linked. Each pressing's own page is on the card once it's picked. */
+function CatalogsCredit({ pressings }: { pressings: Pressing[] }) {
+  const discogs = pressings.some((p) => p.discogs), musicbrainz = pressings.some((p) => p.musicbrainz);
+  const to = (url: string, words: string) => <a href={url} target="_blank" rel="noreferrer" className={CREDIT_LINK}>{words}</a>;
+  return (
+    <p className="text-xs text-mute">
+      {discogs && to("https://www.discogs.com", "Data provided by Discogs")}
+      {musicbrainz && <>{discogs ? " and " : "Data provided by "}{to("https://musicbrainz.org", "MusicBrainz")}</>}
+    </p>
+  );
+}
+
+const CREDIT_LINK = "underline decoration-faint underline-offset-[3px] hover:text-ink hover:decoration-ink";
+
+/** An album found: its title // artist // label, then its pressings, the first 5 and "N more pressings" (which brings in
+ * the rest of its pressings from the catalogs). */
 function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing) => void }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState<AlbumFound | null>(null);
@@ -178,45 +190,40 @@ function AlbumRows({ album, onPick }: { album: AlbumFound; onPick: (p: Pressing)
     }
   }
 
-  // An album found as one pressing is one row: the album's title and artist, with the pressing's details beside them.
-  if (pressings.length === 1) {
-    return (
-      <section aria-label={`${album.title} // ${album.artist}`}>
-        <ul>
-          <PressingRow pressing={first} album={album} onPick={() => onPick(first)} />
-        </ul>
-      </section>
-    );
-  }
   return (
     <section aria-label={`${album.title} // ${album.artist}`}>
-      <div className="flex items-center gap-3">
-        <Cover url={first.cover} className="size-9" />
-        <div className="min-w-0">
-          <p className="truncate text-sm"><span className="font-bold">{album.title}</span> // {album.artist}</p>
-          <Label className="truncate">{[first.label, first.year].filter(Boolean).join(", ")} // {count(pressings.length, "pressing")}</Label>
-        </div>
-      </div>
-      <ul className="mt-2 border-t border-line">
-        {rows.map((p) => <PressingRow key={p.link} pressing={p} shared={shared(p)} onPick={() => onPick(p)} />)}
+      <p className="truncate pb-1 text-sm text-mute">
+        <span className="font-bold text-ink">{album.title}</span> // {album.artist}{first.label && ` // ${first.label}`}
+      </p>
+      <ul className="border-t border-line">
+        {rows.map((p) => <PressingRow key={p.link} pressing={p} label={first.label} shared={shared(p)} onPick={() => onPick(p)} />)}
       </ul>
       {!open && more > 0 && (
-        <button type="button" onClick={openAll} className="mt-1 ml-6 flex items-center gap-3 py-1.5 text-sm hover:underline hover:underline-offset-4">
+        <button type="button" onClick={openAll} className="mt-1 flex items-center gap-3 py-1.5 text-sm hover:underline hover:underline-offset-4">
           <span aria-hidden className="text-mute">+</span>{count(more, "more pressing")}
         </button>
       )}
-      {asking && <p className="mt-1 ml-6 flex items-center gap-2 text-mute"><Spinner /> Its other pressings</p>}
+      {asking && <p className="mt-1 flex items-center gap-2 text-mute"><Spinner /> Its other pressings</p>}
     </section>
   );
 }
 
 /** Format words said of nearly every LP, which tell no pressing from another. */
 const QUIET = /^(vinyl|33 ⅓ rpm|stereo)$/i;
+/** What a pressing is, as its row's last column says it: the medium, and a record's size. */
+const SIZE = /^\d+(\.\d+)?"$/;
 
-/** The format words a row shows: the catalog's, but those said of nearly every LP, and those every other pressing
- * like it (vinyl, or not) shares too. */
+/** "Vinyl, 12"", "CD": the first format word, which is the medium, and the record's size. */
+function medium(p: Pressing) {
+  const [what = p.vinyl ? "Vinyl" : ""] = p.formats.filter((f) => !SIZE.test(f));
+  return [p.vinyl ? "Vinyl" : what, ...p.formats.filter((f) => SIZE.test(f))].filter(Boolean).join(", ");
+}
+
+/** The format words that tell a pressing from the others: the catalog's, but its medium and size (`medium`), those said of
+ * nearly every LP, and those every other pressing like it (vinyl, or not) shares too. */
 function formatWords(p: Pressing, shared: Set<string>) {
-  return p.formats.filter((f) => !QUIET.test(f) && !shared.has(f));
+  const what = medium(p).split(", ");
+  return p.formats.filter((f) => !QUIET.test(f) && !SIZE.test(f) && !what.includes(f) && !shared.has(f));
 }
 
 /** An album's pressings as rows. What tells them apart comes first: the format words that every pressing of its kind
@@ -232,7 +239,7 @@ function rowsOf(pressings: Pressing[]): { rows: Pressing[]; shared: (p: Pressing
   const shared = (p: Pressing) => (p.vinyl ? by.vinyl : by.other);
   const seen = new Set<string>();
   const rows = pressings.filter((p) => {
-    const looks = JSON.stringify([p.catno, p.label, p.year, p.country, p.vinyl, formatWords(p, shared(p)), p.tracks,
+    const looks = JSON.stringify([p.catno, p.label, p.year, p.country, medium(p), formatWords(p, shared(p)), p.tracks,
       !!p.discogs, !!p.musicbrainz]);
     if (seen.has(looks)) return false;
     seen.add(looks);
@@ -250,65 +257,50 @@ function joinedAlbum(found: AlbumFound, all: AlbumFound): AlbumFound {
   return { ...found, pressings };
 }
 
-/** One pressing: a button that picks it (its cover, catalogue number and label, year and country, format and tracks),
- * and, beside it, where its data comes from, linked to its page there. In a narrow column, the parts fold. With
- * `album`, the album's only pressing: its title // artist first, then the catalogue number and label, not indented. */
-function PressingRow({ pressing: p, album, shared, onPick }: {
-  pressing: Pressing; album?: AlbumFound; shared?: Set<string>; onPick: () => void;
+/** One pressing: a button from end to end that picks it, with "Select" at its end, which turns over with the row. Its cover
+ * and catalogue number, what tells it from the others, its year and country, and what it is. In a narrow column, the
+ * parts fold. `label`: the one said over the rows; a pressing of another says its own. */
+function PressingRow({ pressing: p, label, shared, onPick }: {
+  pressing: Pressing; label: string; shared: Set<string>; onPick: () => void;
 }) {
+  const tracks = p.tracks !== null && count(p.tracks, "track");
   return (
-    <li className={cx("@container border-b border-line py-1.5", !album && "pl-6")}>
-      <div className="flex flex-col gap-1 @2xl:flex-row @2xl:items-center @2xl:gap-4">
-        <button type="button" onClick={onPick}
-          className={cx("group grid min-w-0 flex-1 grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 py-0.5 text-left focus-visible:outline-accent",
-            // (The album's title and artist take more room than a catalogue number does.)
-            album ? "@2xl:grid-cols-[2.25rem_minmax(0,2.4fr)_minmax(0,0.6fr)_minmax(0,1.6fr)]" : "@2xl:grid-cols-[2.25rem_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,2fr)]")}>
-          <Cover url={p.cover} className="row-span-3 size-9 @2xl:row-span-1" />
-          {album ? (
-            <span className="min-w-0">
-              <span className="block truncate"><span className="font-bold group-hover:underline group-hover:underline-offset-4">{album.title}</span> // {album.artist}</span>
-              <span className="block truncate text-mute">{[p.catno, p.label].filter(Boolean).join(" · ")}</span>
-            </span>
-          ) : (
-            <span className="min-w-0">
-              <span className="block truncate font-bold group-hover:underline group-hover:underline-offset-4">{p.catno || p.title}</span>
-              <span className="block truncate text-mute">{p.label || p.artist}</span>
-            </span>
-          )}
-          <span className="truncate text-ink-2">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
-          <Format pressing={p} shared={shared ?? new Set()} />
-        </button>
-        {/* (A column as wide as both credits, so the rows' columns line up; in a narrow column, under the rest.) */}
-        <Credit pressing={p} className="pl-12 @2xl:w-[11rem] @2xl:justify-end @2xl:pl-0" />
-      </div>
+    <li className="@container border-b border-line last:border-b-0">
+      <button type="button" onClick={onPick}
+        className={cx("group/row grid w-full grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-accent",
+          "@2xl:grid-cols-[2.25rem_minmax(0,7.5rem)_minmax(0,1fr)_minmax(0,8rem)_minmax(0,11.5rem)_auto]")}>
+        <Cover url={p.cover} className="size-9" />
+        <span className="contents @max-2xl:block @max-2xl:min-w-0">
+          <span className="min-w-0">
+            <span className="block truncate font-bold">{p.catno || p.title}</span>
+            {p.label && p.label !== label && <span className="block truncate text-xs text-mute">{p.label}</span>}
+          </span>
+          <span className="block truncate text-ink-2 @max-2xl:text-xs">{formatWords(p, shared).join(", ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="mr-2.5 inline-flex h-control items-center border border-ink bg-panel px-2.5 transition-colors group-hover/row:bg-ink group-hover/row:text-paper group-focus-visible/row:bg-ink group-focus-visible/row:text-paper">
+          Select
+        </span>
+      </button>
     </li>
   );
 }
 
-/** VINYL (boxed), then the formats and how many tracks. In a row, `shared`: the format words not shown there
- * (`rowsOf`); the pressing picked shows them all. */
-function Format({ pressing: p, country = false, shared }: { pressing: Pressing; country?: boolean; shared?: Set<string> }) {
-  const formats = (shared ? formatWords(p, shared) : p.formats.filter((f) => !/^vinyl$/i.test(f))).join(", ");
-  const rest = [formats, country && p.country, p.tracks !== null && count(p.tracks, "track")].filter(Boolean).join(" · ");
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      {p.vinyl && <span className="shrink-0 border border-ink px-1 caps">Vinyl</span>}
-      <span className="truncate text-ink-2">{rest}</span>
-    </span>
-  );
+/** What a pressing is, all of it: "Vinyl, 12", EP · UK · 2 tracks", for the release ID tracks will look up. */
+function Format({ pressing: p }: { pressing: Pressing }) {
+  const words = [medium(p), ...formatWords(p, new Set())].filter(Boolean).join(", ");
+  return <p className="truncate text-ink-2">{[words, p.country, p.tracks !== null && count(p.tracks, "track")].filter(Boolean).join(" · ")}</p>;
 }
 
-/** Where a pressing's data comes from, each linked to its page: "Discogs" and "MusicBrainz". Discogs's terms ask
- * for "Data provided by Discogs": said once under the rows found (`Found`), and in full (`full`) where one
- * pressing is shown on its own. */
-export function Credit({ pressing: p, className, full = false }: {
-  pressing: Pick<Pressing, "discogs" | "musicbrainz">; className?: string; full?: boolean;
-}) {
-  const link = "inline-flex items-center gap-1 whitespace-nowrap underline decoration-dotted underline-offset-4 hover:text-ink";
+/** Where one pressing's data comes from, linked to its page there: "Data provided by Discogs" (as Discogs's terms ask), and
+ * "MusicBrainz". */
+export function Credit({ pressing: p }: { pressing: Pick<Pressing, "discogs" | "musicbrainz"> }) {
   return (
-    <span className={cx("flex shrink-0 gap-3 text-xs text-mute", className)}>
-      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={link}>{full ? "Data provided by Discogs" : "Discogs"}<Icon name="external" className="size-3" /></a>}
-      {p.musicbrainz && <a href={p.musicbrainz} target="_blank" rel="noreferrer" className={link}>MusicBrainz<Icon name="external" className="size-3" /></a>}
+    <span className="whitespace-nowrap">
+      {p.discogs && <a href={p.discogs} target="_blank" rel="noreferrer" className={CREDIT_LINK}>Data provided by Discogs</a>}
+      {p.discogs && p.musicbrainz && " and "}
+      {p.musicbrainz && <a href={p.musicbrainz} target="_blank" rel="noreferrer" className={CREDIT_LINK}>{p.discogs ? "MusicBrainz" : "Data provided by MusicBrainz"}</a>}
     </span>
   );
 }
@@ -326,6 +318,12 @@ export function usePick(memo: string, text: string) {
   };
 }
 
+/** The pick made in one box, kept for another: New rip's, for the rip it starts. */
+export function carryPick(from: string, to: string) {
+  const kept = lastPick.get(from);
+  if (kept) lastPick.set(to, kept);
+}
+
 /** The pressing picked, from the answer it was picked from. */
 function pressingOf(pick: { words: string; link: string }): Pressing | null {
   for (const a of answers.get(pick.words)?.albums ?? []) {
@@ -335,28 +333,42 @@ function pressingOf(pick: { words: string; link: string }): Pressing | null {
   return null;
 }
 
-/** The pressing picked: its cover, title and artist, label // cat // year, its format, what comes with it, how it
- * fits the recording (`fit`), and where its data's from; "Back to the results" at the right. */
-export function PickedCard({ pressing: p, onBack, children }: { pressing: Pressing; onBack: (() => void) | null; children?: ReactNode }) {
+/** The pressing picked, where the box was: its cover, title, artist, label // cat // year // where its data's from, how
+ * many tracks and how long (once it's been read), and the way back (`backLabel`) to the results. */
+export function PickedCard({ pressing: p, onBack, backLabel }: { pressing: Pressing; onBack: (() => void) | null; backLabel: string }) {
+  const read = useLength(p.link);
+  const tracks = read?.tracks ?? p.tracks;
   return (
-    <div className="flex min-w-0 gap-4">
-      <Cover url={p.cover} className="size-20" />
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-baseline gap-4">
-          <p className="min-w-0 flex-1 truncate text-sm font-bold">{p.title}</p>
-          {onBack && <button type="button" onClick={onBack} className="group/b shrink-0"><Brackets> Back to the results </Brackets></button>}
-        </div>
+    <div className="flex min-w-0 items-center gap-4">
+      <Cover url={p.cover} className="size-[58px]" />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-bold">{p.title}</p>
         <p className="truncate text-sm">{p.artist}</p>
-        <p className="truncate text-mute">{[p.label, p.catno, p.year].filter(Boolean).join(" // ")}</p>
-        <Format pressing={p} country />
-        <p className="flex items-baseline gap-1.5 text-ink-2"><Icon name="check" className="size-3 shrink-0 translate-y-0.5" />{p.cover ? "Its tracks and the cover come with it." : "Its tracks come with it."}</p>
-        {/* (Not "their lengths": whether it has them isn't known until it's read, which the check against the
-            recording does, and says so when it hasn't.) */}
-        {children}
-        <Credit pressing={p} className="pt-1" full />
+        <p className="truncate text-xs text-mute">
+          {[p.label, p.catno, p.year].filter(Boolean).map((part) => `${part} // `)}<Credit pressing={p} />
+        </p>
       </div>
+      {tracks !== null && (
+        <span className="tabular shrink-0 text-sm text-mute">{count(tracks, "track")}{read?.seconds ? `, ${duration(read.seconds)}` : ""}</span>
+      )}
+      {onBack && <Button variant="quiet" onClick={onBack}>{backLabel}</Button>}
     </div>
   );
+}
+
+// How much there is on the releases picked, by their links, kept while the page is open: each is read once.
+const lengths = new Map<string, ReleaseLength>();
+
+/** How many tracks the release at `link` lists and how long they are; null until it's been read, or when it can't be. */
+function useLength(link: string): ReleaseLength | null {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (lengths.has(link)) return;
+    let live = true;
+    api.releaseLength(link).then((l) => { lengths.set(link, l); if (live) redraw((n) => n + 1); }).catch(() => {});
+    return () => { live = false; };
+  }, [link]);
+  return lengths.get(link) ?? null;
 }
 
 /** How the release picked fits the recording, once it's in: checking, fits, kept, or why it couldn't be told. (Not
@@ -431,7 +443,7 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
           <p className="truncate text-sm font-bold">{found.title}</p>
           <p className="truncate text-mute">{[found.label, found.catno, found.year].filter(Boolean).join(" // ")}</p>
           <Format pressing={found} />
-          <Credit pressing={found} full />
+          <p className="text-xs text-mute"><Credit pressing={found} /></p>
         </div>
       </div>
       {!others ? (

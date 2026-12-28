@@ -244,6 +244,13 @@ export interface ListedTrack {
 
 /** A recording on this Mac, by its whole path: to make a rip of it where it is (the Mac app's "Choose a file"), or to find a rip's recording where it was moved ("Locate…"). */
 export interface LocalRecording {
+  clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
+  loud?: boolean;
+  loud_target?: number;
+  loud_max_gr_db?: number;
+  output?: OutputEdit;
   path: string;
   tracklist_text?: string | null;
   open_its_rip?: boolean;
@@ -292,9 +299,6 @@ export interface NameExampleResult {
 }
 
 export interface NewJob {
-  recording: string;
-  tracklist_text?: string | null;
-  start?: string;
   clean?: "none" | "light" | "standard" | "heavy";
   derumble?: boolean | null;
   mono_bass?: number | null;
@@ -302,6 +306,9 @@ export interface NewJob {
   loud_target?: number;
   loud_max_gr_db?: number;
   output?: OutputEdit;
+  recording: string;
+  tracklist_text?: string | null;
+  start?: string;
 }
 
 /** Which macOS notifications the server sends (see server/notices.py): all, unless switched off. */
@@ -352,6 +359,10 @@ export interface OutputSettings {
   name: string;
   folder: string;
   archive: boolean;
+}
+
+export interface PickedLink {
+  link: string;
 }
 
 /** What the page shows about a rip's plan (and, after rendering, the results). */
@@ -582,6 +593,13 @@ export interface RecordSnapshot {
 }
 
 export interface RecordStart {
+  clean?: "none" | "light" | "standard" | "heavy";
+  derumble?: boolean | null;
+  mono_bass?: number | null;
+  loud?: boolean;
+  loud_target?: number;
+  loud_max_gr_db?: number;
+  output?: OutputEdit;
   mode?: "check" | "record";
   device?: string | null;
   hostapi?: string | null;
@@ -631,6 +649,12 @@ export interface RecordingInfo {
   sample_rate: number;
   bits: number | null;
   channels: number;
+}
+
+/** How much there is on a release picked from what was found, once it's been read. */
+export interface ReleaseLength {
+  tracks: number;
+  seconds: number | null;
 }
 
 /** A release as the release info gives it, before anything is looked up. */

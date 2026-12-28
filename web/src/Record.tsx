@@ -16,6 +16,7 @@ import {
 import { useTheme } from "./theme";
 import { useSystemSettings } from "./systemSettings";
 import { hatch, setup, useWidth } from "./Waveform";
+import type { RipChoices } from "./choices";
 import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
 import {
   BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, colours, cx, duration, help, Icon, Label,
@@ -180,13 +181,13 @@ function Meter({ label, ch, onResetClip }: { label: string; ch: Channel | undefi
 }
 
 function Scale() {
-  const marks = [-60, -48, -36, -24, -16, -12, -6, 0];
+  const marks = [-60, -48, -36, -24, -12, 0];
   return (
     <div className="flex items-center gap-2" aria-hidden>
       <span className="w-3" />
       <div className="relative h-3 flex-1 text-scale text-mute">
         {marks.map((m) => (
-          <span key={m} className={cx("tabular absolute -translate-x-1/2", TARGET.includes(m) && "font-bold text-accent-ink")}
+          <span key={m} className="tabular absolute -translate-x-1/2"
             style={{ left: `${pos(m) * 100}%` }}>{m === 0 ? "0" : num(m, 0)}</span>
         ))}
       </div>
@@ -195,10 +196,22 @@ function Scale() {
   );
 }
 
-export function Meters({ channels, meters, onResetClips }: { channels: number; meters: Channel[]; onResetClips: () => void }) {
+/** `aim`: "aim here" over the band the loudest parts should peak in, where the level's being set. */
+export function Meters({ channels, meters, onResetClips, aim = false }: {
+  channels: number; meters: Channel[]; onResetClips: () => void; aim?: boolean;
+}) {
   const labels = channels === 1 ? ["M"] : ["L", "R"];
   return (
     <div className="space-y-1.5">
+      {aim && (
+        <div className="flex items-center gap-2 text-xs font-bold">
+          <span className="w-3" />
+          <span className="relative h-4 flex-1">
+            <span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${50 * (pos(TARGET[0]) + pos(TARGET[1]))}%` }}>aim here</span>
+          </span>
+          <span className="w-12" /><span className="size-4" />
+        </div>
+      )}
       {labels.map((l, i) => <Meter key={l} label={l} ch={meters[i]} onResetClip={onResetClips} />)}
       <Scale />
     </div>
@@ -235,7 +248,7 @@ export function MonitorButton({ status, microphone, setStatus }: {
       {/* (A disabled button can't give its reason itself in every browser: the wrapper does.) */}
       <span {...help(tip)}>
         <button type="button" aria-pressed={on} disabled={microphone} onClick={press}
-          className={cx("inline-flex h-7 items-center gap-1.5 border px-2 text-xs transition-colors select-none",
+          className={cx("inline-flex h-control items-center gap-2 border px-3 text-sm transition-colors select-none",
             "disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute",
             on ? "border-ink bg-ink text-paper"
               : "border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper")}>
@@ -519,7 +532,8 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
   if (!status) return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
 
   const phase = status.phase;
-  const elsewhere = status.mode === "record" && phase !== "idle" ? status.job : undefined;
+  // (Not its own, in the moment before its page shows.)
+  const elsewhere = status.mode === "record" && phase !== "idle" && !recordPressed.current ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
     : making ? "Recording waits while the files are made."
@@ -556,7 +570,7 @@ export function RecordPanel({ rip, tracklist, tracklistText, tracklistProblem, o
           {dev && (
             <>
               <div className="mt-4">
-                <Meters channels={live.ours ? status.channels ?? 2 : Math.min(2, dev.channels)} meters={live.ours ? meters : []}
+                <Meters aim channels={live.ours ? status.channels ?? 2 : Math.min(2, dev.channels)} meters={live.ours ? meters : []}
                   onResetClips={resetClips} />
               </div>
               <div className="mt-3 flex items-start gap-3">
@@ -616,24 +630,25 @@ export function CheckLine({ status, live, onMeasureAgain }: {
   const advice = status.gain_advice;
   const right = advice?.startsWith("The level's right");
   return (
-    <p className="flex items-baseline gap-2 text-sm" aria-live="polite">
+    <p className="flex items-baseline gap-2 pt-1 text-sm" aria-live="polite">
       {advice && <Icon name={right ? "check" : "alert"} className={cx("size-3.5 shrink-0 translate-y-0.5", !right && "text-accent-ink")} />}
       <span className="min-w-0 flex-1 leading-6">
         {/* The advice explains itself, as a label does; the buttons after it are only buttons. */}
         <Tip tip={advice && !right ? "Leadertape can't change the interface's gain: turn its knob by about that much." : undefined}
-          className="font-medium">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
+          className="font-bold">{advice ?? "Play the loudest part of the record…"}</Tip>{" "}
         <button type="button" className={cx(button, "text-mute")} onClick={onMeasureAgain}>Measure again</button>
       </span>
     </p>
   );
 }
 
-/** New rip's "Record it now": the interface, its inputs and rate (a change is kept in Settings at once), and the
- * live meter (see listening.ts), with "Record" (and what happens at "Stop") in the action bar. The release info
- * typed below goes with Record (`tracklistText`, unless it can't be read: `tracklistProblem`). Record waits while a
- * rip's files are made, or another rip records. */
-export function RecordItNow({ tracklistText, tracklistProblem, onRecording, className }: {
-  tracklistText: string | null; tracklistProblem: string | null; onRecording: (job: string) => void; className?: string;
+/** New rip's "Record it now": the interface, its inputs and rate (a change is kept in Settings at once), the live meter
+ * (see listening.ts), and "Record", with what to do beside it. The release info typed below goes with Record
+ * (`tracklistText`, unless it can't be read: `tracklistProblem`), and so does what the rip will make (`makes`: what
+ * isn't as Settings says). Record waits while a rip's files are made, or another rip records. */
+export function RecordItNow({ tracklistText, tracklistProblem, makes, onRecording, className }: {
+  tracklistText: string | null; tracklistProblem: string | null; makes: RipChoices; onRecording: (job: string) => void;
+  className?: string;
 }) {
   const { status, meters, setStatus, resetClips } = useTake();
   const { devices, why, reload, choice, choose, kept, dev } = useInputChoice();
@@ -650,7 +665,7 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
     try {
       const s = await api.record({
         mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
-        job: null, tracklist_text: tracklistText,       // auto-stop: as Settings says
+        job: null, tracklist_text: tracklistText, ...makes,       // auto-stop: as Settings says
       });
       setStatus(s);
       if (s.job) {
@@ -667,7 +682,8 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
   };
 
   const phase = status?.phase;
-  const elsewhere = status?.mode === "record" && phase !== "idle" ? status.job : undefined;
+  // (Not its own, in the moment before its page shows.)
+  const elsewhere = status?.mode === "record" && phase !== "idle" && !recordPressed.current ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
   const waitFor = elsewhere !== undefined ? "Another rip is recording."
     : making ? "Recording waits while the files are made."
@@ -702,50 +718,58 @@ export function RecordItNow({ tracklistText, tracklistProblem, onRecording, clas
             </Callout>
           ) : (
             <>
-              <div className="mb-2 flex items-center justify-between">
-                <Label>Interface</Label>
-                {listed && (
-                  <button type="button" onClick={reload} aria-label="Refresh the list"
-                    {...help("List the interfaces again (one just plugged in)")}
-                    className="-my-1 grid size-6 place-items-center text-mute transition-colors hover:text-ink">
-                    <Icon name="reset" className="size-3.5" />
-                  </button>
-                )}
+              <div className="flex items-start gap-1">
+                <div className="min-w-0 flex-1">
+                  {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
+                    fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-control" />}
+                </div>
+                {/* (Its room is there before it is, so the picker comes in at the width it stays at.) */}
+                <span className="size-control shrink-0">
+                  {listed && (
+                    <button type="button" onClick={reload} aria-label="Refresh the list"
+                      {...help("List the interfaces again (one just plugged in)")}
+                      className="grid size-control place-items-center text-mute transition-colors hover:text-ink">
+                      <Icon name="reset" className="size-3.5" />
+                    </button>
+                  )}
+                </span>
               </div>
-              {listed ? <InputPicker devices={devices} value={choice} onChange={choose} disabled={busy}
-                fallback={!kept || !keptIsHere(devices, kept)} /> : <LoadingInterfaces className="h-control" />}
-              <Label className="mt-5 mb-2">Level <span className="text-faint">//</span> the peaks should land in the highlighted area</Label>
-              <Meters channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
+              <div className="h-1.5" />
+              <Meters aim channels={live.ours ? status?.channels ?? 2 : Math.min(2, dev?.channels ?? 2)} meters={live.ours ? meters : []}
                 onResetClips={resetClips} />
-              {/* (As tall as the Monitor button, for while it isn't there.) */}
-              <div className="mt-3 flex min-h-7 items-start gap-3">
-                {listed && (
-                  <>
-                    <div className="min-w-0 flex-1">
-                      <CheckLine status={status} live={live} onMeasureAgain={() => {
-                        resetClips();
-                        api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
-                      }} />
-                    </div>
-                    <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
-                  </>
-                )}
+              {/* (As tall as the longest advice, from before there's any: two lines, or three in a narrow box. It changes
+                  with the level, and Record under it mustn't move. What's beside Record takes two lines there too.) */}
+              <div className="@container mt-3">
+                <div className="flex min-h-[3.25rem] items-start gap-3 @max-[510px]:min-h-[4.75rem]">
+                  {listed && (
+                    <>
+                      <div className="min-w-0 flex-1">
+                        <CheckLine status={status} live={live} onMeasureAgain={() => {
+                          resetClips();
+                          api.resetHold().then(() => api.recordStatus()).then(setStatus).catch(() => {});
+                        }} />
+                      </div>
+                      <MonitorButton status={status} setStatus={setStatus} microphone={!!dev?.microphone || (live.ours && status.microphone)} />
+                    </>
+                  )}
+                </div>
               </div>
             </>
           )}
-        {/* Record, in its box: what happens at Stop beside it. */}
-        <div className="mt-5 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4">
-          <MicrophoneRefused />
-          <p className="mr-auto min-w-0 text-sm text-ink-2">
-            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-              : waitFor ?? (tracklistText ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}
-          </p>
-          <span {...help(waitFor ?? "Press “Record”, then drop the needle: the first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
-            <Button variant="record" onClick={record} busy={busy}
-              disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
-              {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
-            </Button>
-          </span>
+        <div className="@container mt-4">
+          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4 @max-[510px]:min-h-[64px]">
+            <MicrophoneRefused />
+            <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
+              {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+                : waitFor ?? "Press “Record”, then drop the needle."}
+            </p>
+            <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
+              <Button variant="record" onClick={record} busy={busy}
+                disabled={!status || !!waitFor || live.pending || !(phase === "idle" || phase === "checking")}>
+                {!busy && <span aria-hidden className="size-2 rounded-full bg-current" />} Record
+              </Button>
+            </span>
+          </div>
         </div>
       </Section>
     </>

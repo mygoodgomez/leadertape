@@ -77,7 +77,7 @@ def add(app: FastAPI, shared: Shared) -> None:
     def rip_where_it_is(body: schemas.LocalRecording) -> schemas.Job:
         """A rip of a recording on this Mac, read where it is: not copied, and never put in the Trash with the rip
         (`ours` false). Only in the Mac app (and `--fake-host`), which hands over the path of a file chosen in its
-        panel or dropped on it. The release info, if given, as `new_job`'s. With `open_its_rip`, a file that's a rip
+        panel or dropped on it. The release info and what it makes, if given, as `new_job`'s. With `open_its_rip`, a file that's a rip
         already answers with that rip."""
         native_only()
         recording = Path(body.path).expanduser()
@@ -96,7 +96,7 @@ def add(app: FastAPI, shared: Shared) -> None:
             if body.open_its_rip:
                 return out(rip)
             raise LeadertapeError(f"“{recording.name}” is a rip already: “{jobs.name(rip.id)}”.")
-        job = jobs.create(recording, rip_settings(), body.tracklist_text, ours=False)
+        job = jobs.create(recording, rip_settings(body), body.tracklist_text, ours=False)
         return out(job)
 
     def tracks_listed(t: tracklist.Tracklist) -> list[dict]:
@@ -165,6 +165,14 @@ def add(app: FastAPI, shared: Shared) -> None:
             raise LeadertapeError("Its other pressings couldn't be had just now.")
         return album_found(found[0])
 
+    @app.post("/api/search/length")
+    def release_length(body: schemas.PickedLink) -> schemas.ReleaseLength:
+        """How many tracks the release picked lists, and how long they are together: read at its catalog, as ID tracks
+        will read it (a search's answer doesn't say)."""
+        rel = release_info.read_link(body.link, rip_services(None))
+        lengths = [t.duration for t in rel.tracks]
+        return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None}
+
     @app.get("/api/search/cover")
     def search_cover(of: str):
         """A pressing's small picture (search.cover_path): a Discogs picture, or the Cover Art Archive's for a
@@ -214,11 +222,7 @@ def add(app: FastAPI, shared: Shared) -> None:
             recording_name(recording.name)
         else:
             recording = recordings_folder.path / recording_name(body.recording)
-        given = body.model_dump(include=body.model_fields_set & {"clean", "derumble", "mono_bass", "loud",
-                                                                 "loud_target", "loud_max_gr_db"})
-        if "output" in body.model_fields_set:
-            given["output"] = body.output.spec()
-        settings = dataclasses.replace(rip_settings(), start=body.start or "0", **given)
+        settings = dataclasses.replace(rip_settings(body), start=body.start or "0")
         # Leadertape's own if it wrote it: an upload's copy, or a recording another of its rips has. Not one that was
         # in the folder already, put there by hand: that's the person's.
         ours = recording in uploaded or any(j.ours and jobs.uses(j, recording) for j in jobs.list())

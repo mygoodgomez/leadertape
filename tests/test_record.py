@@ -217,6 +217,33 @@ def test_auto_stop_is_as_settings_say_when_the_page_leaves_it_out(server, tmp_pa
     assert server.get("/api/settings").json()["record_stop_at_end"] is True     # still on for the next
 
 
+def test_a_take_makes_what_was_chosen_for_it(server, tmp_path):
+    """What New rip was set to make goes with Record: only what was chosen, the rest as Settings has it, which stays as it
+    was. A take for a rip that's waiting for one leaves the rip as it is."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(1), T.music(20)))), speed=8)
+    r = server.put("/api/settings", json={"clean": "standard", "loud": True, "loud_target": -8})
+    assert r.status_code == 200, r.text
+    was = server.get("/api/settings").json()
+
+    def record(**more) -> dict:
+        status = server.post("/api/record", json={"mode": "record", **more}).json()
+        job = server.get(f"/api/jobs/{status['job']}").json()
+        server.post("/api/record/discard")
+        server.recorder.wait(30)
+        return job
+    job = record(output={**was["output"], "formats": ["wav"]})
+    made = job["settings"]
+    assert made["output"] == {**was["output"], "formats": ["wav"]}
+    assert (made["clean"], made["loud"], made["loud_target"]) == ("standard", True, -8)
+    kept = {k: v for k, v in server.get("/api/settings").json().items() if not k.startswith("record_")}
+    assert kept == {k: v for k, v in was.items() if not k.startswith("record_")}
+    again = record(job=job["id"], clean="heavy")
+    assert again["id"] == job["id"] and again["settings"] == made
+    made = record(clean="light", loud=False)["settings"]
+    assert (made["clean"], made["loud"], made["output"]) == ("light", False, was["output"])
+    assert record()["settings"]["clean"] == "standard"
+
+
 def test_an_auto_stop_shorter_than_30_s_kept_from_before_is_30_s(tmp_path):
     """Auto-stop's wait could be 10 or 20 s before 30 s was the shortest: kept so in settings.json, it's 30 s, and
     the rest of what was kept is as it was, not every setting gone back to how it starts for the file not reading."""
@@ -240,7 +267,7 @@ def test_check_level_saves_nothing_and_record_takes_over(server, tmp_path):
     while server.get("/api/record").json()["peak_hold"] is None and time.time() < deadline:
         time.sleep(0.1)
     status = server.get("/api/record").json()
-    assert status["gain_advice"].startswith("Turn the input gain up")
+    assert status["gain_advice"].startswith("Too quiet. Turn the interface's gain up")
     server.post("/api/record/hold")
     assert server.get("/api/record").json()["peak_hold"] is None
     status = server.post("/api/record", json={"mode": "record"}).json()       # Record while checking

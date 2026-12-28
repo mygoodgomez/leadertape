@@ -387,7 +387,7 @@ def test_a_recording_dropped_in_the_app_is_used_where_it_is_in_the_browser(fake_
     uploads = []
     page.on("request", lambda r: uploads.append(r.url) if "/api/upload" in r.url else None)
     page.goto(server)
-    expect(page.get_by_text("The file stays where it is and opens as a rip.")).to_be_visible()
+    expect(page.get_by_text("The file stays where it is.")).to_be_visible()
 
     def drop(name):
         page.evaluate("""(name) => {
