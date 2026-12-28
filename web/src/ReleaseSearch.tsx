@@ -356,19 +356,29 @@ export function PickedCard({ pressing: p, onBack, backLabel }: { pressing: Press
   );
 }
 
-// How much there is on the releases picked, by their links, kept while the page is open: each is read once.
-const lengths = new Map<string, ReleaseLength>();
+// The releases read by their links, for what's on them, kept while the page is open: each is read once. ("unread": it
+// couldn't be.)
+const read = new Map<string, ReleaseLength | "unread">();
+
+/** What's on the releases at `links`: null for one still being read, "unread" for one that couldn't be. */
+export function useReleases(links: string[]): (ReleaseLength | "unread" | null)[] {
+  const [, redraw] = useState(0);
+  const key = links.join("\n");
+  useEffect(() => {
+    let live = true;
+    for (const link of key ? key.split("\n") : []) {
+      if (typeof read.get(link) === "object") continue;
+      api.releaseLength(link).catch(() => "unread" as const).then((l) => { read.set(link, l); if (live) redraw((n) => n + 1); });
+    }
+    return () => { live = false; };
+  }, [key]);
+  return links.map((link) => read.get(link) ?? null);
+}
 
 /** How many tracks the release at `link` lists and how long they are; null until it's been read, or when it can't be. */
 function useLength(link: string): ReleaseLength | null {
-  const [, redraw] = useState(0);
-  useEffect(() => {
-    if (lengths.has(link)) return;
-    let live = true;
-    api.releaseLength(link).then((l) => { lengths.set(link, l); if (live) redraw((n) => n + 1); }).catch(() => {});
-    return () => { live = false; };
-  }, [link]);
-  return lengths.get(link) ?? null;
+  const [r] = useReleases([link]);
+  return r === "unread" ? null : r;
 }
 
 /** How the release picked fits the recording, once it's in: checking, fits, kept, or why it couldn't be told. (Not

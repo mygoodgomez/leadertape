@@ -171,7 +171,9 @@ def add(app: FastAPI, shared: Shared) -> None:
         will read it (a search's answer doesn't say)."""
         rel = release_info.read_link(body.link, rip_services(None))
         lengths = [t.duration for t in rel.tracks]
-        return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None}
+        listed = [{"position": t.position, "title": t.title, "artist": "" if t.artist == rel.artist else t.artist,
+                   "time": inputs.format_length(t.duration) if t.duration else ""} for t in rel.tracks]
+        return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None, "listed": listed}
 
     @app.get("/api/search/cover")
     def search_cover(of: str):

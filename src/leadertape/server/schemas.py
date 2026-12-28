@@ -279,6 +279,16 @@ class RecordMessage(Out):
     level: AdviceLevel
     text: str
     at: float                        # (s, take time) when it first came
+    title: str                       # of a restart: what's wrong, and what to do, in short ("" for the others)
+    fix: str
+
+
+class RecordDrop(Out):
+    """The needle dropped, and what's played since, until it's dropped again (s, take time)."""
+    at: float
+    starts: list[float]              # when the music started: the first, and after each gap in it
+    until: float | None              # when there was last music
+    ended: bool                      # the needle's in the run-out, or was when it was lifted
 
 
 class RecordResult(Out):
@@ -300,7 +310,9 @@ class RecordStatus(Out):
     file: str | None
     seconds: float
     state: LiveState | None
-    status_line: str | None          # what's happening, as the Recording page and the Mac's menu bar say it
+    status_line: str | None          # what's happening, as the Mac's menu bar says it
+    drops: list[RecordDrop]          # what the Recording page makes the sides from (web/src/sides.ts)
+    locked: bool                     # the needle's going round a locked groove
     messages: list[RecordMessage]
     dropouts: int
     disk_seconds: float | None       # recording time left on the disk
@@ -342,6 +354,8 @@ class RecordMessages(Out):
     messages: list[RecordMessage]
     state: LiveState | None
     status_line: str | None
+    drops: list[RecordDrop]
+    locked: bool
 
 
 class SettingsPlace(Out):
@@ -523,6 +537,7 @@ class ReleaseLength(Out):
     """How much there is on a release picked from what was found, once it's been read."""
     tracks: int
     seconds: float | None            # all of them together; None when it doesn't say one's length
+    listed: list[ListedTrack]
 
 
 class FitCheck(Out):

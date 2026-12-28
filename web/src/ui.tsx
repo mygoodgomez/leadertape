@@ -113,6 +113,7 @@ const paths = {
   plus: "M8 3v10M3 8h10",
   chevron: "M4 6.5l4 4 4-4",
   trash: "M2.5 4.5h11M6 4.5v-2h4v2M4 4.5v9h8v-9M6.75 7v4M9.25 7v4",
+  flip: "M2.5 5.5h11M10.5 2.5l3 3M13.5 10.5h-11M5.5 13.5l-3-3",
   headphones: "M2.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M2.5 9.5h2.5v4h-2.5zM11 9.5h2.5v4H11z",
 } as const;
 
@@ -954,10 +955,11 @@ export function Stripes({ className }: { className?: string }) {
 
 /** A window's title bar: a square, hairlines either side of the spaced-out title, and anything else at the end. A
  * window over the page has its close button where the square is (`onClose`).
+ * `live`: the square is orange, as it's recording.
  * `squeeze`: short of room, the aside narrows too (a part of it marked `truncate` gives way), rather than
  * running out of the bar. */
-export function TitleBar({ title, aside, className, squeeze = false, onClose }: {
-  title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean; onClose?: () => void;
+export function TitleBar({ title, aside, className, squeeze = false, live = false, onClose }: {
+  title: ReactNode; aside?: ReactNode; className?: string; squeeze?: boolean; live?: boolean; onClose?: () => void;
 }) {
   return (
     <div className={cx("flex h-control items-center gap-2 border-b border-ink px-2", className)}>
@@ -966,7 +968,7 @@ export function TitleBar({ title, aside, className, squeeze = false, onClose }: 
           className="-ml-1 grid size-small shrink-0 place-items-center border border-ink transition-colors hover:bg-ink hover:text-paper">
           <Icon name="close" className="size-3.5" />
         </button>
-      ) : <span aria-hidden className="mx-0.5 size-[9px] shrink-0 bg-ink" />}
+      ) : <span aria-hidden className={cx("mx-0.5 size-[9px] shrink-0", live ? "bg-accent" : "bg-ink")} />}
       <Stripes className="max-w-24 sm:max-w-none" />
       <h2 className="caps-wide shrink-0 px-1">{title}</h2>
       <Stripes />
@@ -976,12 +978,12 @@ export function TitleBar({ title, aside, className, squeeze = false, onClose }: 
 }
 
 /** A window on the page: a hairline box with a title bar. */
-export function Section({ title, aside, children, className, bodyClassName, id }: {
-  title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; id?: string;
+export function Section({ title, aside, children, className, bodyClassName, id, live }: {
+  title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string; id?: string; live?: boolean;
 }) {
   return (
     <section id={id} className={cx("mt-8 scroll-mt-14 scroll-mb-20 border border-ink bg-panel", className)}>
-      {title && <TitleBar title={title} aside={aside} />}
+      {title && <TitleBar title={title} aside={aside} live={live} />}
       <div className={bodyClassName ?? "p-4 sm:p-5"}>{children}</div>
     </section>
   );

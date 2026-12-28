@@ -309,9 +309,11 @@ def test_only_a_catalogs_pictures_are_fetched_for_the_page(client, monkeypatch):
 def test_how_much_there_is_on_the_release_picked(client, ferric):
     """Its tracks and their length together, read at its catalog; with a track's length missing, no length."""
     length = lambda link: client.post("/api/search/length", json={"link": link})          # noqa: E731
-    assert length(EP).json() == {"tracks": 2, "seconds": 55}
+    listed = [{"position": "A1", "title": "Track 1", "artist": "", "time": "0:35"},
+              {"position": "A2", "title": "Track 2", "artist": "", "time": "0:20"}]
+    assert length(EP).json() == {"tracks": 2, "seconds": 55, "listed": listed}
     ferric.lengths[EP] = [35, None]
-    assert length(EP).json() == {"tracks": 2, "seconds": None}
+    assert length(EP).json() == {"tracks": 2, "seconds": None, "listed": [listed[0], {**listed[1], "time": ""}]}
     assert length("https://example.com/other").status_code == 400
 
 

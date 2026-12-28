@@ -3,24 +3,26 @@
 // rip. The recording happens in the server (see src/leadertape/server/recorder.py), so it carries on if this page
 // is closed.
 
-import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { refreshActivity, takeTold, useActivity, useTakeSeconds } from "./activity";
 import { ActionBar } from "./frame";
 import { host, useHostEvent, type MicrophoneAllowed } from "./host";
 import { useLiveCheck, type Listening } from "./listening";
 import { choiceKept, findDevice, keptIsHere, khz, savedChoice, useInterfaces, willRecordFrom, type InputChoice } from "./interfaces";
 import {
-  api, problem, setOnline, type InputDevice, type Job, type LiveState, type RecordMessage, type RecordMessages,
+  api, problem, setOnline, type InputDevice, type Job, type RecordMessage, type RecordMessages,
   type RecordMeter, type RecordSnapshot, type RecordStatus, type RecordWave,
 } from "./api";
 import { useTheme } from "./theme";
 import { useSystemSettings } from "./systemSettings";
 import { hatch, setup, useWidth } from "./Waveform";
 import type { RipChoices } from "./choices";
-import { ReleaseInfoField, isSearch, sendable, type useRipTracklist } from "./Tracklist";
+import { useReleases } from "./ReleaseSearch";
+import { played, said, sideNow, sidesOf, type Said, type Sides } from "./sides";
+import { ReleaseInfoField, isSearch, sendable, type Checked, type useRipTracklist } from "./Tracklist";
 import {
-  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, Chip, colours, cx, duration, help, Icon, Label,
-  LoadingInterfaces, num, Section, Select, size, Spinner, StatusChip, Tip, Warn,
+  BRACKETED, Brackets, Button, Callout, CANVAS_FONT, colours, cx, duration, help, Icon, Label,
+  LoadingInterfaces, num, Section, Select, Sign, size, Spinner, Tip, Warn,
 } from "./ui";
 
 const FLOOR_DB = -60;                 // the meters' and waveform's lowest level
@@ -89,7 +91,7 @@ export function useTake() {
     });
     es.addEventListener("messages", (e) => {
       const m = JSON.parse((e as MessageEvent).data) as RecordMessages;
-      setStatus((s) => s && { ...s, messages: m.messages, state: m.state, status_line: m.status_line });
+      setStatus((s) => s && { ...s, ...m });
     });
     es.addEventListener("meter", (e) => {
       const m = JSON.parse((e as MessageEvent).data) as RecordMeter;
@@ -229,8 +231,8 @@ const MICROPHONE_TIP = "Leadertape doesn't play a microphone (the Mac's, a displ
 /** Monitor: the input played through the Mac's current output while the page listens or records (see
  * server/recorder.py). One state for every page, kept as it was left; off for this take if it stopped by itself,
  * saying why. Greyed out for a microphone (`microphone`: the Mac's, a display's, a phone's or headphones'). */
-export function MonitorButton({ status, microphone, setStatus }: {
-  status: RecordStatus; microphone: boolean; setStatus: (s: RecordStatus) => void;
+export function MonitorButton({ status, microphone, setStatus, small = false }: {
+  status: RecordStatus; microphone: boolean; setStatus: (s: RecordStatus) => void; small?: boolean;      // small: in a box's title
 }) {
   const [error, setError] = useState<string | null>(null);
   const on = status.monitor && !microphone;
@@ -244,11 +246,11 @@ export function MonitorButton({ status, microphone, setStatus }: {
   };
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {why && <div className="max-w-64" aria-live="polite"><Warn small>{why}</Warn></div>}
+      {why && <div className={small ? undefined : "max-w-64"} aria-live="polite"><Warn small>{why}</Warn></div>}
       {/* (A disabled button can't give its reason itself in every browser: the wrapper does.) */}
       <span {...help(tip)}>
         <button type="button" aria-pressed={on} disabled={microphone} onClick={press}
-          className={cx("inline-flex h-control items-center gap-2 border px-3 text-sm transition-colors select-none",
+          className={cx("inline-flex items-center gap-2 border transition-colors select-none", small ? "h-small px-2 text-xs" : "h-control px-3 text-sm",
             "disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute",
             on ? "border-ink bg-ink text-paper"
               : "border-ink bg-panel text-ink enabled:hover:bg-ink enabled:hover:text-paper")}>
@@ -372,11 +374,7 @@ const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
 
 // --- advice ------------------------------------------------------------------------------------------
 
-/** Auto-stop, said: "It stops by itself 1 minute after the music ended." (as live.Take counts it: from when the
- * music ended, not from now). */
-function autoStop(status: RecordStatus) {
-  return status.stop_at_end ? ` The recording will stop by itself ${inWords(status.stop_after_s)} after the music is done.` : "";
-}
+const AUTO_STOP = "#/settings/recording";
 
 function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => void }) {
   return (
@@ -385,48 +383,46 @@ function Dismiss({ id, onDismiss }: { id: string; onDismiss: (id: string) => voi
   );
 }
 
-/** What can't wait, at the top of the Recording box where it's seen at once: the record has ended (with Stop now
- * and the auto-stop settings), and what means starting the side again. Each dismissable. While it records. */
-function Alerts({ status, onDismiss, onStop }: {
-  status: RecordStatus; onDismiss: (id: string) => void; onStop: () => void;
+/** What means starting the side again, at the top of the Recording box, big enough to read from the turntable: what's
+ * wrong, what to do about it, the button that does it, and Carry on, which puts it away. More than one at a time is a
+ * list in the same warning. `side`: the side to start again, while the take has no other (it can't keep one side and
+ * lose the next yet); after that, the button says it's the whole recording that goes. */
+function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
+  status: RecordStatus; side: string | null; busy: boolean; onStartAgain: () => void; onCarryOn: (ids: string[]) => void;
 }) {
-  const runOut = status.messages.find((m) => m.id === "run_out");
   const restart = status.messages.filter((m) => m.level === "restart");
-  if (!runOut && !restart.length) return null;
+  if (!restart.length) return null;
   return (
-    <div aria-live="polite" className="space-y-3 px-5 pt-4">
-      {runOut && (
-        <Callout title="The record has ended" onDismiss={() => onDismiss(runOut.id)} actions={<>
-          <Button variant="quiet" onClick={onStop}>Stop now</Button>
-          <a href="#/settings/recording" className={BRACKETED}><Brackets>Auto-stop settings</Brackets></a>
-        </>}>
-          {runOut.text}
-        </Callout>
-      )}
-      {restart.length > 0 && (
-        <Callout tall title="Start the side again">
-          <ul className="space-y-1">
-            {restart.map((m) => (
-              <li key={m.id} className="flex items-start gap-2">
-                <span className="min-w-0 flex-1">{m.text}</span><Dismiss id={m.id} onDismiss={onDismiss} />
-              </li>
-            ))}
-          </ul>
-        </Callout>
-      )}
+    <div aria-live="polite" data-notice="look" className="flex border-b border-ink text-sm">
+      <Sign kind="look" className="h-auto w-[40px]" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-3">
+        <ul className="min-w-0 flex-1 basis-72 space-y-2">
+          {/* (The recorder's whole sentence is in the balloon: when it first happened, too.) */}
+          {restart.map((m) => <li key={m.id} {...help(m.text, true)}><strong className="block">{m.title}</strong>{m.fix}</li>)}
+        </ul>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="sure" busy={busy} onClick={onStartAgain}
+            {...help(side ? AGAIN_TIP : "The whole recording goes to the Trash, the sides before this one too (Put Back in Finder brings it back); the rip stays, to record again")}>
+            {side ? `Start side ${side} again` : "Start again"}
+          </Button>
+          <Button variant="quiet" onClick={() => onCarryOn(restart.map((m) => m.id))}>Carry on</Button>
+        </div>
+      </div>
     </div>
   );
 }
 
-/** The rest of the recorder's advice, each line with a warning (or a tick, when there's nothing to put right), each
- * dismissable: what to fix before the next record, and what's just so. Once it's stopping, only those. */
-function Notes({ status, recording, onDismiss, onStop }: {
-  status: RecordStatus; recording: boolean; onDismiss: (id: string) => void; onStop: () => void;
+const AGAIN_TIP = "The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again";
+
+/** The recorder's calmer advice, each line dismissable; that nothing's wrong, when nothing is; and what happens at the
+ * side's end (`more`: there's another side after this one, or may be). What's to fix waits for the next record, so it's
+ * headed so once this one's `over`. */
+function Notes({ status, recording, over, more, onDismiss, onStop }: {
+  status: RecordStatus; recording: boolean; over: boolean; more: boolean; onDismiss: (id: string) => void; onStop: () => void;
 }) {
   const messages = status.messages;
-  const restart = messages.filter((m) => m.level === "restart");
   const fix = messages.filter((m) => m.level === "fix");
-  const info = messages.filter((m) => m.level === "info" && m.id !== "run_out");
+  const info = messages.filter((m) => m.level === "info" && m.id !== "run_out");        // (the panel says the side's over)
   const line = (m: RecordMessage) => (
     <li key={m.id} className="flex items-start gap-2">
       <Icon name="alert" className={cx("mt-0.5 size-3.5 shrink-0", m.level === "fix" && "text-accent-ink")} />
@@ -436,20 +432,27 @@ function Notes({ status, recording, onDismiss, onStop }: {
     </li>
   );
   return (
-    <div aria-live="polite" className="space-y-4">
+    <div aria-live="polite" className="space-y-4 text-sm">
       {fix.length > 0 && (
         <div>
-          <Label className="mb-2">To fix before the next record</Label>
-          <ul className="space-y-2 text-sm">{fix.map(line)}</ul>
+          {(over || !recording) && <Label className="mb-2">To fix before the next record</Label>}
+          <ul className="space-y-2">{fix.map(line)}</ul>
         </div>
       )}
-      <ul className="space-y-2 text-sm">
-        {info.map(line)}
-        {!restart.length && !fix.length && (
-          <li className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Things look good so far!</li>
-        )}
-      </ul>
-      {recording && <p className="text-sm text-mute">Flip the record when this side ends.{autoStop(status)}</p>}
+      {info.length > 0 && <ul className="space-y-2">{info.map(line)}</ul>}
+      {!fix.length && !messages.some((m) => m.level === "restart") && (
+        <p className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 shrink-0" />Things look good so far!</p>
+      )}
+      {recording && (
+        <div>
+          <p className="text-mute">
+            {more && "Flip the record when this side ends. "}
+            {status.stop_at_end ? `The recording will stop by itself ${inWords(status.stop_after_s)} after the music is done.`
+              : "It keeps recording until you press “Stop”."}
+          </p>
+          <a href={AUTO_STOP} className={cx(BRACKETED, "mt-1 -ml-1.5")}><Brackets>Auto-stop settings</Brackets></a>
+        </div>
+      )}
     </div>
   );
 }
@@ -833,16 +836,86 @@ function clock(seconds: number) {
   return t.length === 4 ? `0${t}` : t;
 }
 
-/** REC, with a recording's dot from the needle dropping until the side has finished, dashed while it waits for the needle, sits in
- * the run-out or is lifted (still recording). */
-function RecLight({ state }: { state: LiveState | null }) {
-  const down = !!state && ["lead_in", "playing", "between"].includes(state);
-  return <Chip look={down ? "live" : "waiting"}>REC</Chip>;
+/** The release's sides, from the release info in the rip's box: a typed list's, or each link's, once it's been read. */
+function useSides(text: string, check: Checked | null): Sides {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const links = lines.length > 0 && lines.every((l) => /^https?:\/\/\S+$/i.test(l));
+  const releases = useReleases(links ? lines : []);
+  return useMemo(() => {
+    if (!lines.length || isSearch(text)) return "none";
+    if (links) {
+      if (releases.includes(null)) return "reading";
+      const each = releases.map((r) => (r === "unread" ? null : sidesOf(r!.listed)));
+      return each.includes(null) ? "unsaid" : each.flatMap((s) => s!);
+    }
+    if (!check) return "reading";
+    return check.readable ? sidesOf(check.listed) ?? "unsaid" : "none";
+  }, [text, check, ...releases]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** The rip's take as it records: the time, what's happening, the meters, the last six minutes of waveform, its
- * release info (“ID tracks” starts with it at “Stop”) and the recorder's notes; in the action bar, “Stop” and
- * “Start again”. `tracklist`: the rip's release info, sent before “Stop”. */
+/** What's happening, the biggest words on the page, beside the clock, with the track and how long is left under them. The
+ * same height whatever it says, so nothing moves; and turned over, ink and paper swapped, once a side's over. The line
+ * never wraps: a long title is cut short, and how long is left is always whole. */
+function Happening({ said, saving, seconds, children }: {
+  said: Said; saving: { words: string; line: string } | null; seconds: number; children: ReactNode;
+}) {
+  const { words, line, track, sign } = saving ? { ...saving, track: "", sign: null } : said;
+  return (
+    <div data-turned={!saving && said.turned ? "" : undefined}
+      className={cx("@container px-5 py-4", !saving && said.turned && "turned")}>
+      {/* (In the smallest window the meters give way, so the words are whole.) */}
+      <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-center gap-x-8 @4xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="min-w-0">
+          <div className="flex items-center justify-between gap-4 text-readout">
+            <p className="flex min-w-0 items-center gap-3.5" aria-live="polite">
+              {sign === "live" ? <span aria-hidden className="size-[15px] shrink-0 rounded-full bg-accent" />
+                : sign && <Icon name={sign === "flip" ? "flip" : "check"} className="size-[28px] shrink-0" />}
+              <span className="truncate">{words}</span>
+            </p>
+            <p className={cx("tabular shrink-0", saving && "text-mute")}>{clock(seconds)}</p>
+          </div>
+          <p className="mt-2 flex h-[20px] text-sm whitespace-pre text-mute" aria-live="polite">
+            {track && <strong className="truncate text-ink">{track}</strong>}
+            <span className={track ? "shrink-0" : "truncate"}>{line}</span>
+          </p>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** The side's tracks, each as wide as it is long, filling as it plays, with a tick once it's done. Between sides, the
+ * next side's. */
+function Strip({ strip }: { strip: NonNullable<Said["strip"]> }) {
+  const { side, next } = strip;
+  const { parts, playing } = played(strip);
+  return (
+    <div className="flex h-[36px] border-t border-ink text-sm text-mute">
+      <p className="caps flex shrink-0 items-center px-5">{next ? `Next, side ${side.name}` : `Side ${side.name}`}</p>
+      <ol aria-label={`Side ${side.name}'s tracks`} className="flex min-w-0 flex-1">
+        {side.tracks.map((t, i) => {
+          const done = parts[i] === 1 && i !== playing, now = i === playing;
+          return (
+            <li key={i} aria-current={now || undefined} style={{ flexGrow: side.seconds ? t.seconds! : 1 }}
+              {...help(`${t.position} ${t.title}`, true)}
+              className={cx("relative flex min-w-0 basis-[54px] items-center gap-2 overflow-hidden border-l border-ink px-3", now && "text-ink")}>
+              {done && <Icon name="check" className="-mr-0.5 size-3.5 shrink-0" />}
+              <span className="shrink-0 font-bold">{t.position}</span>
+              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              {t.seconds !== null && <span className="tabular shrink-0">{duration(t.seconds)}</span>}
+              <span aria-hidden className={cx("absolute bottom-0 left-0 h-1", now ? "bg-accent" : "bg-ink")} style={{ width: `${parts[i] * 100}%` }} />
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/** The rip's take as it records: what means starting again, what's happening and the time, the meters, the side's
+ * tracks, the last six minutes of waveform, its release info (“ID tracks” starts with it at “Stop”) and the recorder's
+ * notes; in the action bar, “Stop”, and away from it, “Start again”. `tracklist`: the rip's release info, sent before “Stop”. */
 export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: ReturnType<typeof useRipTracklist> }) {
   const { status, meters, recent, setStatus, resetClips } = useTake();
   const activity = useActivity();
@@ -850,6 +923,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ending, setEnding] = useState<"stop" | "discard" | null>(null);    // what the take ended with, here
+  const sides = useSides(tracklist.text, tracklist.check);
 
   async function act(name: string, fn: () => Promise<RecordStatus>) {
     if (name === "stop" || name === "discard") setEnding(name);
@@ -864,6 +938,12 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
     }
   }
   const stop = () => act("stop", async () => { await tracklist.flush(); return api.stopRecording(); });
+  const startAgain = () => act("discard", api.discardTake);
+  const dismiss = (...ids: string[]) => act("dismiss", async () => {
+    let s = status!;
+    for (const id of ids) s = await api.dismissAdvice(id);
+    return s;
+  });
 
   // Between the take ending and the rip saying so: a moment.
   if (!status || status.job !== rip.id || status.phase === "idle") {
@@ -874,64 +954,50 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   const recording = phase === "recording";
   const saving = phase === "stopping" || phase === "saving";
   const given = tracklist.text.trim() !== "" && sendable(tracklist.text, tracklist.check);
-  const unreadable = tracklist.text.trim() !== "" && !isSearch(tracklist.text) && tracklist.check !== null && !tracklist.check.readable;
   const seconds = activity?.take?.job === rip.id && told !== null ? told : status.seconds;   // as the title bar says
   const channels = status.channels ?? 2;
   const bytes = status.seconds * (status.rate ?? 0) * Math.min(2, channels) * BYTES_PER_SAMPLE;
+  const says = said({ ...status, seconds }, sides);
+  const drops = sideNow(status.drops, typeof sides === "string" ? null : sides);
 
   return (
     <>
-      <Section title="Recording" bodyClassName=""
-        aside={saving ? "Saving" : status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}>
-        {error && <div className="px-5 pt-4"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
-        {recording && <Alerts status={status} onStop={stop} onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />}
-        <div className="flex items-center gap-x-10 gap-y-4 px-5 py-4">
-          <div className="shrink-0">
-            <div className={cx("tabular text-readout", saving && "text-mute")}>{clock(seconds)}</div>
-            <div className="mt-4 flex items-center gap-3 text-sm" aria-live="polite">
-              {saving ? <StatusChip job={rip} saving /> : <RecLight state={status.state} />}
-              {/* the engine's words, as the Mac's menu bar item says them too (recorder.status_line) */}
-              <span>{status.status_line}{phase === "saving" && <> <span className="text-mute">{size(bytes)}, 24-bit</span></>}</span>
-            </div>
-            <p className="mt-2 text-xs text-mute">{status.device} · {khz(status.rate ?? 0)}</p>
-          </div>
-          <div className="min-w-0 flex-1">
-            <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
-            <div className="mt-3 flex justify-end">
-              <MonitorButton status={status} setStatus={setStatus} microphone={status.microphone} />
-            </div>
-          </div>
-        </div>
+      <Section title="Recording" live={recording} className="mt-0!" bodyClassName="" aside={<>
+        {saving ? "Saving" : status.disk_seconds !== null && <DiskLeft seconds={status.disk_seconds} />}
+        <MonitorButton small status={status} setStatus={setStatus} microphone={status.microphone} />
+      </>}>
+        {error && <div className="p-4 pb-0"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
+        {recording && <Alerts status={status} side={drops.side === 0 ? says.name : null} busy={busy === "discard"}
+          onStartAgain={startAgain} onCarryOn={(ids) => dismiss(...ids)} />}
+        <Happening said={says} seconds={seconds}
+          saving={recording ? null : { words: status.status_line ?? "", line: phase === "saving" ? `${size(bytes)}, 24-bit` : "" }}>
+          <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
+        </Happening>
+        {says.strip && <Strip strip={says.strip} />}
         <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
       </Section>
 
-      <div className="mt-6 grid grid-cols-[minmax(0,7fr)_minmax(0,3fr)] gap-5 [&>section]:mt-0">
-        <Section title="Release info">
-          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url} disabled={!tracklist.loaded} memo={rip.id} />
-          {unreadable && <p className="mt-2 text-xs text-mute">At “Stop”, the rip asks for its release info.</p>}
+      <div className="mt-5 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
+        <Section title="Release info" aside={!tracklist.text.trim() && "no hurry: it can wait until after"}>
+          <ReleaseInfoField text={tracklist.text} onText={tracklist.setText} check={tracklist.check} cover={rip.art_url}
+            disabled={!tracklist.loaded} memo={rip.id} backLabel="Change" />
           {tracklist.error && <Warn small className="mt-2">The release info wasn't kept: {tracklist.error}</Warn>}
         </Section>
         <Section title="Notes">
-          <Notes status={status} recording={recording} onStop={stop}
-            onDismiss={(id) => act("dismiss", () => api.dismissAdvice(id))} />
+          <Notes status={status} recording={recording} over={says.over} more={!says.turned && !says.last} onStop={stop} onDismiss={dismiss} />
         </Section>
       </div>
 
-      {/* What happens next is said with the release info given (without it, Stop's tip says). */}
+      {/* “Stop” is alone at the right, with what it'll do; what takes the recording away is at the other end. */}
       <ActionBar
-        left={(
-          <Button variant="away" disabled={!recording} busy={busy === "discard"}
-            {...help("The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again")}
-            onClick={() => act("discard", api.discardTake)}>Start again</Button>
-        )}
+        left={<Button variant="away" disabled={!recording} busy={busy === "discard"} {...help(AGAIN_TIP)} onClick={startAgain}>Start again</Button>}
         right={<>
-          {given && (
-            <p className="min-w-0 truncate text-sm text-mute">
-              {saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."}
-            </p>
-          )}
+          <p className="min-w-0 truncate text-sm text-mute">
+            {!given ? "At “Stop”, the rip asks for its release info."
+              : saving ? "“ID tracks” starts as soon as the recording is saved." : "When recording stops, the app will ID the tracks."}
+          </p>
           <Button variant="primary" onClick={stop} busy={busy === "stop"} disabled={!recording}
-            {...help(given ? "When recording stops, the app will ID the tracks." : "At “Stop”, the rip asks for its release info.")}>
+            className={says.sign === "done" && recording ? "outline-2 outline-offset-2 outline-accent" : undefined}>
             {busy !== "stop" && <span aria-hidden className="size-2.5 bg-current" />} Stop
           </Button>
         </>} />

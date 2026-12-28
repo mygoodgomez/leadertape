@@ -383,8 +383,9 @@ in the page's orange; redrawn ten times a second as the meters come, even with t
 
 - **The words are the engine's.** The status line is `status_line` in `recorder.py`, on each `status` and `messages`
   of `/api/record/events` (and `/api/record`): "Waiting for the needle", "Lead-in", "Playing", "Between tracks",
-  "Run-out", "Needle up", "Starting", "Stopping", "Saving the recording". The Recording page shows the same field, so
-  the two can't disagree. The shell only formats the time and draws the bars.
+  "Run-out", "Needle up", "Starting", "Stopping", "Saving the recording". The Recording page says more (which side and
+  track, and what to do next: `web/src/sides.ts`), from the same state, so the two can't disagree. The shell only
+  formats the time and draws the bars.
 - **When it's there:** the `activity` line's `recording` is true from a recording's start until it's saved. While
   that's true and the switch is on, the shell follows `/api/record/events` (the page's stream) and shows the item from
   its first `snapshot`; otherwise it lets the stream go, so it never keeps a level check listening once the page has

@@ -1,6 +1,8 @@
 """The recorder's advice while it records (leadertape.capture.live): a synthetic take for each message, and for each
 case where it must stay quiet."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -8,6 +10,13 @@ from leadertape.capture import live
 from leadertape.sound import levels, wavfile
 
 import takes as T
+
+
+def short(take: live.Take, mid: str) -> tuple[str, str]:
+    """A warning's few words: what's wrong, and what to do about it."""
+    m = take.messages[mid]
+    assert len(m.title) <= 60 and m.level == live.RESTART
+    return m.title, m.fix
 
 
 def record(x: np.ndarray, chunk: int = 1024, **kw) -> tuple[live.Take, list[str], dict[str, str]]:
@@ -34,6 +43,47 @@ def test_a_side_is_told_apart():
     assert "run_out" not in take.messages
 
 
+def drops(take: live.Take, *heard: tuple[list[float], float | None, bool]) -> bool:
+    """Whether these are the needle drops the recorder made out, to within a second: when the music started after each and
+    after each gap in it, when it last played (s), and whether the needle got to the run-out."""
+    made = [(d["starts"], d["until"], d["ended"]) for d in take.sides()["drops"]]
+    near = lambda a, b: a is b is None or abs(a - b) <= 1
+    same = len(made) == len(heard) and all(
+        len(m[0]) == len(h[0]) and all(map(near, m[0], h[0])) and near(m[1], h[1]) and m[2] == h[2] for m, h in zip(made, heard))
+    if not same:
+        print(made)
+    return same
+
+
+def test_two_sides_are_two_needle_drops():
+    """Each with its tracks' starts, and in its run-out by the end: with no locked groove on the first, whose needle's
+    lifted after 25 s of the groove, and one on the second."""
+    take, _, _ = record(T.take(T.up(3), *T.side(music_secs=30), T.groove(25, seed=9), T.up(8), *T.side(music_secs=20), T.locked(14)))
+    a = 3 + 4.4
+    b = a + 30 + 4 + 30 + 25 + 8 + 4.4
+    assert drops(take, ([a, a + 34], a + 64, True), ([b, b + 24], b + 44, True))
+    assert take.sides()["locked"]
+
+
+def test_a_needle_lifted_and_put_back_is_another_drop_that_didnt_end():
+    """The page takes it for the same side, by how much of it had played (web/src/sides.ts). A needle dropped and lifted
+    with no music is a drop with none."""
+    take, _, _ = record(T.take(T.up(3), *T.side(music_secs=30, tracks=1), T.up(6), T.thump(), T.groove(5), T.up(6),
+                               *T.side(music_secs=20, tracks=1)))
+    again = 3 + 4.4 + 30 + 6 + 5.4 + 6 + 4.4
+    assert drops(take, ([7.4], 37.4, False), ([], None, False), ([again], again + 20, False))
+
+
+def test_a_quiet_passage_is_a_gap_like_any_other():
+    """What the recorder hears can't tell a quiet passage from the gap between two tracks: it's another start, and the
+    page uses it only when the release has a track starting about there. And one long enough to be taken for the run-out
+    is taken back when the music carries on."""
+    take, _, _ = record(T.take(T.up(3), T.thump(), T.groove(4), T.music(30), T.quiet(6), T.music(20)))
+    assert drops(take, ([7.4, 43.4], 63.4, False))
+    take, states, _ = record(T.take(T.up(3), T.thump(), T.groove(4), T.music(30), T.groove(26), T.music(20)))
+    assert "run_out" in states and drops(take, ([7.4, 63.4], 83.4, False))
+
+
 def test_steady_music_isnt_taken_for_the_groove():
     """The needle dropped straight into the music, so no groove noise was heard before it: a steady stretch of
     music later (a held chord, compressed dance music) mustn't be taken for the groove's noise, which made the
@@ -55,8 +105,11 @@ def test_a_fade_doesnt_flicker_between_playing_and_between_tracks():
 def test_clipping_is_said_but_not_a_needle_drop_that_clips():
     _, _, said = record(T.take(T.up(3), T.thump(level=1.5).clip(-1, 1), T.groove(4), T.music(30), T.groove(3)))
     assert not said
-    _, _, said = record(T.take(T.up(3), T.thump(), T.groove(4), T.clipped_music(20), T.groove(3)))
+    take, _, said = record(T.take(T.up(3), T.thump(), T.groove(4), T.clipped_music(20), T.groove(3)))
     assert set(said) == {"clipping"} and "Turn the gain down by about 11 dB" in said["clipping"]     # 0 dBFS to −11
+    title, fix = short(take, "clipping")
+    assert re.fullmatch(r"Too loud: it clipped [\d,]+ times\.", title)
+    assert fix == "Turn the gain down about 11 dB, then start this side again."
 
 
 def test_close_to_clipping_is_fine():
@@ -296,6 +349,7 @@ def test_quiet_music_doesnt_stop_the_recording(name, parts):
 def test_no_signal():
     take, _, said = record(np.zeros((T.SR * 12, 2), np.float32))
     assert set(said) == {"no_signal"} and "under System Settings › Privacy & Security › Microphone, then" in said["no_signal"]
+    assert " ".join(short(take, "no_signal")) == said["no_signal"]
     take, _, said = record(np.zeros((T.SR * 8, 2), np.float32))
     assert not said                                   # not before 10 s
 
@@ -317,8 +371,13 @@ def test_hum_as_loud_as_the_groove_still_lets_the_music_be_found():
     ({"invert": True}, "polarity"),
 ])
 def test_channel_faults(kw, expect):
-    _, _, said = record(T.take(T.up(3), *T.side(music_secs=35, tracks=1, **kw)))
+    take, _, said = record(T.take(T.up(3), *T.side(music_secs=35, tracks=1, **kw)))
     assert set(said) == {expect}
+    if expect == "dead":
+        assert short(take, "dead") == ("The right channel is next to silent.",
+                                       "Check its cable and the cartridge's leads, then start this side again.")
+    else:                                             # nothing to start the side again for: only in the notes
+        assert not take.messages[expect].title
 
 
 def test_unbalanced_channels_take_a_few_minutes():
@@ -332,8 +391,10 @@ def test_dropouts_and_dismissing():
     take.add(T.take(T.up(1)))
     take.overflow()
     take.add(T.take(T.up(1)))
+    assert short(take, "dropouts") == ("The computer missed audio once.", "Close other apps, then start this side again.")
     take.overflow()
     assert "missed audio 2 times" in take.messages["dropouts"].text
+    assert short(take, "dropouts")[0] == "The computer missed audio 2 times."
     take.dismiss("dropouts")
     take.overflow()
     assert "dropouts" not in take.messages            # dismissed stays dismissed
@@ -405,6 +466,8 @@ def test_the_input_going_silent_mid_take():
     take, _, said = record(T.take(T.up(3), *T.side(music_secs=20, tracks=1), np.zeros((3 * T.SR, 2)),
                                   T.music(5, seed=9)))
     assert set(said) == {"silent"} and said["silent"].startswith("The interface went silent at 0:27")
+    assert short(take, "silent") == ("The interface went silent at 0:27.",
+                                     "Check it's plugged in, on and not muted, then start this side again.")
 
 
 @pytest.mark.parametrize("name, parts", [
