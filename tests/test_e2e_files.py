@@ -317,7 +317,8 @@ def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
     assert first.stat().st_mtime_ns != was
     page.get_by_role("button", name="Make the other one").click()
     go_on.set()
-    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=60_000)
+    expect(page.get_by_role("heading", name="2 MP3s made")).to_be_visible(timeout=60_000)    # (stopped, it has 2 rows too)
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2)
     expect(files_box(page)).to_contain_text("Second (Edit)")
 
 
@@ -365,8 +366,8 @@ def test_the_whole_rip_as_one_file_in_the_browser(server, page, monkeypatch):
     page.get_by_role("button", name="Make the other one").click()
 
     files = files_box(page)
-    expect(files.get_by_role("listitem")).to_have_count(3, timeout=60_000)
-    expect(page.get_by_role("heading", name="3 MP3s made")).to_be_visible()
+    expect(page.get_by_role("heading", name="3 MP3s made")).to_be_visible(timeout=60_000)    # (stopped, it has 3 rows too)
+    expect(files.get_by_role("listitem")).to_have_count(3)
     expect(files.get_by_role("listitem").last).to_contain_text(re.compile("TEST EP.mp3.*0:5.*LUFS"))
     files.get_by_role("button", name="Play “TEST EP, as one file”").click()
     page.wait_for_function("() => document.querySelector('audio[data-file]').currentTime > 0.2", timeout=10_000)
