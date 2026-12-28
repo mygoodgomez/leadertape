@@ -135,6 +135,8 @@ class Item:
     parts: list["Item"] = field(default_factory=list)      # the tracks joined to it, in order: they aren't in the list
     place: str = ""                 # for one split off that the release doesn't have: where on the record it is ("B3")
     called: str = ""                # its position, or its number, or with neither, its place among the tracks found
+    as_found: dict | None = None    # once the person said which of the release's tracks it is: what ID tracks had it as
+    #                                 (its title, artist, listed and track)
 
     @property
     def file(self) -> Path | None:
@@ -145,6 +147,12 @@ class Item:
     def length_given(self) -> float | None:
         """Its own length, as the release or the tracklist gives it."""
         return (self.track.duration if self.track and self.track.duration else None) or self.listed
+
+    @property
+    def length_as_found(self) -> float | None:
+        """The length ID tracks found it by: its own, whichever of the release's tracks the person says it is."""
+        was = self.as_found
+        return ((was["track"].duration if was["track"] else None) or was["listed"]) if was else self.length_given
 
     @property
     def reference(self) -> float | None:
@@ -161,6 +169,11 @@ class Item:
     def position(self) -> str:
         """Its place on the release ("A1"), or on the record for one the release doesn't have; "" when neither says."""
         return self.track.position if self.track else self.place
+
+    @property
+    def extra(self) -> bool:
+        """Whether the release doesn't have it, by the person's own doing: it was split off, or they said so."""
+        return self.track is None and (self.cut is not None or self.as_found is not None)
 
     @property
     def out_title(self) -> str:
@@ -326,6 +339,7 @@ class Plan:
     faults: list[Fault] = field(default_factory=list)
     started: float = field(default_factory=time.time)
     releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
+    levels: "tuple[np.ndarray, np.ndarray] | None" = field(default=None, init=False, repr=False)      # (see sound_db)
 
     def __post_init__(self) -> None:
         arranging.settle_in(self)
@@ -507,10 +521,12 @@ class Plan:
 
     def sound_db(self) -> "tuple[np.ndarray, np.ndarray]":
         """The levels for finding where tracks start and end (see `track_edges.sound_db`): all of it, and above
-        the groove's rumble, for where fade-outs end."""
-        from .sound_code import track_edges
-        x = self.analysis()
-        return track_edges.sound_db(x), track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)
+        the groove's rumble, for where fade-outs end. Worked out once: ID'ing tracks again places them many times."""
+        if self.levels is None:
+            from .sound_code import track_edges
+            x = self.analysis()
+            self.levels = track_edges.sound_db(x), track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)
+        return self.levels
 
     # --- edits -------------------------------------------------------------------------------------
 
@@ -547,9 +563,13 @@ class Plan:
     def rearrange(self, was: dict) -> None:
         arranging.rearrange(self, was)
 
-    def release_track(self, it: Item) -> int | None:
-        """Which of its release's tracks a track is: its place in the release's list."""
-        return it.track and next(n for n, t in enumerate(self.found[it.release_id].tracks) if t is it.track)
+    def set_which(self, index: int, release_track: int | None) -> None:
+        arranging.set_which(self, index, release_track)
+
+    def release_track(self, it: Item, found: bool = False) -> int | None:
+        """Which of its release's tracks a track is: its place in the release's list. `found`: as ID tracks had it."""
+        track = it.as_found["track"] if found and it.as_found else it.track
+        return track and next(n for n, t in enumerate(self.found[it.release_id].tracks) if t is track)
 
     def track_bounds(self, index: int) -> tuple[float, float]:
         """Where track `index`'s file may start and end (s, analysed audio): between the splits either side
@@ -1031,8 +1051,9 @@ class Plan:
             "measured": {
                 "started": self.started, "date": self.date, "recordings": self.recordings,
                 "releases": self.found,
-                "tracks": [{**{name: getattr(it, name) for name in MEASURED},
-                            "release_track": self.release_track(it)} for it in arranging.found_tracks(self.items)],
+                "tracks": [{name: (it.as_found or {}).get(name, getattr(it, name)) for name in MEASURED}
+                           | {"release_track": self.release_track(it, found=True)}
+                           for it in arranging.found_tracks(self.items)],
                 "sides": self.sides, "faults": self.faults, "unrecorded": self.unrecorded, "checks": measured,
                 "notes": self.report.notes},
             "decided": {
@@ -1041,6 +1062,7 @@ class Plan:
                 "make": {it.id: it.make for it in every if not it.make},
                 "tags": {it.id: it.tags for it in every if it.tags},
                 "cuts": arranging.cuts(self), "joined": [it.id for it in every if it.joined],
+                "which": {it.id: self.release_track(it) for it in every if it.as_found},
                 "releases": {key: edits for key, edits in self.release_edits.items() if edits},
                 "settled": sorted(self.report.settled), "marks": self.marks},
             "derived": {
@@ -1087,6 +1109,8 @@ class Plan:
                               **(made["tracks"].get(row["id"], {}) if made else {})})
             if row["release_track"] is not None:
                 it.track = found[it.release_id].tracks[row["release_track"]]
+            if it.id in decided["which"]:
+                arranging.become(it, found[it.release_id], decided["which"][it.id])
             every[it.id] = it
         items = []
         for first, *parts in derived["order"]:

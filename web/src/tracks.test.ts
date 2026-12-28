@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Plan, PlanTrack } from "./api";
-import { artistsDiffer, countsText, filesText, releaseEnd, trackNumber, wellOff } from "./tracks";
+import { artistsDiffer, countsText, filesText, releaseEnd, trackNumber, wellOff, whichItems } from "./tracks";
 
 const plan = (tracks: Partial<PlanTrack>[], releases = [{ id: "A", artist: "Halden Ross" }]) =>
   ({ tracks: tracks.map((t) => ({ release: "A", artist: "Halden Ross", make: true, ...t })), releases }) as unknown as Plan;
@@ -45,4 +45,17 @@ test("where the release has a track end, which its corrected speed moves with it
   expect(releaseEnd(t)).toBe(180);
   expect(releaseEnd({ ...t, length: 50, vs_release: 10 })).toBe(180);      // played at half its speed
   expect(releaseEnd({ ...t, vs_release: null })).toBe(null);
+});
+
+test("which of the release's tracks a track is: a tick on the one it is, and picking that one changes nothing", () => {
+  const pick = vi.fn();
+  const tracks = [{ position: "A1", number: 1, title: "First", length: 35 }, { position: "", number: 2, title: "Second", length: null },
+    { position: "", number: 0, title: "Third", length: null }];
+  const items = whichItems(tracks, 1, pick);
+  expect(items.map((i) => i.label)).toEqual(["A1 First", "2 Second", "Third", "Not on the release"]);
+  expect(items.map((i) => "now" in i && i.now)).toEqual([false, true, false, false]);
+  expect(items.map((i) => !!i.apart)).toEqual([false, false, false, true]);
+  items.forEach((i) => i.run());
+  expect(pick.mock.calls).toEqual([[0], [2], [null]]);
+  expect(whichItems(tracks, null, pick).map((i) => "now" in i && i.now)).toEqual([false, false, false, true]);
 });

@@ -67,6 +67,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "total": rel.total,
             "catno": next((output.label_and_catno(rel.label, it.catno)[1] or None for it in plan.items
                            if it.release_id == key), None),
+            "tracks": [{"position": t.position, "number": t.number, "title": t.title, "length": t.duration} for t in rel.tracks],
             "missing": missing_tracks(plan, key, rel),
             "genre_ideas": [] if rel.genre else genres.ideas(rel.style_hints),
         })
@@ -101,7 +102,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "start_set": it.trim_in is not None, "end_set": it.last.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags), "make": it.make, "gap": plan.gap_after(i),
-            "split_off": it.cut is not None, "extra": it.cut is not None and it.track is None, "can_join": arranging.can_join(plan, i),
+            "split_off": it.cut is not None, "extra": it.extra, "release_track": plan.release_track(it),
+            "can_join": arranging.can_join(plan, i),
             "joined": [{"id": p.id, "position": p.position, "number": p.track.number if p.track else None,
                         "called": p.called, "title": p.out_title, "length": p.length_given} for p in it.parts],
         })

@@ -167,8 +167,8 @@ def recorded_tracks(items: list[Item], groups: list[release_info.Group], db: np.
         name = f"{g.release.artist} – {g.release.album}"
         if not choice.evidence and len(g.items) > 1:
             report.notes.append(f"All {len(g.items)} tracks of {name} were kept. If only some of the tracks were "
-                                "recorded, add a Tracks: line to the release info (such as Tracks: A1, B2) and rip "
-                                "again.")
+                                "recorded, add a Tracks: line to the release info (such as Tracks: A1, B2) and ID "
+                                "the tracks again.")
         elif len(on) < len(g.items):
             report.notes.append(f"{name}: {len(on)} of its {len(g.items)} tracks are on the recording, going by "
                                 "their lengths: " + ", ".join(label(it) for it in on) + ".")
@@ -176,10 +176,10 @@ def recorded_tracks(items: list[Item], groups: list[release_info.Group], db: np.
         it = items[i]
         if it in kept:
             report.warn(f"“{it.title}” may not be on the recording. If it isn't, list the tracks that are in a "
-                        "Tracks: line and rip again.", "tracklist", it.id, about="recorded")
+                        "Tracks: line and ID the tracks again.", "tracklist", it.id, about="recorded")
         else:
             report.warn(f"“{it.title}” was left out but may be on the recording. If it is, list the tracks that are "
-                        "in a Tracks: line and rip again.", "tracklist", about=f"{it.id} left out")
+                        "in a Tracks: line and ID the tracks again.", "tracklist", about=f"{it.id} left out")
     log(f"  {len(kept)} of {len(items)} tracks are on the recording: " + ", ".join(label(it) for it in kept))
     return kept
 

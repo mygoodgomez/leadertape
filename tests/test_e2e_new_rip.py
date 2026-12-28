@@ -457,60 +457,6 @@ def test_stopped_while_iding_in_the_browser(server, page):
 
 # --- searching for the release from the release info box (issue #31) ----------------------------------------------
 
-class Brainz:
-    """A TEST MusicBrainz: the EP of test_search.Ferric (the same pressing: its label and catalogue number), and a CD
-    Discogs doesn't have."""
-    name, label, searchable = "musicbrainz", "MusicBrainz", True
-
-    def __init__(self):
-        self.asked = []
-
-    def find(self, *a):
-        return None
-
-    def read(self, url):
-        return None
-
-    def same_pressing(self, rel):
-        return None
-
-    def search(self, line, turn):
-        from leadertape.catalogs.search import Hit
-        self.asked.append(line)
-        if "delmar" in line:
-            return []
-        return [Hit(source="musicbrainz", id=uid, link=f"https://musicbrainz.org/release/{uid}", artist="Halden Ross",
-                    title="Night Shift EP", year="2019", date=date, label="Ferric Records", catno=catno, formats=formats,
-                    vinyl=formats[0] == "Vinyl", tracks=2, album="musicbrainz:release-group:TEST")
-                for uid, catno, formats, date in (("00000000-0000-0000-0000-000000000004", "FER004", ["Vinyl"], "2019-05-03"),
-                                                  ("00000000-0000-0000-0000-0000000000cd", "FER004CD", ["CD"], "2019-05-03"))]
-
-
-@pytest.fixture
-def search_server(offline_rip, tmp_path):
-    """A server whose catalogs are made up (test_search.Ferric and Brainz), with the recording in its Recordings
-    folder, and a pretend interface that gives nothing."""
-    from test_search import Ferric
-
-    class Searched(Ferric):
-        def __init__(self):
-            super().__init__()
-            self.asked = []
-
-        def search(self, line, turn):
-            self.asked.append(line)
-            return [] if "delmar" in line else super().search(line, turn)
-    rec, _ = offline_rip
-    inbox = tmp_path / "inbox"
-    inbox.mkdir()
-    shutil.copy(rec, inbox / RECORDING)
-    ferric, brainz = Searched(), Brainz()
-    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
-                     services=lambda opts: offline(catalogs=[ferric, brainz]), fake_input={"file": None})
-    for url in serve(app):
-        yield url, ferric, brainz
-
-
 def test_pressings_that_look_alike_are_told_apart_or_are_one_row_in_the_browser(server, page):
     """A catalog can list an album's pressings with the same label, catalogue number, year and country: each row
     leaves out the format words every pressing of the album shares (Album) and those of nearly every LP (33 ⅓ RPM,

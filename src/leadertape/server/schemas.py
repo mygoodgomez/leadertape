@@ -159,6 +159,7 @@ class PlanEdit(BaseModel):
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
     trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
     make: dict[int, bool] = {}                  # track index → whether it gets a file, or is left out
+    which: dict[int, int | None] = {}           # track index → which of its release's tracks it is, or null: none of them
     split: SplitEdit | None = None              # a track to split in two
     join: int | None = None                     # the index of a track to join with the next, so the two are one file
     separate: str | None = None                 # the id of a track joined to another, to be one of its own again
@@ -298,7 +299,8 @@ class TracklistEdit(BaseModel):
 
 
 class RipTracklist(Out):
-    text: str | None                 # the tracklist or link the rip was given, as text
+    text: str | None                 # as it was given; null: none, or a rip from before it was kept
+    waiting: str | None              # once its tracks were ID'd: what was picked since to ID them again with
 
 
 class InputDevice(Out):
@@ -586,6 +588,15 @@ class ReleaseLength(Out):
     found: "Pressing"
 
 
+class IdAgain(Out):
+    """How ID tracks went, run again on a rip whose tracks were ID'd: `done` until the next change or make, while the rip
+    can be put back as it was before; `failed` or `stopped`, and the rip is as it was before."""
+    state: Literal["running", "done", "failed", "stopped"]
+    why: str                         # for one that failed
+    kept_edges: bool                 # it kept starts and ends set by hand...
+    kept_left_out: bool              # ...and tracks left out
+
+
 class FitCheck(Out):
     """The release picked (a link on its own), checked against the recording."""
     link: str
@@ -671,7 +682,9 @@ class Job(Out):
     missing: bool                    # its recording isn't where it was (moved, renamed, deleted, a disk unplugged)
     not_allowed: str | None          # Leadertape isn't allowed to read its recording there: the sentence that says so
     fit: FitCheck | None             # the release picked, checked against the recording: on a recorded rip, at the pick;
-                                     # after a take, before ID tracks starts
+                                     # after a take, before ID tracks starts; on a rip whose tracks were ID'd, once
+                                     # another is picked
+    again: IdAgain | None            # ID tracks run again on it, with that
     version: int
 
 
@@ -825,7 +838,8 @@ class PlanTrack(Out):
     checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
     make: bool                       # whether it gets a file: false, it's left out
     split_off: bool                  # it was split off the one before it, by hand
-    extra: bool                      # and the release doesn't have it
+    extra: bool                      # the release doesn't have it: it was split off, or the person said so
+    release_track: int | None        # which of its release's `tracks` it is
     joined: list[JoinedTrack]        # the tracks joined to it, in order: its file has them too
     can_join: bool                   # whether it can be joined with the next
     gap: float | None                # for one longer than the release says: the quiet spot (s) it could end at instead
@@ -849,8 +863,8 @@ class PlanCheck(Out):
     fix: Fix | None                  # the fault it's about, when that can be fixed in the files: for PlanEdit.fix
 
 
-class MissingTrack(Out):
-    """A track on a release that isn't on the recording."""
+class ReleaseTrack(Out):
+    """A track as its release lists it."""
     position: str                    # as the release numbers it ("A2"), or ""
     number: int                      # its number on the release, or 0
     title: str
@@ -871,7 +885,8 @@ class PlanRelease(Out):
     source_url: str | None
     total: int
     catno: str | None                # its catalogue number, if known
-    missing: list[MissingTrack]      # its tracks that aren't on the recording, in its order
+    tracks: list[ReleaseTrack]       # all of its tracks, in its order
+    missing: list[ReleaseTrack]      # those that aren't on the recording
     genre_ideas: list[str]           # with no genre: up to three to offer, from its style tags
 
 

@@ -153,8 +153,9 @@ def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
     assert status["result"]["job"] == rip and status["result"]["problem"] is None
     job = rip_after_find_tracks(server, rip)
     assert job["status"] == "review", job["error"]
+    # Given again once they're ID'd, it waits for ID tracks to be run again (test_server_review.py).
     r = server.put(f"/api/jobs/{rip}/tracklist", json={"text": TRACKLIST})
-    assert r.status_code == 400 and "change them in the review" in r.json()["detail"]
+    assert r.json()["status"] == "review" and server.get(f"/api/jobs/{rip}/tracklist").json()["waiting"].strip() == TRACKLIST.strip()
     r = server.post(f"/api/jobs/{rip}/again")                 # the take is the rip's for good: delete it instead
     assert r.status_code == 400 and "delete the rip" in r.json()["detail"]
 

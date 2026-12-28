@@ -215,6 +215,14 @@ export interface FoundTrack {
   end: number;
 }
 
+/** How ID tracks went, run again on a rip whose tracks were ID'd: `done` until the next change or make, while the rip can be put back as it was before; `failed` or `stopped`, and the rip is as it was before. */
+export interface IdAgain {
+  state: "running" | "done" | "failed" | "stopped";
+  why: string;
+  kept_edges: boolean;
+  kept_left_out: boolean;
+}
+
 export interface InputDevice {
   name: string;
   hostapi: string;
@@ -264,6 +272,7 @@ export interface Job {
   missing: boolean;
   not_allowed: string | null;
   fit: FitCheck | null;
+  again: IdAgain | null;
   version: number;
 }
 
@@ -337,14 +346,6 @@ export interface Make {
 export interface MarkEdit {
   at: number;
   search: number[];
-}
-
-/** A track on a release that isn't on the recording. */
-export interface MissingTrack {
-  position: string;
-  number: number;
-  title: string;
-  length: number | null;
 }
 
 /** Where a made-up track's first file would go (its whole path), or what's wrong with the settings. */
@@ -469,6 +470,7 @@ export interface PlanEdit {
   tags?: Record<string, Record<string, string>>;
   trims?: Record<string, TrimEdit>;
   make?: Record<string, boolean>;
+  which?: Record<string, number | null>;
   split?: SplitEdit | null;
   join?: number | null;
   separate?: string | null;
@@ -514,7 +516,8 @@ export interface PlanRelease {
   source_url: string | null;
   total: number;
   catno: string | null;
-  missing: MissingTrack[];
+  tracks: ReleaseTrack[];
+  missing: ReleaseTrack[];
   genre_ideas: string[];
 }
 
@@ -565,6 +568,7 @@ export interface PlanTrack {
   make: boolean;
   split_off: boolean;
   extra: boolean;
+  release_track: number | null;
   joined: JoinedTrack[];
   can_join: boolean;
   gap: number | null;
@@ -762,6 +766,14 @@ export interface ReleaseRead {
   read: string;
 }
 
+/** A track as its release lists it. */
+export interface ReleaseTrack {
+  position: string;
+  number: number;
+  title: string;
+  length: number | null;
+}
+
 /** The report from the last time the files were made, as the Markdown file says it (see leadertape.rip.reporting). */
 export interface Report {
   name: string;
@@ -846,6 +858,7 @@ export interface RipSummary {
 
 export interface RipTracklist {
   text: string | null;
+  waiting: string | null;
 }
 
 export interface Saved {

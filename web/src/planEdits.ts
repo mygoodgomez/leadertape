@@ -56,6 +56,9 @@ export function usePlanEdits(jobId: string, onPlan: (p: Plan) => void) {
   const saveCover = useCallback((release: string, cover: string | null, before: string | null) =>
     edit({ covers: { [release]: cover } }, { covers: { [release]: before } }), [edit]);
 
-  return { edit, undo, saveTags, saveCover, saving, error, setError, canUndo: history.current.length > 0 };
+  /** Forget what could be undone: the plan is another now (its tracks were ID'd again, or that was reverted). */
+  const forget = useCallback(() => { history.current = []; }, []);
+
+  return { edit, undo, forget, saveTags, saveCover, saving, error, setError, canUndo: history.current.length > 0 };
 }
 export type PlanEditor = ReturnType<typeof usePlanEdits>;

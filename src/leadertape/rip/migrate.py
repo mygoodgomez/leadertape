@@ -167,8 +167,9 @@ def _plan_10(d: dict) -> dict:
     lengths beside it. A recording has its samples' checksum (`samples`): not known, for one from before. The faults of
     the setup that can be fixed in the files are kept with what was measured of them (`faults`), and which are fixed
     (`fixes`): none, for a rip from before, until its tracks are ID'd again. What's decided has each track the person
-    split off another (`cuts`) and which are joined to the one before them (`joined`), and what's derived, the list the
-    files are made from, in order, each track with those joined to it (`order`): the tracks as found, before."""
+    split off another (`cuts`), which are joined to the one before them (`joined`), and which of the release's a track is
+    where they said it's another than ID tracks had it as (`which`); and what's derived, the list the files are made from,
+    in order, each track with those joined to it (`order`): the tracks as found, before."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
     for t in d["measured"]["tracks"]:
@@ -184,7 +185,7 @@ def _plan_10(d: dict) -> dict:
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
                 "faults": []}
     return {**d, "measured": measured, "decided": {
-        **decided, "make": {}, "cuts": [], "joined": [], "options": {**decided["options"], "fixes": []}},
+        **decided, "make": {}, "cuts": [], "joined": [], "which": {}, "options": {**decided["options"], "fixes": []}},
         "derived": {**derived, "cut_off": cut_off, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
 
 
@@ -336,8 +337,9 @@ def _job_8(d: dict) -> dict:
 
 def _job_9(d: dict) -> dict:
     """9: each recording has its samples' checksum (`samples`), not known for one from before, and a `note`, if there's
-    something to say of the file it's kept as."""
-    return {**d, "recordings": [{**r, "samples": None, "note": None} for r in d["recordings"]]}
+    something to say of the file it's kept as. A rip whose tracks were ID'd again says how that went, and how it was
+    before (`again`): none were."""
+    return {**d, "again": None, "recordings": [{**r, "samples": None, "note": None} for r in d["recordings"]]}
 
 
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).

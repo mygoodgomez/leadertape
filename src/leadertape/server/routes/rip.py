@@ -49,19 +49,27 @@ def add(app: FastAPI, shared: Shared) -> None:
     def get_tracklist(job_id: str) -> schemas.RipTracklist:
         job = job_or_404(job_id)
         path = jobs.source(job, job.tracklist) if job.tracklist else None
-        return {"text": path.read_text() if path and path.is_file() else None}
+        return {"text": path.read_text() if path and path.is_file() else None, "waiting": jobs.waiting(job_id)}
 
     @app.put("/api/jobs/{job_id}/tracklist")
     def set_tracklist(job_id: str, body: schemas.TracklistEdit) -> schemas.Job:
-        """Before Find tracks (while recording, too): the tracklist or link it starts with."""
+        """The tracklist or link ID tracks starts with (while recording, too). Once the tracks have been ID'd: what they'd
+        be ID'd with again, which changes nothing until then; null takes that back."""
         job_or_404(job_id)
         return out(jobs.set_tracklist(job_id, body.text))
 
     @app.post("/api/jobs/{job_id}/find")
     def find_tracks(job_id: str) -> schemas.Job:
-        """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them."""
+        """Start Find tracks on a rip that was waiting for its tracklist, or that didn't finish finding them; or again, on one
+        whose tracks have been ID'd, with the release info picked since."""
         job_or_404(job_id)
         return out(jobs.find(job_id))
+
+    @app.post("/api/jobs/{job_id}/find/revert")
+    def revert_ids(job_id: str) -> schemas.Job:
+        """“Revert ID changes”: the rip as it was before its tracks were ID'd again, until the next change or make."""
+        job_or_404(job_id)
+        return out(jobs.revert_ids(job_id))
 
     @app.post("/api/jobs/{job_id}/fit/keep")
     def keep_fit(job_id: str) -> schemas.Job:
@@ -181,8 +189,8 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     @app.patch("/api/jobs/{job_id}/plan")
     def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
-        """Split a track in two, join it with the next, set where tracks start and end, correct tags, or tick off things
-        to check. Returns the updated plan."""
+        """Split a track in two, join it with the next, say which of the release's it is, set where tracks start and end,
+        correct tags, or tick off things to check. Returns the updated plan."""
         job_or_404(job_id)
 
         def change(plan: Plan) -> None:
@@ -196,6 +204,8 @@ def add(app: FastAPI, shared: Shared) -> None:
                 plan.separate(body.separate)
             for index, t in sorted(body.splits.items()):
                 plan.move_split(int(index), t)
+            for index, n in body.which.items():
+                plan.set_which(int(index), n)
             for index, tags in body.tags.items():
                 plan.set_tags(int(index), **tags)
             for index, trim in body.trims.items():

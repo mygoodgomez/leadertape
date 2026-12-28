@@ -586,7 +586,10 @@ number), the copyright, then "Rip vinyl into tagged tracks." and "Acknowledgemen
 ## What a rip is saved as
 
 A rip's folder has its `job.json` (where it's got to, and what was asked for), and, once its tracks are ID'd, its
-`plan.json`; with its files made, `plan-made.json` is the plan they were made from. (`server/jobs.py`, `rip/plan.py`)
+`plan.json`; with its files made, `plan-made.json` is the plan they were made from. Its release info is
+`tracklist/tracklist.txt`; another picked in the review waits beside it (`next.txt`) until ID tracks. Once that has run
+again, `plan-before.json` and `tracklist/before.txt` are what Revert ID changes puts back, until the rip is next changed or
+made. (`server/jobs.py`, `rip/plan.py`)
 
 - **A list of recordings**, in both, though every rip is of one for now: each with its path, checksum, length, sample
   rate and where it starts in the rip's one timeline. A track says which it's a stretch of. The cache goes by the

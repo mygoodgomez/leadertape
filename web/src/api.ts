@@ -16,7 +16,7 @@ export type {
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Fix, Format, NameExampleResult, OutputSettings, PlanCheck,
   JoinedTrack, PlanMark, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
-  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, FoundTrack, Lookup, Pressing, ReleaseLength, SearchAnswer,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, FoundTrack, IdAgain, Lookup, Pressing, ReleaseLength, ReleaseTrack, SearchAnswer,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;
@@ -174,12 +174,15 @@ export const api = {
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
   /** Again, after it failed or was stopped. A make is refused as `render` is, but not for files it wrote itself. */
   retry: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/retry`, { replace }),
-  /** The tracklist (or link) a rip was given, as text; and, before Find tracks, changing it. */
+  /** The tracklist (or link) a rip was given, as text; and changing it, or once its tracks are ID'd, what they're to be
+   * ID'd with again (null: they aren't). */
   tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),
   setTracklist: (id: string, text: string | null) => call<Job>("PUT", `/api/jobs/${id}/tracklist`, { text }),
   /** Find tracks, on a rip whose take is in. */
   find: (id: string) => call<Job>("POST", `/api/jobs/${id}/find`),
   /** The take goes to the Trash; the rip waits for another. */
+  /** Revert ID changes: the rip as it was before its tracks were ID'd again. */
+  revertIds: (id: string) => call<Job>("POST", `/api/jobs/${id}/find/revert`),
   startAgain: (id: string) => call<Job>("POST", `/api/jobs/${id}/again`),
   remove: (id: string) => call<Deleted>("DELETE", `/api/jobs/${id}`),
   /** Show a made file in the Finder, selected: the one named, or the first. Only from the Mac Leadertape runs on. */

@@ -440,7 +440,7 @@ def test_a_release_with_no_lengths_has_nothing_to_check(job, tmp_path):
     assert not plan.report.uncertain
     assert any(n.startswith("All 2 tracks of ") and n.endswith(
         " – TEST Comp were kept. If only some of the tracks were recorded, add a Tracks: line to the release "
-        "info (such as Tracks: A1, B2) and rip again.") for n in plan.notes())
+        "info (such as Tracks: A1, B2) and ID the tracks again.") for n in plan.notes())
 
 
 def test_a_typed_list_is_what_was_recorded(job, tmp_path):

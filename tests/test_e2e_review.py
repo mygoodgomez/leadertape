@@ -7,7 +7,7 @@ import shutil
 import pytest
 
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
-                 pick, shoot, until)
+                 pick, shoot, until, until_true)
 
 
 def canvas_inks(page):
@@ -804,3 +804,193 @@ def test_a_track_too_long_is_split_at_its_gap_in_the_browser(server, page):
     assert first["ends_at"] == pytest.approx(36.2, abs=0.1) and not first["checks"]
     assert second["starts_at"] == pytest.approx(38.8, abs=0.1) and not second["start_set"]
     expect(page.get_by_role("button", name=re.compile("^Track 1: First$"))).to_be_visible()
+
+
+# --- another release, and the tracks ID'd again ---------------------------------------------------------------------
+
+def rip_ready(page, server, text, **edit) -> str:
+    """The page open on a rip in review whose release info was `text`, changed by `edit`. Returns the rip's id."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    headers = {"x-leadertape-token": token}
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": text})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    if edit:
+        r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers, data=edit)
+        assert r.ok, r.text()
+    page.goto(f"{server}#/rip/{job}")
+    expect(in_review(page)).to_be_visible()
+    return job
+
+
+def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_server, page):
+    """"Change release…" searches for the release there is; one that fits is picked, and the row under it says what ID
+    tracks will keep. Then a notice says what it kept, and its Revert ID changes is the one way back until the next
+    change."""
+    from playwright.sync_api import expect
+    from test_search import EP, REMIXES
+    server, ferric, _ = search_server
+    ferric.lengths[REMIXES] = [34, 21]                          # (so it fits the recording)
+    job = rip_ready(page, server, EP, trims={0: {"start": 1.5, "end": 34.5}}, make={1: False})
+    plan = lambda: page.request.get(f"{server}api/jobs/{job}/plan").json()
+    before = plan()
+    main = page.get_by_role("main")
+    heading = page.locator("#release-0")
+    find = page.get_by_role("button", name="ID tracks", exact=True)
+    make = page.get_by_role("button", name=re.compile("^Make 1 MP3"))
+    solid = make.evaluate("(b) => getComputedStyle(b).backgroundColor")
+    page.get_by_role("button", name="Track A1: Track 1").click()
+    revert = page.locator("#track-0").get_by_role("button", name="Revert", exact=True)
+    expect(revert).to_be_visible()
+
+    heading.get_by_role("button", name="Change release…").click()
+    box = page.get_by_label("Release info", exact=True)
+    expect(box).to_have_value("Halden Ross Night Shift EP")
+    expect(box).to_be_focused()
+    nothing = page.get_by_text("Pick the release, paste its link or type its tracks. Nothing changes until “ID tracks”.")
+    expect(nothing).to_be_visible()
+    expect(find).to_be_disabled()
+    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") != solid      # (ID tracks is the solid one)
+    expect(page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")).to_have_count(3)
+    shoot(page, "review-change-search")
+    box.fill("halden ross night shift")                         # (the remixes too)
+    remixes = page.get_by_role("region", name="Night Shift (Remixes) // Halden Ross").get_by_role("listitem")
+    expect(remixes).to_have_count(1, timeout=10_000)
+    # One that doesn't fit says so, and holds ID tracks.
+    page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem").nth(1).get_by_role("button").click()
+    expect(page.get_by_text("This doesn't fit your recording", exact=True)).to_be_visible(timeout=20_000)
+    expect(page.get_by_text("Pick one that fits, or keep this one.", exact=True)).to_be_visible()
+    expect(find).to_be_disabled()
+    page.get_by_role("button", name="Back to the results").click()
+    remixes.get_by_role("button").click()
+    expect(page.get_by_text("This fits your recording", exact=True)).to_be_visible(timeout=20_000)
+    expect(heading).to_contain_text("ID tracks will work the tracks out for this pressing. "
+                                    "It will keep the start/end points you set and the tracks you left out.")
+    shoot(page, "review-change-picked")
+    assert plan() == before
+
+    find.click()
+    expect(main.get_by_text("Tracks ID'd again.", exact=True)).to_be_visible(timeout=60_000)
+    expect(main.get_by_text("It kept the start/end points you set and the tracks you left out.", exact=True)).to_be_visible()
+    expect(heading).to_contain_text("Halden Ross – Night Shift (Remixes)")
+    expect(make).to_be_visible()                                # (the second's still left out)
+    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") == solid
+    expect(find).to_have_count(0)
+    now = plan()["tracks"]
+    assert (now[0]["starts_at"], now[0]["ends_at"], now[1]["make"]) == (1.5, 34.5, False)
+    page.get_by_role("button", name="Track A1: Track 1").click()
+    expect(page.get_by_label("Start", exact=True)).to_be_visible()
+    expect(revert).to_have_count(0)                             # (one way back at a time)
+    shoot(page, "review-idd-again")
+    back = page.get_by_role("button", name="Revert ID changes")
+    back.click()
+    expect(heading).to_contain_text("Halden Ross – Night Shift EP")
+    expect(back).to_have_count(0)
+    assert plan() == before
+    page.keyboard.press("Meta+z")                               # (nothing from before the run is left to undo)
+    page.wait_for_timeout(300)
+    assert plan() == before
+
+    # Again; and a change puts the notice away, with the track's own Revert back.
+    heading.get_by_role("button", name="Change release…").click()
+    box.fill(REMIXES)
+    expect(find).to_be_enabled(timeout=20_000)
+    find.click()
+    expect(back).to_be_visible(timeout=60_000)
+    page.get_by_role("checkbox", name="Make “Track 2”").click()
+    expect(back).to_have_count(0)
+    page.get_by_role("button", name="Track A1: Track 1").click()
+    expect(revert).to_be_visible()
+
+
+def test_changing_the_release_is_cancelled_stopped_or_fails_in_the_browser(server, page):
+    """Each leaves the release and its tracks as they were. Tracks typed out open as they were typed; one that failed says
+    why, and can be tried again."""
+    from playwright.sync_api import expect
+    typed = "Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:35\nA2  Second  0:20"
+    job = rip_ready(page, server, typed)
+    plan = lambda: page.request.get(f"{server}api/jobs/{job}/plan").json()
+    waiting = lambda: page.request.get(f"{server}api/jobs/{job}/tracklist").json()["waiting"]
+    before, jobs = plan(), live_jobs(server)
+    change, cancel = page.get_by_role("button", name="Change release…"), page.locator("#release-0").get_by_role("button", name="Cancel")
+    box, find = page.get_by_label("Release info", exact=True), page.get_by_role("button", name="ID tracks", exact=True)
+    change.click()
+    expect(box).to_have_value(typed)
+    with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
+        box.fill(typed.replace("Second", "Other"))
+    expect(page.locator("#release-0")).to_contain_text("ID tracks will work the tracks out for this release info.")
+    expect(find).to_be_enabled()
+    cancel.click()
+    expect(box).to_have_count(0)
+    until_true(lambda: waiting() is None)
+    change.click()
+    expect(box).to_have_value(typed)
+
+    # Stopped, while it waits its turn.
+    box.fill(typed.replace("Second", "Other"))
+    expect(find).to_be_enabled()
+    jobs.hold = lambda: True
+    find.click()
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.get_by_text("Stopped. The release and its tracks are as they were.")).to_be_visible()
+    expect(in_review(page)).to_be_visible()
+    assert plan() == before
+    page.locator("[data-notice=plain]").get_by_role("button", name="Dismiss").click()
+    expect(page.get_by_text("Stopped. The release and its tracks are as they were.")).to_have_count(0)
+    jobs.hold = lambda: False
+
+    # A release that can't be read.
+    change.click()
+    box.fill("https://musicbrainz.org/release/00000000-0000-4000-8000-000000000001")
+    expect(find).to_be_enabled(timeout=20_000)
+    find.click()
+    failed = page.locator("[data-notice=failed]")
+    expect(failed).to_contain_text("The tracks couldn't be ID'd again, so they're as they were.", timeout=60_000)
+    expect(failed).to_contain_text("musicbrainz.org/release/00000000")
+    expect(page.get_by_role("button", name="Track 2: Second")).to_be_visible()
+    shoot(page, "review-not-idd-again")
+    with page.expect_response(lambda r: r.url.endswith("/find") and r.request.method == "POST"):
+        failed.get_by_role("button", name="Try again").click()
+    until(page, server, job, "review", timeout=60)
+    expect(failed).to_be_visible()
+    failed.get_by_role("button", name="Dismiss").click()
+    expect(failed).to_have_count(0)
+    assert plan() == before and waiting() is None
+
+
+def test_which_of_the_releases_tracks_a_track_is_in_the_browser(server, page):
+    """The arrow at the end of its Title: the release's tracks, with a tick on the one it is, and none of them. Its start and
+    end stay; ⌘Z puts a typed title back."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server, tags={1: {"title": "Typed"}})
+    plan = lambda: page.request.get(plan_url).json()
+    before = plan()["tracks"][1]
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    page.get_by_role("button", name=re.compile("^Track 2: Typed")).click()
+    title, arrow = page.get_by_label("Title", exact=True), page.get_by_role("button", name="Which of the release's tracks it is")
+    arrow.click()
+    items = page.get_by_role("menu", name="Which of the release's tracks it is").get_by_role("menuitemradio")
+    expect(items).to_have_text(["First", "Longer One", "Second", "Not on the release"])
+    expect(items.nth(2)).to_have_attribute("aria-checked", "true")
+    expect(items.nth(2)).to_be_focused()
+    if folder := os.environ.get("LEADERTAPE_SHOTS"):
+        page.screenshot(path=f"{folder}/review-title-menu.png")
+    with page.expect_response(is_edit, timeout=10_000):
+        items.nth(1).click()
+    expect(title).to_have_value("Longer One")
+    expect(page.get_by_role("button", name=re.compile("^Track 2: Longer One. To check: "))).to_be_visible()
+    now = plan()["tracks"][1]
+    assert (now["starts_at"], now["ends_at"]) == (before["starts_at"], before["ends_at"])
+    expect(page.locator('[data-tip^="Not on the recording"]')).to_contain_text("Second")
+    arrow.click()
+    with page.expect_response(is_edit, timeout=10_000):
+        items.nth(3).click()
+    expect(page.locator("#track-1").get_by_text("not on the release", exact=True)).to_be_visible()
+    shoot(page, "review-which-track")
+    for _ in range(2):
+        with page.expect_response(is_edit, timeout=10_000):
+            page.keyboard.press("Meta+z")
+    expect(title).to_have_value("Typed")
+    assert plan()["tracks"][1] == before

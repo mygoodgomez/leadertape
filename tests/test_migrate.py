@@ -248,8 +248,10 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
             assert t.pop("make") and t.pop("gap", None) is None
             assert t.pop("id") and t.pop("called") == str(t["position"] or t["number"] or t["index"] + 1)
             assert not t.pop("split_off") and not t.pop("extra") and t.pop("joined") == [] and t.pop("can_join") in (True, False)
+            which, of = t.pop("release_track"), next(r for r in page["releases"] if r["id"] == t["release"])
+            assert which is None or "tracks" not in of or of["tracks"][which]["number"] == t["number"]
         for r in page["releases"]:
-            r.pop("genre_ideas")
+            r.pop("genre_ideas"), r.pop("tracks")
         del page["settings"]["levels"]
         assert page["settings"].pop("fixes") == []
         assert page.pop("kept") == []                  # (no make of it was stopped)
@@ -333,7 +335,7 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
          "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
-    assert new["decided"] == {**was["decided"], "make": {}, "cuts": [], "joined": [],
+    assert new["decided"] == {**was["decided"], "make": {}, "cuts": [], "joined": [], "which": {},
                               "options": {**was["decided"]["options"], "fixes": []}}
     assert new["derived"].pop("order") == [[first], [second]]                  # (none split, and none joined)
     assert [c.pop("text") for c in new["derived"]["cut_off"]] == [
@@ -443,10 +445,11 @@ def test_version_8_of_a_rip_is_of_a_list_of_recordings():
 
 
 def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
-    """Not known for a rip from before it was kept, with nothing to say of its file; all else is as it was."""
+    """Not known for a rip from before it was kept, with nothing to say of its file, and its tracks weren't ID'd again; all
+    else is as it was."""
     d = fixture("job-v8.json")
     new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
-    assert new == {**d, "version": 9, "recordings": [{**d["recordings"][0], "samples": None, "note": None}]}
+    assert new == {**d, "version": 9, "again": None, "recordings": [{**d["recordings"][0], "samples": None, "note": None}]}
     job = Job.from_dict(d)
     assert (job.recordings[0].samples, job.recording_note) == (None, None)
     waiting = migrate.upgrade({**d, "recordings": []}, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
@@ -584,8 +587,8 @@ def test_a_rip_of_every_version_opens(tmp_path):
             r = c.get(f"/api/jobs/{rip}/plan")
             assert r.status_code == (200 if plan else 404), (rip, r.text)
             if plan:
-                # (Those of versions 9 and 10 are reviewed: in 10's, the first is split in two, and the second joined to
-                # what was split off it.)
+                # (Those of versions 9 and 10 are reviewed: in 10's, the first is split in two, and the second, which the
+                # release doesn't have after all, joined to what was split off it.)
                 titles = {"plan-v9.json": ["First (Edit)", "Second"], "plan-v10.json": ["First (Edit)", "1b"]}
                 assert [t["title"] for t in r.json()["tracks"]] == titles.get(plan, ["First", "Second"])
 
