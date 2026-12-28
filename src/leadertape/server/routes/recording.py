@@ -58,7 +58,7 @@ def add(app: FastAPI, shared: Shared) -> None:
     @app.post("/api/record")
     def record(body: schemas.RecordStart) -> schemas.RecordStatus:
         """Check the level (nothing is saved), or record a take into the Recordings folder: a new rip's, or
-        `job`'s, waiting for its take. Record remembers the input in Settings (a check doesn't: it only
+        `job`'s, waiting for its take or for its next side. Record remembers the input in Settings (a check doesn't: it only
         listens); auto-stop, left out, is as Settings says, and so is what a new rip makes."""
         if body.job:
             job_or_404(body.job)
@@ -89,6 +89,12 @@ def add(app: FastAPI, shared: Shared) -> None:
     def record_discard() -> schemas.RecordStatus:
         """Start again: the take goes to the Trash, and its rip waits for another."""
         return recorder.discard()
+
+    @app.post("/api/record/side-again")
+    def record_side_again(body: schemas.SideAgain) -> schemas.RecordStatus:
+        """Start side B again: the sides before the one that's playing are kept as the rip's recording, and the whole take goes
+        to the Trash. The rip waits for the side to be recorded again."""
+        return recorder.side_again(body.at)
 
     @app.post("/api/record/split")
     def record_split() -> schemas.RecordStatus:

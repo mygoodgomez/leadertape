@@ -176,7 +176,9 @@ def _plan_10(d: dict) -> dict:
     it was found, when it's kept there (`change`), and when the split that led to its start was set while recording (`split`):
     there were no such records, nor splits. When the recording was made is kept with its
     time (`recorded`), not known for one from before. The whole rip can be made as one file too (the output's `one_file`), and
-    has what a track has from that (`one_file`, in what's made): it wasn't."""
+    has what a track has from that (`one_file`, in what's made): it wasn't. A rip can be of several recordings: a mark says
+    which it's in (`recording`), and how each is cleaned is by itself (`cleaning`, in what's derived), where there was only
+    the one's (`stages`, `gap`, `noise`)."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
     for t in d["measured"]["tracks"]:
@@ -189,14 +191,18 @@ def _plan_10(d: dict) -> dict:
             abrupt = "stops abruptly, " if "it stops abruptly" in c["text"] else ""
             c = {**c, "text": f"{title[0]}: {abrupt}{abs(off)} s {'shorter' if off < 0 else 'longer'} than the release."}
         cut_off.append(c)
+    cleaning = {name: derived[name] for name in ("stages", "gap", "noise")}
+    first = d["measured"]["recordings"][0]["checksum"]
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
                 "faults": [], "recorded": None, "tracks": [{**t, "change": None, "split": None} for t in d["measured"]["tracks"]]}
     return {**d, "measured": measured, "decided": {
-        **decided, "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {}, 
+        **decided, "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {},
+        "marks": [{**m, "recording": first} for m in decided["marks"]],
         "options": {**decided["options"], "fixes": [], "output": {**decided["options"]["output"], "one_file": False}}},
         "made": d["made"] and {**d["made"], "one_file": None},
-        "derived": {**{k: v for k, v in derived.items() if k != "cut_off"}, "checks": cut_off,
-                    "segments": {i: {**seg, "runs_on": False} for i, seg in derived["segments"].items()}, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
+        "derived": {**{k: v for k, v in derived.items() if k not in ("cut_off", *cleaning)}, "checks": cut_off, "cleaning": [cleaning],
+                    "segments": {i: {**seg, "runs_on": False} for i, seg in derived["segments"].items()},
+                    "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
 
 
 # What a track had from the last make of its files, in version 8.
@@ -349,11 +355,15 @@ def _job_9(d: dict) -> dict:
     """9: each recording has its samples' checksum (`samples`), not known for one from before, a `note`, if there's
     something to say of the file it's kept as, each time the needle was dropped (`drops`), not known either, and each split
     set while it recorded (`splits`): none were. A rip whose tracks were ID'd again says how that went, and how it was
-    before (`again`): none were. Its output says whether the whole rip is made as one file too (`one_file`): no."""
-    recordings = [{**r, "samples": None, "note": None, "drops": None, "splits": []} for r in d["recordings"]]
+    before (`again`): none were. Its output says whether the whole rip is made as one file too (`one_file`): no. A rip can
+    have several recordings, so each says whether Leadertape wrote it (`ours`) and recorded it (`recorded_here`), where the
+    rip did of its one; and while another is recorded into it, how it was before that is kept (`before_take`): none was."""
+    of = {name: d.get(name, False) for name in ("ours", "recorded_here")}
+    recordings = [{**r, "samples": None, "note": None, "drops": None, "splits": [], **of} for r in d["recordings"]]
+    d = {k: v for k, v in d.items() if k not in of}
     if (settings := d.get("settings")) and "output" in settings:         # (one kept without them has those there are now)
         d = {**d, "settings": {**settings, "output": {**settings["output"], "one_file": False}}}
-    return {**d, "again": None, "recordings": recordings}
+    return {**d, "again": None, "before_take": None, "recordings": recordings}
 
 
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).

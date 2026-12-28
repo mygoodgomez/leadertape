@@ -10,7 +10,8 @@ import { ActionBar } from "./frame";
 import { KeyShown } from "./keys";
 import { DiskLeft, Meters, MonitorButton } from "./RecordParts";
 import { isSearch, useReleases } from "./ReleaseSearch";
-import { played, said, sideNow, sidesOf, type Said, type Sides } from "./sides";
+import { sidesBefore } from "./joined";
+import { played, playing, said, sidesOf, type Said, type Sides } from "./sides";
 import { splitsSaid } from "./splits";
 import { BYTES_PER_SAMPLE, useTake } from "./take";
 import { TakeWave } from "./TakeWave";
@@ -19,8 +20,11 @@ import { BRACKETED, Brackets, Button, Callout, cx, help, Icon, Label, Section, S
 
 /** The rip's take as it records: what means starting again, what's happening and the time, the meters, the side's
  * tracks, the last six minutes of waveform, its release info (“ID tracks” starts with it at “Stop”) and the recorder's
- * notes; in the action bar, “Stop”, and away from it, “Start again”. `tracklist`: the rip's release info, sent before “Stop”. */
-export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: ReturnType<typeof useRipTracklist> }) {
+ * notes; in the action bar, “Stop”, and away from it, “Start again”. `tracklist`: the rip's release info, sent before “Stop”.
+ * `onRecordNext`: this side is to be recorded again, into the rip that keeps the ones before it. */
+export function RecordingStage({ rip, tracklist, onRecordNext }: {
+  rip: Job; tracklist: ReturnType<typeof useRipTracklist>; onRecordNext?: () => void;
+}) {
   const { status, meters, recent, setStatus, resetClips } = useTake();
   const activity = useActivity();
   const told = useTakeSeconds(activity);
@@ -42,7 +46,13 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
     }
   }
   const stop = () => act("stop", async () => { await tracklist.flush(); return api.stopRecording(); });
-  const startAgain = () => act("discard", api.discardTake);
+  const again = (end: () => Promise<RecordStatus>, next: boolean) => act("discard", async () => {
+    const s = await end();
+    if (next) onRecordNext?.();
+    return s;
+  });
+  const startAgain = () => again(api.discardTake, rip.next_side);
+  const sideAgain = (at: number) => again(() => api.sideAgain(at), true);
   // (Not through `act`: one can follow another before it's answered, and nothing waits for it.)
   const split = async (send: () => Promise<RecordStatus>) => {
     try {
@@ -73,8 +83,10 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   const seconds = activity?.take?.job === rip.id && told !== null ? told : status.seconds;   // as the title bar says
   const channels = status.channels ?? 2;
   const bytes = status.seconds * (status.rate ?? 0) * Math.min(2, channels) * BYTES_PER_SAMPLE;
-  const says = said({ ...status, seconds }, sides);
-  const drops = sideNow(status.drops, typeof sides === "string" ? null : sides);
+  const before = sidesBefore(rip);
+  const says = said({ ...status, seconds }, sides, before);
+  const now = playing(status.drops, typeof sides === "string" ? null : sides, before);
+  const keeps = now.here > 0 || rip.next_side;            // (a side before this one, in this recording or the rip's others)
 
   return (
     <>
@@ -83,8 +95,9 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         <MonitorButton small status={status} setStatus={setStatus} microphone={status.microphone} />
       </>}>
         {error && <div className="p-4 pb-0"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
-        {recording && <Alerts status={status} side={drops.side === 0 ? says.name : null} busy={busy === "discard"}
-          onStartAgain={startAgain} onCarryOn={(ids) => dismiss(...ids)} />}
+        {recording && <Alerts status={status} side={says.name} tip={now.here > 0 ? SIDE_AGAIN_TIP : keeps ? NEXT_AGAIN_TIP : AGAIN_TIP}
+          busy={busy === "discard"} onStartAgain={now.here > 0 ? () => sideAgain(now.on[0].at) : startAgain}
+          onCarryOn={(ids) => dismiss(...ids)} />}
         <Happening said={says} seconds={seconds}
           saving={recording ? null : { words: status.status_line ?? "", line: phase === "saving" && bytes ? `${size(bytes)}, 24-bit` : "" }}>
           <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
@@ -115,7 +128,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
 
       {/* “Stop” is alone at the right, with what it'll do; what takes the recording away is at the other end. */}
       <ActionBar
-        left={<Button variant="away" disabled={!recording} busy={busy === "discard"} {...help(AGAIN_TIP)} onClick={startAgain}>Start again</Button>}
+        left={<Button variant="away" disabled={!recording} busy={busy === "discard"} {...help(rip.next_side ? NEXT_AGAIN_TIP : AGAIN_TIP)} onClick={startAgain}>Start again</Button>}
         right={<>
           <p className="min-w-0 truncate text-sm text-mute">
             {!given ? "At “Stop”, the rip asks for its release info."
@@ -234,13 +247,15 @@ function useSplitKey(on: boolean, set: () => void) {
 }
 
 const AGAIN_TIP = "The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again";
+const NEXT_AGAIN_TIP = "This recording goes to the Trash (Put Back in Finder brings it back); the rip keeps the one it had, and this side is recorded again";
+const SIDE_AGAIN_TIP = "The rip keeps what was recorded before this side, and this side is recorded again. The whole recording goes to the Trash (Put Back in Finder brings it back)";
 
 /** What means starting the side again, at the top of the Recording box, big enough to read from the turntable: what's
  * wrong, what to do about it, the button that does it, and Carry on, which puts it away. More than one at a time is a
- * list in the same warning. `side`: the side to start again, while the take has no other (it can't keep one side and
- * lose the next yet), "" when nothing says its letter; after that, the button says it's the whole recording that goes. */
-function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
-  status: RecordStatus; side: string | null; busy: boolean; onStartAgain: () => void; onCarryOn: (ids: string[]) => void;
+ * list in the same warning. `side`: the side to start again, "" when nothing says its letter; `tip`: what's kept and what
+ * goes. */
+function Alerts({ status, side, tip, busy, onStartAgain, onCarryOn }: {
+  status: RecordStatus; side: string; tip: string; busy: boolean; onStartAgain: () => void; onCarryOn: (ids: string[]) => void;
 }) {
   const restart = status.messages.filter((m) => m.level === "restart");
   if (!restart.length) return null;
@@ -253,9 +268,8 @@ function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
           {restart.map((m) => <li key={m.id} {...help(m.text, true)}><strong className="block">{m.title}</strong>{m.fix}</li>)}
         </ul>
         <div className="flex shrink-0 items-center gap-2">
-          <Button variant="sure" busy={busy} onClick={onStartAgain}
-            {...help(side !== null ? AGAIN_TIP : "The whole recording goes to the Trash, the sides before this one too (Put Back in Finder brings it back); the rip stays, to record again")}>
-            {side ? `Start side ${side} again` : side === "" ? "Start the side again" : "Start again"}
+          <Button variant="sure" busy={busy} onClick={onStartAgain} {...help(tip)}>
+            {side ? `Start side ${side} again` : "Start the side again"}
           </Button>
           <Button variant="quiet" onClick={() => onCarryOn(restart.map((m) => m.id))}>Carry on</Button>
         </div>

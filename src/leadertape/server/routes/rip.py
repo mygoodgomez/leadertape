@@ -84,10 +84,16 @@ def add(app: FastAPI, shared: Shared) -> None:
         job_or_404(job_id)
         return out(jobs.start_again(job_id))
 
+    @app.put("/api/jobs/{job_id}/recordings")
+    def arrange_recordings(job_id: str, body: schemas.RecordingsOrder) -> schemas.Job:
+        """The rip's recordings in another order, or fewer of them (at least one): the files stay where they are."""
+        job_or_404(job_id)
+        return out(jobs.arrange_recordings(job_id, body.recordings))
+
     @app.post("/api/jobs/{job_id}/locate")
     def locate(job_id: str, body: schemas.LocalRecording) -> schemas.Job:
-        """The rip's recording, found where it was moved ("Locate…", in the Mac app): taken if it's the same
-        recording, by its checksum."""
+        """One of the rip's recordings, found where it was moved ("Locate…", in the Mac app): taken if it's the same
+        recording as one that's missing, by its checksum."""
         native_only()
         job_or_404(job_id)
         return out(jobs.locate(job_id, Path(body.path).expanduser()))

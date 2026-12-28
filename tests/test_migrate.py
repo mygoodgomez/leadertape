@@ -256,6 +256,8 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
         del page["settings"]["levels"]
         assert page["settings"].pop("fixes") == []
         assert page.pop("kept") == []                  # (no make of it was stopped)
+        (recording,) = page.pop("recordings")          # (it was of one, which is where it was on the one timeline)
+        assert (recording["name"], recording["at"], recording["length"]) == (page["recording"], 0.0, page["duration"])
         assert page.pop("one_file") is None and page["settings"]["output"].pop("one_file") is False
         assert not page["arrangement"]["cuts"] and not page.pop("arrangement")["joined"]
         for k in ("wow", "speed"):
@@ -337,6 +339,9 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
          "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
+    [recording] = was["measured"]["recordings"]
+    for m in was["decided"]["marks"]:
+        m["recording"] = recording["checksum"]                                 # (a rip can have several: it was the one's)
     assert new["decided"] == {**was["decided"], "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {},
                               "options": {**was["decided"]["options"], "fixes": [],
                                           "output": {**was["decided"]["options"]["output"], "one_file": False}}}
@@ -346,6 +351,7 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     for c in was["derived"]["cut_off"]:
         del c["text"]
     was["derived"]["checks"] = was["derived"].pop("cut_off")                   # (there's another kind that's derived)
+    was["derived"]["cleaning"] = [{k: was["derived"].pop(k) for k in ("stages", "gap", "noise")}]     # (each recording's)
     for seg in was["derived"]["segments"].values():
         seg["runs_on"] = False                                                 # (whether the music does isn't known)
     was["measured"]["recordings"][0]["samples"] = None
@@ -455,12 +461,14 @@ def test_version_8_of_a_rip_is_of_a_list_of_recordings():
 
 def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
     """Not known for a rip from before it was kept, nor what the recorder heard of the needle; with nothing to say of its
-    file, no splits set while it recorded, and its tracks weren't ID'd again; all else is as it was."""
-    d = fixture("job-v8.json")
+    file, no splits set while it recorded, and its tracks weren't ID'd again; no next side of it was being recorded, and
+    whether Leadertape wrote its recording is the recording's; all else is as it was."""
+    d = {**fixture("job-v8.json"), "ours": True}
     new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
-    assert new == {**d, "version": 9, "again": None, "settings": {
-        **d["settings"], "output": {**d["settings"]["output"], "one_file": False}}, "recordings": [{**d["recordings"][0], "samples": None, "note": None,
-                                                                   "drops": None, "splits": []}]}
+    was = {k: v for k, v in d.items() if k not in ("ours", "recorded_here")}
+    assert new == {**was, "version": 9, "again": None, "before_take": None, "settings": {
+        **d["settings"], "output": {**d["settings"]["output"], "one_file": False}}, "recordings": [{
+            **d["recordings"][0], "samples": None, "note": None, "drops": None, "splits": [], "ours": True, "recorded_here": False}]}
     job = Job.from_dict(d)
     assert (job.recordings[0].samples, job.recording_note) == (None, None)
     waiting = migrate.upgrade({**d, "recordings": []}, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
@@ -468,14 +476,15 @@ def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
 
 
 def test_the_page_is_told_of_a_rip_what_it_was(tmp_path):
-    """The API's rip has its recording, checksum, length and screenshot as version 7 kept them, and no list."""
+    """The API's rip has its recording, checksum, length and screenshot as version 7 kept them, and that one in its list."""
     d = fixture("job-v7.json")
     put_rip(tmp_path / "home", "OLD-1", d)
     with server(tmp_path) as c:
         page = c.get("/api/jobs/OLD-1").json()
     assert {k: page[k] for k in d if k not in ("id", "version", "settings")} == {
         k: v for k, v in d.items() if k not in ("id", "version", "settings")}
-    assert "recordings" not in page and "unread" not in page
+    assert [r["path"] for r in page["recordings"]] == [d["recording"]] and "unread" not in page
+    assert not page["recordings_changed"] and not page["next_side"]
 
 
 # --- each direction, for rips and for settings ------------------------------------------------------------------
@@ -543,11 +552,13 @@ SAID = "This rip was saved by a newer version of Leadertape. Update Leadertape t
 
 
 def of(job: dict) -> dict:
-    """`job` with the "recording" given for it, where its version keeps it: in its list of recordings, since 8."""
+    """`job` with the "recording" given for it, where its version keeps it: in its list of recordings, since 8 (and whether
+    it's `ours`, since 9)."""
     if not isinstance(job.get("version"), int) or job["version"] < 8 or "recording" not in job:
         return job
     return {**{k: v for k, v in job.items() if k != "recording"},
-            "recordings": [{**job["recordings"][0], "path": job["recording"]}]}
+            "recordings": [{**job["recordings"][0], "path": job["recording"],
+                            **({"ours": job.get("ours", False)} if job["version"] >= 9 else {})}]}
 
 
 def put_rip(home: Path, rip: str, job: dict, plan: dict | None = None, made: bool = False) -> Path:
@@ -1104,7 +1115,9 @@ def test_a_recording_a_rip_that_cant_be_read_may_use_stays_when_a_rip_of_it_is_d
     first, second = recording_in(tmp_path), recording_in(tmp_path).with_name("TEST side B.wav")
     second.write_bytes(b"TEST")
     home = tmp_path / "home"
-    for rip, recording in (("NOW-1", first), ("NOW-2", second)):
+    third = first.with_name("TEST side C.wav")
+    third.write_bytes(b"TEST")
+    for rip, recording in (("NOW-1", first), ("NOW-2", second), ("NOW-3", third)):
         put_rip(home, rip, {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "recording": str(recording), "ours": True})
     broken = home / "jobs" / "BROKEN-1"
     broken.mkdir()
@@ -1112,9 +1125,13 @@ def test_a_recording_a_rip_that_cant_be_read_may_use_stays_when_a_rip_of_it_is_d
     with server(tmp_path) as c:
         assert c.delete("/api/jobs/NOW-1").status_code == 200
         assert first.is_file() and trashed == [home / "jobs" / "NOW-1"]
-        (broken / "job.json").write_text(cut_short(job_text(first)))     # (it names the first: the second goes)
+        (broken / "job.json").write_text(cut_short(job_text(first)))     # (cut in its list: it could have another)
+        assert c.delete("/api/jobs/NOW-3").status_code == 200
+        assert third.is_file() and trashed[1:] == [home / "jobs" / "NOW-3"]
+        text = job_text(first)
+        (broken / "job.json").write_text(text[:text.index('"unread"')])  # (it names the first, and no other: the second goes)
         assert c.delete("/api/jobs/NOW-2").status_code == 200
-        assert first.is_file() and not second.exists() and trashed[1:] == [second, home / "jobs" / "NOW-2"]
+        assert first.is_file() and not second.exists() and trashed[2:] == [second, home / "jobs" / "NOW-2"]
 
 
 def test_a_plan_from_before_marked_clicks_has_none():

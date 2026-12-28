@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { keptWords, toChangeFrom, whyNotAgain, willDo, wouldKeep } from "./again";
+import { keptWords, toChangeFrom, whyNotAgain, willDo, willFit, wouldKeep } from "./again";
 import type { Plan, PlanTrack } from "./api";
 
 const track = (t: Partial<PlanTrack> = {}) => ({ start_set: false, end_set: false, split_off: false, split_after: null, make: true, ...t }) as PlanTrack;
@@ -42,6 +42,14 @@ describe("what's kept", () => {
     expect(willDo({ ...nothing, kept_edges: true }, "Lookup: none\nCount: 5")).toBe("will look for 5 tracks. It will keep the start/end points you set.");
     expect(willDo(nothing, "Lookup: none")).toBe("will work out how many tracks there are from the gaps.");
   });
+});
+
+test("what the run will do once the recordings have changed", () => {
+  const nothing = { kept_edges: false, kept_left_out: false };
+  expect(willFit({ ...nothing, kept_edges: true }, 2, "https://www.discogs.com/release/1"))
+    .toBe("will fit the release across the 2 recordings, in order. It will keep the start/end points you set.");
+  expect(willFit(nothing, 1, "Halden Ross – Night Shift EP\nA1  Track 1")).toBe("will fit the release to the recording.");
+  expect(willFit(nothing, 3, "Lookup: none\nCount: 5")).toBe("will look for the tracks on the 3 recordings, in order.");
 });
 
 test("why the tracks can't be ID'd again", () => {

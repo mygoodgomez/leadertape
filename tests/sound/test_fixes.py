@@ -112,7 +112,7 @@ def test_a_quieter_channel_upside_down_has_both_fixed(tmp_path, as_it_was):
     assert {f.kind for f in plan.faults} == {"polarity", "balance"}
     for kind in ("polarity", "balance"):
         plan.set_fix(kind, True)
-    assert [s.step for s in plan.fix_stages] == ["balance", "polarity"]
+    assert [s.step for s in plan.fix_stages(plan.sources[0])] == ["balance", "polarity"]
     for x, y in zip(made(plan), tracks):
         assert same(x[1], y[1]) and db(x[0]) == pytest.approx(db(y[0]), abs=0.05)
 
@@ -318,7 +318,7 @@ def test_a_hum_in_a_turned_recording_is_found_and_scaled_with_its_channels(tmp_p
     assert {f.kind for f in plan.faults} == {"hum", "polarity", "balance"}
     for kind in ("hum", "polarity", "balance"):
         plan.set_fix(kind, True)
-    stages = plan.fix_stages
+    stages = plan.fix_stages(plan.sources[0])
     assert [s.step for s in stages] == ["balance", "polarity", "hum"]
     raw = next(f for f in plan.faults if f.kind == "hum").heard[0].levels
     said = stages[-1].params["heard"][0][2]

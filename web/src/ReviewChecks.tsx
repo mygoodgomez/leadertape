@@ -1,9 +1,9 @@
 // The things to check about the whole recording, above it: one row each. (One about a track is on its row, and one
 // about a release on its heading: ReviewTracks.tsx. Which goes where: checks.ts.)
 
-import type { CheckKind, Fix, Plan, PlanCheck } from "./api";
+import type { CheckKind, Plan, PlanCheck } from "./api";
 import { dismissWord, said } from "./checks";
-import { FIX_TIPS } from "./Cleanup";
+import { fixTip } from "./Cleanup";
 import { BRACKETED, Brackets, cx, help, Icon, Tip } from "./ui";
 
 /** Each kind's name (short: the tip says what it means), and what it means. */
@@ -51,14 +51,14 @@ function meaning(c: PlanCheck): string | undefined {
 
 /** What can be done about a check, in brackets: go to it, fix it in the files, and take it off the list. */
 export function CheckActions({ check, to, onFix, onDismiss, className }: {
-  check: PlanCheck; to: Destination | null; onFix?: (fix: Fix) => void; onDismiss: () => void; className?: string;
+  check: PlanCheck; to: Destination | null; onFix?: (fix: string) => void; onDismiss: () => void; className?: string;
 }) {
   const { fix } = check;
   return (
     <span className={cx("flex shrink-0 gap-3", className)}>
       {to && <button type="button" className={cx(BRACKETED, "leading-5")} onClick={to.go}><Brackets>{to.label}</Brackets></button>}
       {fix && onFix && (
-        <button type="button" className={cx(BRACKETED, "leading-5")} onClick={() => onFix(fix)} {...help(FIX_TIPS[fix])}>
+        <button type="button" className={cx(BRACKETED, "leading-5")} onClick={() => onFix(fix)} {...help(fixTip(fix))}>
           <Brackets>Fix</Brackets>
         </button>
       )}
@@ -70,7 +70,7 @@ export function CheckActions({ check, to, onFix, onDismiss, className }: {
 }
 
 export function RecordingChecks({ checks, plan, onShowAt, onCleanup, onFix, onDismiss }: {
-  checks: PlanCheck[]; plan: Plan; onShowAt: (t: number) => void; onCleanup: () => void; onFix: (fix: Fix) => void;
+  checks: PlanCheck[]; plan: Plan; onShowAt: (t: number) => void; onCleanup: () => void; onFix: (fix: string) => void;
   onDismiss: (id: string) => void;
 }) {
   if (!checks.length) return null;

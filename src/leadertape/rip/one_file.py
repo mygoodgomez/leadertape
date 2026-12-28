@@ -23,7 +23,7 @@ MOST = 4.2e9             # the most sound (bytes) an AIFF or a WAV can hold, wit
 
 
 class Bit(NamedTuple):
-    """A stretch of a side (s, recording), made from one piece of audio."""
+    """A stretch of a side (s, in its recording), made from one piece of audio."""
     start: float
     end: float
     of: tuple[float, float]      # the stretch that was cleaned to have it: the same, or all of some tracks that run on
@@ -50,23 +50,32 @@ def left_in(plan: Plan) -> list[Item]:
 
 
 def span(plan: Plan, side: range) -> tuple[float, float]:
-    """Where a side of it starts and ends (s, recording)."""
-    return plan.offset + plan.items[side.start].segment.cut_start, plan.offset + plan.items[side[-1]].segment.cut_end
+    """Where a side of it starts and ends (s, in its recording)."""
+    on = plan.source_of(plan.items[side.start])
+    return on.own(plan.items[side.start].segment.cut_start), on.own(plan.items[side[-1]].segment.cut_end)
+
+
+def info(plan: Plan) -> dict:
+    """What it's put together as: its recording's rate and channels, or with several that differ, the most of any."""
+    every = [on.info for on in plan.sources if plan.tracks_on(on)] or [plan.info]
+    return max(every, key=lambda i: i["sample_rate"]) | {"channels": max(i["channels"] for i in every)}
 
 
 def starts(plan: Plan) -> tuple[list[tuple[Item, float]], float]:
     """Each track it has and where in it that starts (s), and how long it is: in whole samples, as it's made."""
-    out, at, rate = [], 0, plan.info["sample_rate"]
+    out, at, whole = [], 0, info(plan)["sample_rate"]
     for side in sides(plan):
         begins, ends = span(plan, side)
-        warp = plan.time_map(side.start)
+        warp, on = plan.time_map(side.start), plan.source_of(plan.items[side.start])
+        rate = on.info["sample_rate"]
 
-        def since(t: float) -> int:
-            return warp.length(begins, t, rate) if warp else round(t * rate) - round(begins * rate)
+        def since(t: float) -> float:
+            """In its samples, for a time in the recording."""
+            return (warp.length(begins, t, rate) if warp else round(t * rate) - round(begins * rate)) * whole / rate
 
-        out += [(plan.items[i], (at + since(plan.offset + plan.items[i].segment.cut_start)) / rate) for i in side]
+        out += [(plan.items[i], (at + since(on.own(plan.items[i].segment.cut_start))) / whole) for i in side]
         at += since(ends)
-    return out, at / rate
+    return out, at / whole
 
 
 def bits(plan: Plan, side: range, cleaned: Callable[[int], bool]) -> list[Bit]:
@@ -125,9 +134,9 @@ def files(plan: Plan) -> dict[str, Path]:
 
 def too_long_for(plan: Plan) -> list[str]:
     """The formats that can't hold it: an AIFF or a WAV of a long rip at a high sample rate."""
-    spec, info = plan.options.output, plan.info
+    spec, of = plan.options.output, info(plan)
     seconds = sum(ends - begins for begins, ends in (span(plan, side) for side in sides(plan)))
-    bytes_a_second = output.lossless_rate(spec.rate, info["sample_rate"]) * info["channels"] * spec.bits / 8
+    bytes_a_second = output.lossless_rate(spec.rate, of["sample_rate"]) * of["channels"] * spec.bits / 8
     return [f for f in spec.formats if f in ("aiff", "wav") and seconds * bytes_a_second > MOST]
 
 

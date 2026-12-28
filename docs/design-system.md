@@ -319,6 +319,7 @@ The recording, drawn in `ink`: a solid body, and hairlines for its peaks. Whatev
 - **Where a track runs straight into the next** there’s one line with both flags, “A1 ends” to its left and “A2 starts” to its right, and no hatching.
 - **The one you’ve selected** has a 2px `accent` line and its flag turns over to `ink`, with `paper` words.
 - **A split set while recording** is a flag, “SPLIT”: on the recording page along the bottom, with a line where it was set; in the review, under the flag of the start it led to.
+- **Where the next recording begins**, in a rip of several, is a solid 1px `ink` line, with a flag along the bottom: “NEXT RECORDING”. Over the tracks’ names, a strip says which recording is which: “RECORDING 1”, then its file’s name in `mute`.
 - **The playhead** is a 1px `accent` line.
 
 **Don’t** colour the wave itself. It’s the record, and it’s black.

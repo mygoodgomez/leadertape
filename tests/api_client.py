@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from leadertape.server.app import create_app
 
-from conftest import offline, stop_jobs
+from conftest import GROOVE, UP, make_recording, offline, stop_jobs
 
 TOKEN = "TEST-token"
 
@@ -58,6 +58,26 @@ def start(client, **given):
     r = client.post("/api/jobs", json={"recording": "TEST recording.aif", **given})
     assert r.status_code == 200, r.text
     return r.json()["id"]
+
+
+# A record recorded one side at a time, a file each: its release info once side A is in, and with both.
+SIDE_A = "Artist: TEST Artist\nAlbum: TEST EP\nLookup: none\n\nA1  First   0:35\nA2  Second  0:20\n"
+BOTH_SIDES = f"{SIDE_A}B1  Third   0:30\nB2  Fourth  0:25\n"
+
+
+@pytest.fixture(scope="session")
+def sides_made_once(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("a file each")
+    return (make_recording(folder / "TEST side A.aif", ((3, *UP), (4, *GROOVE), (35, 0.3, 220), (3, *GROOVE), (20, 0.3, 330), (22, *GROOVE))),
+            make_recording(folder / "TEST side B.aif", ((5, *GROOVE), (30, 0.3, 440), (3, *GROOVE), (25, 0.3, 550), (22, *GROOVE))))
+
+
+@pytest.fixture
+def side_files(sides_made_once, tmp_path):
+    """Both sides (87 s and 85 s), in a folder of the person's own."""
+    folder = tmp_path / "TEST theirs"
+    folder.mkdir()
+    return tuple(Path(shutil.copy(f, folder / f.name)) for f in sides_made_once)
 
 
 def upload(client, name, data=b"TEST", kind="audio/wav"):

@@ -3,6 +3,7 @@ together, and all that's done with them, are in jobs.py."""
 
 import dataclasses
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ..sound.sound_types import PRESETS, CleanSpec, LoudSpec, check_mono_bass
 ACTIVE = ("queued", "analysing", "rendering")                     # the worker's
 BEFORE_TRACKS = ("new", "recording", "recorded")                  # waiting for the take, or for Find tracks
 STOPPED = ("failed", "cancelled", "interrupted")
+BEFORE_TAKE = ("status", "stage", "error")                        # what recording a rip's next side puts aside
 YOUR_TURN = ("recorded", "review")                              # waiting on the person: the "To review" count
 
 SAVING = "saving"           # a recording's step once it's over, until its file is ready (JobManager.take_saving)
@@ -77,6 +79,13 @@ class JobRecording:
     drops: list[dict] | None = None  # each time the needle was dropped, as the recorder heard it (sound/needle.py's Drop):
                                      # what the sides of a record that isn't released go by. None: no recorder heard it
     splits: list[float] = field(default_factory=list)      # when each split was set (s, in it) while it recorded, in order
+    recorded_here: bool = False      # it's a take made in Leadertape (so Start again can bin it)
+    ours: bool = False               # Leadertape wrote it, a take or the copy of a file dropped on the page, so deleting
+                                     # the rip bins it; false: the person's own file, left alone
+
+    @property
+    def file(self) -> Path:
+        return Path(self.path)
 
 
 @dataclass
@@ -114,8 +123,8 @@ class Again:
 class Job:
     id: str
     created: str
-    recordings: list[JobRecording] = field(default_factory=list)   # one, for now; none: no take yet, or it was
-                                                                   # started again
+    recordings: list[JobRecording] = field(default_factory=list)   # in order; none: no take yet, or it was started again.
+                                     # Those its tracks were ID'd on are the plan's: one added since waits for ID tracks
     unread: str | None = None        # rips from before: a screenshot, in the job's tracklist/ folder
     tracklist: str | None = None     # the tracklist (see leadertape.catalogs.tracklist), as a text file
     settings: Settings = field(default_factory=Settings)
@@ -137,9 +146,8 @@ class Job:
     to_check: int = 0
     out_dir: str | None = None
     files_word: str = "MP3s"         # what it makes, as the page says it: "MP3s", "AIFFs", or "files" for several
-    recorded_here: bool = False      # its recording is a take made in Leadertape (so Start again can bin it)
-    ours: bool = False               # Leadertape wrote its recording, a take or the copy of a file dropped on the
-                                     # page, so deleting the rip bins it; false: the person's own file, left alone
+    before_take: dict | None = None  # while its next side is recorded: how it was before (those of its fields that puts
+                                     # aside: BEFORE_TAKE), which it goes back to once the take's in or thrown away
     take_problem: str | None = None  # why the take stopped before Stop, or what was lost of it
     recorded: str | None = None      # when a recording brought in was made (inputs.recording_time); None: a take
                                      # made here, its rip started as it was (`created`), or a rip from before
@@ -151,7 +159,7 @@ class Job:
 
     version: int = migrate.JOB_VERSION
 
-    # What the page, and the rest of the server, ask of a rip's recording: its one.
+    # Of its first recording, which is mostly the only one:
 
     @property
     def recording(self) -> str | None:
@@ -161,13 +169,37 @@ class Job:
     def checksum(self) -> str | None:
         return self.recordings[0].checksum if self.recordings else None
 
+    # Of them all:
+
     @property
     def length(self) -> float | None:
-        return self.recordings[0].length if self.recordings else None
+        """How long they are together (s), once they're all in."""
+        lengths = [r.length for r in self.recordings]
+        return sum(lengths) if lengths and None not in lengths else None
 
     @property
     def recording_note(self) -> str | None:
-        return self.recordings[0].note if self.recordings else None
+        """What there is to say of the files they're kept as."""
+        if len(self.recordings) == 1:
+            return self.recordings[0].note
+        return " ".join(f"Recording {n}: {r.note}" for n, r in enumerate(self.recordings, 1) if r.note) or None
+
+    @property
+    def recorded_here(self) -> bool:
+        return bool(self.recordings) and all(r.recorded_here for r in self.recordings)
+
+    @property
+    def ours(self) -> bool:
+        return bool(self.recordings) and all(r.ours for r in self.recordings)
+
+    @property
+    def files(self) -> list[Path]:
+        return [r.file for r in self.recordings]
+
+    @property
+    def was(self) -> tuple[str, str]:
+        """Its status and stage; or, while its next side is recorded, those it had before."""
+        return ((self.before_take or {}).get("status", self.status), (self.before_take or {}).get("stage", self.stage))
 
     @staticmethod
     def from_dict(d: dict) -> "Job":
@@ -190,6 +222,7 @@ def now() -> str:
     return dt.datetime.now().isoformat(timespec="milliseconds")
 
 
-def cant_find(job: Job) -> str:
-    """What a rip says when its recording isn't where it was."""
-    return f"Can't find “{Path(job.recording or '').name}”."
+def cant_find(files: Sequence[Path]) -> str:
+    """What a rip says when its recording, or some of them, aren't where they were."""
+    names = [f"“{f.name}”" for f in files]
+    return f"Can't find {' or '.join(filter(None, [', '.join(names[:-1]), names[-1]]))}."

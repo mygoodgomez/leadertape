@@ -45,12 +45,13 @@ def recording_checksum(src: Path) -> str:
 
 
 def samples_checksum(src: Path) -> str | None:
-    """The checksum of the recording's samples (audio.samples_checksum), read once. None: it has none to go by."""
+    """The checksum of the recording's samples (audio.samples_checksum), read once. None: it has none to go by, or it
+    couldn't be read this time (it went meanwhile), so that isn't kept."""
     file = recording_checksum(src)
     with one_at_a_time(src.resolve()):
-        if file not in _samples:
-            _samples[file] = audio.samples_checksum(src)
-        return _samples[file]
+        if file not in _samples and (samples := audio.samples_checksum(src)):
+            _samples[file] = samples
+        return _samples.get(file)
 
 
 def save_whole(path: Path, write) -> None:

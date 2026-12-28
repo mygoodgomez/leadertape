@@ -1,4 +1,4 @@
-"""A cue sheet beside the recording: where each track starts, for any player or editor that reads cue sheets, and
+"""A cue sheet beside each recording: where each track starts, for any player or editor that reads cue sheets, and
 the plan's exact in and out points as JSON (a cue sheet counts only in 75ths of a second). With them, the recording
 can still be split differently later.
 
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..folders import NotAllowed, refused, shown
 from .plan import Item, Plan, Report, relative
+from .sources import Source
 
 FORMAT = 1               # the splits' format, for what reads them: raised when what's in them changes meaning. (Those
                          # that Leadertape 1.2 and before wrote are this one, without saying so.)
@@ -49,13 +50,18 @@ def written(recording: Path) -> list[Path]:
 
 
 def write(plan: Plan, report: Report) -> list[Path]:
-    """Write both for a rendered plan, and return those written. One that can't be (the recording may be somewhere
-    Leadertape can't write to) is a warning: the files are made either way."""
-    cue, splits = names(plan.recording)
-    ours, out = written(plan.recording), []
-    tracks = [(it, plan.offset + it.segment.cut_start) for it in plan.items]
-    sheet = cue_sheet(plan, plan.recording, tracks, plan.releases[plan.items[0].release_id].album or plan.rip_name)
-    for path, text in ((cue, sheet), (splits, json.dumps(splits_doc(plan), indent=1, ensure_ascii=False) + "\n")):
+    """Write both for a rendered plan, for each of its recordings, and return those written. One that can't be (the
+    recording may be somewhere Leadertape can't write to) is a warning: the files are made either way."""
+    return [path for on in plan.sources if plan.tracks_on(on) for path in write_for(plan, on, report)]
+
+
+def write_for(plan: Plan, on: Source, report: Report) -> list[Path]:
+    """Both, for the tracks on one of its recordings."""
+    cue, splits = names(on.path)
+    ours, out = written(on.path), []
+    tracks = [(it, on.own(it.segment.cut_start)) for it in plan.tracks_on(on)]
+    sheet = cue_sheet(plan, on.path, tracks, plan.releases[tracks[0][0].release_id].album or plan.rip_name)
+    for path, text in ((cue, sheet), (splits, json.dumps(splits_doc(plan, on), indent=1, ensure_ascii=False) + "\n")):
         if path.exists() and path not in ours:
             report.notes.append(f"There's a “{path.name}” beside the recording that Leadertape didn't write for it, so it "
                                 "was left as it is.")
@@ -112,22 +118,22 @@ def cue_sheet(plan: Plan, file: Path, tracks: list[tuple[Item, float]], title: s
     return "\n".join(line for line in lines if line) + "\n"
 
 
-def splits_doc(plan: Plan) -> dict:
-    """Where each track is in the recording (s), exactly: its file's in and out points, and its music's; and, when
+def splits_doc(plan: Plan, on: Source | None = None) -> dict:
+    """Where each track is in a recording (`on`: the first, unless it's given) (s), exactly: its file's in and out points, and its music's; and, when
     the turntable's speed was corrected as it was made, by how much (`speed`, 1.004 being 0.4% fast, so its file is
     0.4% longer than from its in point to its out point). One that was left out has no `files`."""
-    tracks = []
-    for n, it in enumerate(plan.items, 1):
-        seg = it.segment
+    tracks, on = [], on or plan.sources[0]
+    for n, it in enumerate(plan.tracks_on(on), 1):
+        seg, index = it.segment, next(i for i, x in enumerate(plan.items) if x is it)
         rel = plan.releases[it.release_id]
         tracks.append({
             "track": n, "position": it.position, "title": it.out_title,
             "artist": plan.artist_of(it), "album": rel.album,
-            "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
-            "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
+            "in": round(on.own(seg.cut_start), 6), "out": round(on.own(seg.cut_end), 6),
+            "music_start": round(on.own(seg.music_start), 6), "music_end": round(on.own(seg.music_end), 6),
             "files": [relative(p, plan.folder) for p in it.files.values()],
-            **({"speed": round(fix, 6)} if it.make and (fix := plan.speed_fix(n - 1)) else {}),
+            **({"speed": round(fix, 6)} if it.make and (fix := plan.speed_fix(index)) else {}),
         })
-    return {"format": FORMAT, "leadertape": leadertape_version(), "recording": plan.recording.name,
-            "checksum": plan.checksum, "sample_rate": plan.info["sample_rate"],
-            "channels": plan.info["channels"], "bits": plan.info["bits"], "start": plan.offset, "tracks": tracks}
+    return {"format": FORMAT, "leadertape": leadertape_version(), "recording": on.path.name,
+            "checksum": on.checksum, "sample_rate": on.info["sample_rate"],
+            "channels": on.info["channels"], "bits": on.info["bits"], "start": on.start, "tracks": tracks}

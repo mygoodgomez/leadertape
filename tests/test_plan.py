@@ -137,7 +137,7 @@ def test_a_saved_rip_can_be_changed_whatever_became_of_the_cache(job, tmp_path, 
     assert again.cache == paths.cache() / plan.cache.name
     assert [it.segment for it in again.items] == [it.segment for it in expected.items]
     assert again.stages == expected.stages and again.gap == expected.gap
-    assert again.analysis_file.exists() and np.array_equal(np.load(again.peaks()), peaks)
+    assert again.sources[0].analysis_file.exists() and np.array_equal(again.peaks(), peaks)
 
 
 def test_a_rip_whose_recording_and_cache_are_both_gone_says_so(job, tmp_path):

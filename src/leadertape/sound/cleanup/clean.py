@@ -963,7 +963,7 @@ def plan_chain(spec: "CleanSpec | None", loud: "LoudSpec | None", offset: float,
         stages = plan(spec, notes)
         chain = [s.describe() for s in stages]
         if any(s.step == "dehiss" for s in stages):
-            noise = noise_map(segments, offset, sound)
+            noise = noise_map(segments, offset, sound) if segments else None
             gap = noise.stretches[0] if noise else None
             if gap is None:
                 stages = [without_gap(s) for s in stages]

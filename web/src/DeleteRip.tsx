@@ -5,11 +5,14 @@ import type { Job } from "./api";
 import { Modal } from "./Modal";
 import { Button } from "./ui";
 
-/** What deleting a rip puts in the Trash: its recording too, if Leadertape wrote it; never the person's own file. */
-export function whatGoes(job: Job): string {
-  if (!job.recording) return "The rip goes to the Trash.";
-  return job.ours ? "The rip and its recording go to the Trash."
-    : "The rip goes to the Trash. Your recording stays where it is.";
+/** What deleting a rip puts in the Trash: its recordings too, those that Leadertape wrote; never the person's own file. */
+export function whatGoes(job: Pick<Job, "recordings">): string {
+  const all = job.recordings.length, ours = job.recordings.filter((r) => r.ours).length;
+  if (!all) return "The rip goes to the Trash.";
+  if (ours === all) return `The rip and its ${all > 1 ? "recordings" : "recording"} go to the Trash.`;
+  if (!ours) return `The rip goes to the Trash. Your ${all > 1 ? "recordings stay where they are" : "recording stays where it is"}.`;
+  const left = all - ours;
+  return `The rip and the ${ours > 1 ? "recordings" : "recording"} Leadertape made go to the Trash. Your own ${left > 1 ? "recordings stay where they are" : "recording stays where it is"}.`;
 }
 
 /** Asks before a rip is deleted, in a modal: the one place the page asks first. (Start again and the rest

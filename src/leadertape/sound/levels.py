@@ -336,15 +336,17 @@ def quiet_warning(levels: Levels, spans: list[tuple[float, float]], bits: int | 
     return text
 
 
-def clip_warning(levels: Levels, title: str, start: float, end: float) -> tuple[str, float] | None:
+def clip_warning(levels: Levels, title: str, start: float, end: float, at: float = 0.0) -> tuple[str, float] | None:
     """A warning, and where the first flat top is (s, recording time), when the track between start and end
-    (s, recording time: its in and out points) is clipped."""
+    (s, recording time: its in and out points) is clipped. `at`: what the times it says are counted on from, for a
+    recording that comes after another."""
     overs = levels.overs_in(start, end)
     if not len(overs):
         return None
     n = len(overs)
     where = "" if levels.ceiling_db is not None and levels.ceiling_db > -0.05 else f" at {levels.ceiling_db:.1f} dBFS"
-    times = f"once, at {format_time(overs[0])}" if n == 1 else f"{n:,} times, first at {format_time(overs[0])}"
+    first = format_time(at + overs[0])
+    times = f"once, at {first}" if n == 1 else f"{n:,} times, first at {first}"
     return (f"“{title}” is clipped{where} {times}. If it distorts, record the side again with the loudest parts "
             f"{TARGET}."), \
         float(overs[0])

@@ -4,13 +4,14 @@
 // edge past it moves it along.)
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { Peaks, PlanMark, PlanTrack } from "./api";
-import { CANVAS_FONT, colours, setup, splitFlag, useWidth } from "./canvas";
+import type { Peaks, PlanMark, PlanRecording, PlanTrack } from "./api";
+import { CANVAS_FONT, colours, flag, flagWidth, setup, splitFlag, useWidth } from "./canvas";
 import { changeAt, edgeAt, edgeRange, pushed, theEdge, withEdgeAt, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
 import { clock } from "./format";
 import { commandsAt, trackAt, type TrackCommand } from "./arranging";
 import { useMenu, type MenuItem } from "./Menu";
 import { player } from "./player";
+import { joins } from "./joined";
 import { useTheme } from "./theme";
 import { trackNumber } from "./tracks";
 import { cx, help, Icon, Spinner } from "./ui";
@@ -20,6 +21,7 @@ interface Props {
   peaks: Peaks;
   duration: number;
   tracks: PlanTrack[];
+  recordings: PlanRecording[];                   // what's on it: with more than one, a strip says which is where
   view: View;
   selected: EdgeRef | null;                      // the in or out point the arrow keys nudge
   draft?: EdgeAt | null;                         // one being nudged, not saved yet
@@ -56,6 +58,8 @@ const CLICK = "CLICK", CLICK_W = CLICK.length * 7 + 9;
 const CLICK_X_W = FLAG_H + 2;                 // the × that slides out of a flag's right side, to remove the mark
 const RIGHT_CLICK_PX = 8;                     // a right-click looks this far either side of it...
 const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
+// The flag where one recording ends and the next begins, along the bottom too.
+const NEXT = "NEXT RECORDING";
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
 const OVER_H = 43;
 
@@ -105,6 +109,8 @@ export function Waveform(props: Props) {
     const c = palette();
     const ctx = setup(over.current, width, OVER_H);
     drawWave(ctx, peaks, shown, 0, duration, width, 2, OVER_H - 4);
+    ctx.fillStyle = c.edge;
+    for (const t of joins(props.recordings)) ctx.fillRect(Math.round((t / duration) * width), 0, 1, OVER_H);
     // The track changes to check, in orange, so they can be found from afar.
     ctx.fillStyle = c.flagged;
     for (const i of props.toCheck) {
@@ -156,6 +162,14 @@ export function Waveform(props: Props) {
     ctx.fillRect(0, DETAIL_H, width, 1);
     drawGaps(ctx, shown, duration, t0, t1, width, DETAIL_H);
     drawWave(ctx, peaks, shown, t0, t1, width, 6, DETAIL_H - 12);
+    // Where one recording ends and the next begins: a line across all of it, which no track's goes past.
+    for (const t of joins(props.recordings)) {
+      if (t < t0 || t > t1) continue;
+      const x = Math.round(tx(t)), w = flagWidth(NEXT);
+      ctx.fillStyle = c.edge;
+      ctx.fillRect(x, 0, 1, DETAIL_H);
+      flag(ctx, NEXT, x + w <= width ? x : x - w + 1, DETAIL_H - FLAG_H, colours());
+    }
     // Where the release has the open track end, when that's well away from where it does.
     if (props.note && props.note.t >= t0 && props.note.t <= t1) {
       const x = Math.round(tx(props.note.t)), w = props.note.text.length * 6;
@@ -448,6 +462,8 @@ export function Waveform(props: Props) {
 
   return (
     <div ref={box} className="select-none">
+      {props.recordings.length > 1 && <Strip recordings={props.recordings} duration={duration}
+        onPick={(r) => props.onView(clampView(r.at - (view.t1 - view.t0) / 2, view.t1 - view.t0))} />}
       <Names tracks={shown} duration={duration} current={props.current ?? null} onPick={(tr) => {
         props.onSelect({ track: tr.index, edge: "start" });
         props.onView(clampView(tr.starts_at - (view.t1 - view.t0) / 2, view.t1 - view.t0));
@@ -504,6 +520,24 @@ export function Waveform(props: Props) {
 
 const DASHES = "repeating-linear-gradient(var(--ink) 0 4px, var(--panel) 4px 8px)";      // (seen over the wave, and beside it)
 const HATCH = "repeating-linear-gradient(-45deg, var(--line-strong) 0 1px, transparent 1px 5px)";
+
+/** Over the tracks, which recording is which, each across its part of the timeline. One brings where it starts into view. */
+function Strip({ recordings, duration, onPick }: { recordings: PlanRecording[]; duration: number; onPick: (r: PlanRecording) => void }) {
+  return (
+    <div role="group" aria-label="Recordings" className="relative h-[18px] overflow-hidden border-b border-ink text-scale">
+      {recordings.map((r, i) => {
+        const end = recordings[i + 1]?.at ?? duration;
+        return (
+          <button key={r.at} type="button" onClick={() => onPick(r)} aria-label={`Show the start of recording ${i + 1}`} {...help(r.name)}
+            className={cx("absolute inset-y-0 truncate bg-panel px-1 text-left hover:bg-hover", i > 0 && "border-l border-ink")}
+            style={{ left: `${(r.at / duration) * 100}%`, width: `${((end - r.at) / duration) * 100}%` }}>
+            <b>RECORDING {i + 1}</b> <span className="text-mute">{r.name}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Over the overview, each track's number across its part of the recording, in a box ruled either side, the track
  * that's open inverted, and one that's left out struck through; hatched where no track is, such as the flip. A number brings its track's start into view. */

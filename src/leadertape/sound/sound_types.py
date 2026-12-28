@@ -11,7 +11,7 @@ sound from code that's loaded without it, see sound_code.py.
 
 import math
 import statistics
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from .. import LeadertapeError
@@ -137,6 +137,7 @@ class Fault:
     mains: float | None = None          # a hum's: 50 or 60 Hz...
     harmonics: list[float] = field(default_factory=list)     # ...the harmonics of it that were found (Hz)...
     heard: list[HumAt] = field(default_factory=list)         # ...and how loud each is, between the tracks
+    recording: str = ""                 # the recording it's in: its checksum ("": the first, or the only one)
 
     @property
     def params(self) -> dict:
@@ -273,6 +274,16 @@ class Segment:
     flags: list[str] = field(default_factory=list)
     abrupt_end: bool = False
     runs_on: bool = False                         # the music plays on through the change after it: there's no gap
+
+    def moved(self, by: float) -> "Segment":
+        """The same stretch, this much later (s): among the times of a rip of several recordings, or back among its own
+        recording's."""
+        if not by:
+            return self
+        later = lambda c: Candidate(c.time + by, c.level)                                  # noqa: E731
+        return replace(self, music_start=self.music_start + by, music_end=self.music_end + by, cut_start=self.cut_start + by,
+                       cut_end=self.cut_end + by, split_after=self.split_after and later(self.split_after),
+                       candidates=[later(c) for c in self.candidates], flags=list(self.flags))
 
     @property
     def length(self) -> float:

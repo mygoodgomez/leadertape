@@ -38,9 +38,10 @@ export function useCloseUpsOpen(): [boolean, (open: boolean) => void] {
   }];
 }
 
-/** `problems`: the edges that a check is about. `draft`: one being nudged, not saved yet. */
-export function CloseUps({ peaks, duration, tracks, selected, draft, problems, onPick }: {
-  peaks: Peaks; duration: number; tracks: PlanTrack[]; selected: EdgeRef | null; draft: EdgeAt | null;
+/** `problems`: the edges that a check is about. `draft`: one being nudged, not saved yet. `joins`: where one recording ends and
+ * the next begins (s). */
+export function CloseUps({ peaks, duration, tracks, joins, selected, draft, problems, onPick }: {
+  peaks: Peaks; duration: number; tracks: PlanTrack[]; joins: number[]; selected: EdgeRef | null; draft: EdgeAt | null;
   problems: EdgeRef[]; onPick: (e: EdgeRef) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -65,7 +66,7 @@ export function CloseUps({ peaks, duration, tracks, selected, draft, problems, o
           <div key={run[0].index} className="flex border border-ink bg-panel"
             style={{ flex: `${run.length + 1} 0 ${run.length * (START_W + INTO_W) + START_W - INTO_W}px` }}>
             {edges.filter((e) => run.some((t) => t.index === e.track)).map((e) => (
-              <CloseUp key={`${e.track}-${e.edge}`} peaks={peaks} duration={duration} tracks={live} track={live[e.track]} edge={e.edge}
+              <CloseUp key={`${e.track}-${e.edge}`} peaks={peaks} duration={duration} joins={joins} tracks={live} track={live[e.track]} edge={e.edge}
                 selected={selected?.track === e.track && selected.edge === e.edge}
                 problem={problems.some((p) => p.track === e.track && p.edge === e.edge)} onPick={() => onPick(e)} />
             ))}
@@ -76,8 +77,8 @@ export function CloseUps({ peaks, duration, tracks, selected, draft, problems, o
   );
 }
 
-function CloseUp({ peaks, duration, tracks, track, edge, selected, problem, onPick }: {
-  peaks: Peaks; duration: number; tracks: PlanTrack[]; track: PlanTrack; edge: Edge; selected: boolean; problem: boolean;
+function CloseUp({ peaks, duration, joins, tracks, track, edge, selected, problem, onPick }: {
+  peaks: Peaks; duration: number; joins: number[]; tracks: PlanTrack[]; track: PlanTrack; edge: Edge; selected: boolean; problem: boolean;
   onPick: () => void;
 }) {
   const box = useRef<HTMLSpanElement>(null);
@@ -93,12 +94,14 @@ function CloseUp({ peaks, duration, tracks, track, edge, selected, problem, onPi
     const { t0, t1 } = closeUp(at);
     drawGaps(ctx, tracks, duration, t0, t1, width, HEIGHT);
     drawWave(ctx, peaks, tracks, t0, t1, width, 2, HEIGHT - 4);
+    ctx.fillStyle = c.ink;
+    for (const t of joins) if (t > t0 && t < t1) ctx.fillRect(Math.round(((t - t0) / (t1 - t0)) * width), 0, 1, HEIGHT);
     const x = Math.round(width / 2);
     ctx.fillStyle = selected ? c.accent : c.ink;
     if (selected) ctx.fillRect(x - 1, 0, 2, HEIGHT);
     else if (set) ctx.fillRect(x, 0, 1, HEIGHT);
     else for (let y = 0; y < HEIGHT; y += 6) ctx.fillRect(x, y, 1, 4);
-  }, [peaks, duration, tracks, at, set, selected, width, scheme]);
+  }, [peaks, duration, joins, tracks, at, set, selected, width, scheme]);
   // (Where one runs straight into the next, it's the next's start, and stands for both.)
   const from = edge === "start" && track.index > 0 && runsInto(tracks, track.index - 1) ? tracks[track.index - 1] : null;
   const name = from ? `${trackNumber(from)} into ${trackNumber(track)}` : `${trackNumber(track)} ${edge}`;

@@ -323,7 +323,8 @@ def run(job: dict, commands: "queue.Queue", leaving: threading.Event) -> None:
     slept_before = source.slept()
     last_meter = last_status = last_sync = last_disk = last_device = 0.0
     last_audio = time.monotonic()
-    ending = None                   # "stop" or "discard", once asked
+    ending = None                   # "stop", "discard" or "side_again", once asked
+    until = None                    # (s) and with "side_again", how much of the take is kept
     reason = None
     rate_now = None                 # the device's rate, once another app has changed it
     try:
@@ -331,8 +332,8 @@ def run(job: dict, commands: "queue.Queue", leaving: threading.Event) -> None:
             now = time.monotonic()
             while not commands.empty():
                 c = commands.get()
-                if c.get("cmd") in ("stop", "discard"):
-                    ending = ending or c["cmd"]
+                if c.get("cmd") in ("stop", "discard", "side_again"):
+                    ending, until = ending or c["cmd"], c.get("until")
                 elif c.get("cmd") == "dismiss":
                     take.dismiss(str(c.get("id")))
                 elif c.get("cmd") == "reset_hold":
@@ -411,6 +412,10 @@ def run(job: dict, commands: "queue.Queue", leaving: threading.Event) -> None:
         send(t="discarded", partial=str(writer.path), name=job["name"])
         return
     how = {"seconds": take.seconds, "reason": reason, "rate_was": source.started_at, "rate_now": rate_now}
+    if ending == "side_again":                               # the sides before this one are kept, and the whole take goes too
+        whole = free_name(folder, f"{Path(job['name']).stem} (whole).wav")
+        keeping.first_part(writer.path, whole, until)
+        how |= {"seconds": until, "whole": str(whole)}
     send(t="saving", **how)
     dest = note = None
     if job.get("keep_as") == "flac":
@@ -425,7 +430,8 @@ def run(job: dict, commands: "queue.Queue", leaving: threading.Event) -> None:
     if dest is None:
         dest = free_name(folder, job["name"])
         writer.path.replace(dest)
-    save_scan(dest, take)
+    if ending != "side_again":                               # (it's of the whole take)
+        save_scan(dest, take)
     send(t="done", file=dest.name, note=note, **how)
 
 

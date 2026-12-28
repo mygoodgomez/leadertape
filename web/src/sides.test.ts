@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import shared from "../../tests/fixtures/sides.json";
-import { into, played, said, sideNow, sideOf, sidesOf, type Heard, type Side } from "./sides";
+import { into, played, playing, said, sideNow, sideOf, sidesOf, type Heard, type Side } from "./sides";
 
 const track = (position: string, title: string, time = "") => ({ position, title, time });
 const EP = sidesOf([track("A1", "Tannoy", "5:48"), track("A2", "Long Way Round", "6:21"),
@@ -156,4 +156,21 @@ test("how much of each track has played", () => {
   expect(strip(heard("playing", 8 + 174, [drop(3, [8], 182)]))).toEqual({ parts: [0.5, 0], playing: 0 });
   expect(strip(heard("playing", 358, [drop(3, [8, 358], 358)]))).toEqual({ parts: [1, 0], playing: 1 });
   expect(strip(heard("run_out", 1500, [drop(3, [8], 740, true), drop(790, [795], 1475, true)]))).toEqual({ parts: [1, 1], playing: -1 });
+});
+
+describe("with sides recorded already", () => {
+  const b = (h: Heard, sides: Parameters<typeof said>[1] = EP) => said(h, sides, 1);
+  test("the first in this recording is the next of the record's", () => {
+    expect(playing([drop(3, [8], 100)], EP, 1)).toMatchObject({ n: 1, here: 0, side: EP[1], next: undefined, heard: false });
+    const s = b(heard("playing", 108, [drop(3, [8], 108)]));
+    expect([s.words, s.track + s.line, s.name, s.last]).toEqual(["Playing", "B1 Quiet Hours, about 10 min left on side B", "B", true]);
+    expect(b(heard("run_out", 720, [drop(3, [8], 684, true)])).words).toBe("Side B has ended");
+  });
+  test("its letter's known without a release", () => {
+    expect(b(heard("run_out", 400, [drop(3, [8], 340, true)]), "none").words).toBe("Side B has ended");
+    expect(said(heard("run_out", 400, [drop(3, [8], 340, true)]), "none").words).toBe("The side has ended");
+  });
+  test("one the release doesn't have is said", () => {
+    expect(said(heard("playing", 20, [drop(3, [8], 20)]), EP, 2).line).toBe("The release info has no side C.");
+  });
 });

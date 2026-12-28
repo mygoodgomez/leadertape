@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { api, problem, type IdAgain, type Job, type Plan, type PlanRelease, type ProgressEvent } from "./api";
-import { keptWords, toChangeFrom, whyNotAgain, willDo, wouldKeep } from "./again";
+import { keptWords, toChangeFrom, whyNotAgain, willDo, willFit, wouldKeep } from "./again";
 import { refreshActivity } from "./activity";
 import { Log } from "./Running";
 import { ReleaseInfoField, sendable, useRipTracklist } from "./Tracklist";
@@ -99,6 +99,20 @@ export function CountAgain({ job, plan, count, onCancel, actions }: {
       <WillId busy={busy} error={error} disabled={why !== null} onCancel={onCancel}
         onStart={() => start(async () => withCount((await api.tracklist(job.id)).text ?? NOT_RELEASED, count))}>
         {why === null ? <><b className="text-ink">ID tracks</b> {willDo(wouldKeep(plan), withCount(NOT_RELEASED, count))}</> : why}
+      </WillId>
+    </div>
+  );
+}
+
+/** Under the recordings, once there's another, one fewer or another order: what ID tracks will do with them. */
+export function RecordingsAgain({ job, plan, actions }: { job: Job; plan: Plan; actions: AgainActions }) {
+  const why = whyNotAgain(job, null, true);
+  const { start, busy, error } = useIdAgain(job, actions);
+  const unreleased = plan.releases.some((r) => r.source === "none") ? NOT_RELEASED : null;
+  return (
+    <div className="border-t border-line bg-hover px-5 py-3" role="group" aria-label="The recordings have changed">
+      <WillId busy={busy} error={error} disabled={why !== null} onStart={() => start()}>
+        {why === null ? <><b className="text-ink">ID tracks</b> {willFit(wouldKeep(plan), job.recordings.length, unreleased)}</> : why}
       </WillId>
     </div>
   );

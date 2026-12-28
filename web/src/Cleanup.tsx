@@ -3,7 +3,7 @@
 // opened in the table.
 
 import { useEffect, useState } from "react";
-import { api, type CleanSettings, type Fix, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
+import { api, type CleanSettings, type Plan, type PlanEdit, type PlanMark, type Variant } from "./api";
 import { clock } from "./format";
 import { LEVEL_NAMES, atLevel, cleanupNow, levelNow, levelText } from "./levels";
 import { LEVEL_OPTIONS, levelOf } from "./Output";
@@ -61,8 +61,10 @@ function wowTip(sides: string[]) {
   return `Corrects the wow on ${where}. Listen with Cleaned to a held note near the end of the side.`;
 }
 
-/** What fixing each fault of the setup does to the files, said by its switch and its Fix button. */
-export const FIX_TIPS: Record<Fix, string> = {
+/** What fixing a fault of the setup does to the files, said by its switch and its Fix button. (`fix`: the fault, with the
+ * recording it's in after it when that isn't the first: "hum 2".) */
+export const fixTip = (fix: string): string | undefined => FIX_TIPS[fix.split(" ")[0]];
+const FIX_TIPS: Record<string, string> = {
   hum: "Takes the hum out of every track: only the tones found between the tracks, and never much more than they are there, "
     + "so the kick and bass stay as they were. Under loud music, which covers it, it's left alone. Listen with Removed: "
     + "you should hear a hum, and no bass line.",
@@ -147,7 +149,7 @@ export function CleanupPanel({ plan, onEdit, marking = false, onShowMark, onList
         <div className="my-2! space-y-1 border-y border-line py-2">
           {fixes.map((f) => (
             <label key={f.kind} className={line}>
-              <Tip tip={FIX_TIPS[f.kind]}>{f.name}</Tip>
+              <Tip tip={fixTip(f.kind)}>{f.name}</Tip>
               <Switch label={f.name} checked={f.on} onChange={(v) => onEdit({ fix: { [f.kind]: v } })} />
             </label>
           ))}

@@ -4,11 +4,11 @@
 // change is saved straight away and can be undone with ⌘Z.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
-import { clock, duration, fileName } from "./format";
+import { api, problem, type Job, type Peaks, type Plan, type PlanCheck, type PlanEdit, type PlanMark, type PlanTrack, type Variant } from "./api";
+import { clock, duration } from "./format";
 import type { PlanEditor } from "./planEdits";
 import { RecordingChecks, destination } from "./ReviewChecks";
-import { ChangeRelease, CountAgain, IddAgain, type AgainActions } from "./ChangeRelease";
+import { ChangeRelease, CountAgain, IddAgain, RecordingsAgain, type AgainActions } from "./ChangeRelease";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
 import { asItWas, cleanupNow, differs, fixing } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
@@ -19,6 +19,7 @@ import { extraMarks } from "./clicks";
 import {
   edgeAt, edgeRange, endingView, hearing, pushed, step, theEdge, type Edge, type EdgeAt, type EdgeRef, type View,
 } from "./edges";
+import { whatGoes } from "./DeleteRip";
 import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
 import { khz } from "./interfaces";
@@ -26,6 +27,8 @@ import { Key } from "./keys";
 import { OutputFoot } from "./Output";
 import { player, usePlayer } from "./player";
 import { usePlayhead } from "./playhead";
+import { AddRecording, RecordingList, type RecordingActions } from "./Recordings";
+import { joins, recordingsSaid } from "./joined";
 import { Notes, TrackList, type TrackActions } from "./ReviewTracks";
 import { countsText, releaseEnd, trackNumber, wellOff } from "./tracks";
 import {
@@ -46,8 +49,9 @@ export interface ReviewBar {
   next?: { label: ReactNode; busy: boolean; run: () => void };  // make the files, or carry on
 }
 
-export function Review({ job, plan, editor, bar, again }: {
-  job: Job; plan: Plan; editor: PlanEditor; bar: ReviewBar; again: AgainActions;
+/** `recordings`: what adds to them, or changes them. `recordNext`: the box to record the next side in, while it's open. */
+export function Review({ job, plan, editor, bar, again, recordings, recordNext }: {
+  job: Job; plan: Plan; editor: PlanEditor; bar: ReviewBar; again: AgainActions; recordings: RecordingActions; recordNext: ReactNode;
 }) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
@@ -196,6 +200,13 @@ export function Review({ job, plan, editor, bar, again }: {
   };
 
   const waveformBox = useRef<HTMLElement>(null);
+  // A recording added, moved or taken out: what ID tracks will do about it is kept in sight, as the list grows.
+  const recordingsBox = useRef<HTMLElement>(null);
+  const order = job.recordings.map((r) => r.path).join("\n"), was = useRef(order);
+  useEffect(() => {
+    if (was.current !== order && job.recordings_changed) recordingsBox.current?.scrollIntoView({ block: "nearest" });
+    was.current = order;
+  }, [order, job.recordings_changed]);
 
   /** Select a track's start or end, in the middle of the view. */
   const goTo = (e: EdgeRef) => {
@@ -381,7 +392,7 @@ export function Review({ job, plan, editor, bar, again }: {
   const problems = plan.tracks.flatMap((tr) => (placed.tracks[tr.index] ?? [])
     .flatMap((c) => { const edge = edgeOf(c, tr); return edge ? [theEdge(plan.tracks, { track: tr.index, edge })] : []; }));
   const dismiss = (id: string) => edit({ dismiss: [id] });
-  const fix = (kind: Fix) => edit({ fix: { [kind]: true } }, { fix: { [kind]: false } });
+  const fix = (kind: string) => edit({ fix: { [kind]: true } }, { fix: { [kind]: false } });
   const to = (c: PlanCheck) => destination(c, plan, showMoment, showCleanup);
   /** "Cancel": the box closes, and what was picked in it goes. */
   const cancelChange = () => { setChanging(null); again.onDismiss(); };
@@ -415,8 +426,12 @@ export function Review({ job, plan, editor, bar, again }: {
   const inView = marks === null && !byHand.length ? null : (marks?.length ?? 0) + byHand.length;
   const counts = countsText(plan);
   // The recording: its file, when the rip was started, and what's on it.
-  const about = [job.recording && fileName(job.recording), `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
+  const about = [plan.recordings.map((r) => r.name).join(", "), `started ${started(job.created)}`, counts].filter(Boolean).join(" · ");
   const none = !plan.tracks.some((tr) => tr.make);
+  const joined = useMemo(() => joins(plan.recordings), [plan.recordings]);
+  const listRecordings = job.recordings.length > 1 || job.recordings_changed;
+  // (One ID tracks at a time: another release's, or another count's, takes in the recordings there are too.)
+  const toId = job.recordings_changed && !changed && count === undefined;
   return (
     <div>
       <RecordingChecks checks={placed.whole} plan={plan} onShowAt={showMoment} onCleanup={showCleanup} onFix={fix} onDismiss={dismiss} />
@@ -444,7 +459,7 @@ export function Review({ job, plan, editor, bar, again }: {
         <div className="relative">
           {shortcuts && <Shortcuts onClose={() => setShortcuts(false)} />}
           {peaks && view ? (
-            <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} view={view} selected={selected}
+            <Waveform peaks={peaks} duration={plan.duration} tracks={plan.tracks} recordings={plan.recordings} view={view} selected={selected}
               draft={draft} toCheck={toCheck} onView={setView} onSelect={setSelected} current={editing}
               note={opened && wellOff(opened.vs_release) ? { t: releaseEnd(opened)!, text: `the release ends ${trackNumber(opened)} about here` } : null}
               onSeek={playFrom} marks={marks ?? undefined} handMarks={handMarks}
@@ -504,7 +519,7 @@ export function Review({ job, plan, editor, bar, again }: {
           )}
         </div>
         {closeUps && peaks && (
-          <CloseUps peaks={peaks} duration={plan.duration} tracks={plan.tracks} selected={selected} draft={draft}
+          <CloseUps peaks={peaks} duration={plan.duration} tracks={plan.tracks} joins={joined} selected={selected} draft={draft}
             problems={problems} onPick={hear} />
         )}
       </section>
@@ -524,6 +539,19 @@ export function Review({ job, plan, editor, bar, again }: {
         <Notes notes={job.recording_note ? [job.recording_note, ...plan.notes] : plan.notes} />
       </section>
 
+      {/* The recordings, when there's more than one; and the row that adds the next side, however many there are. */}
+      <section ref={recordingsBox} aria-label="Recordings" className="mt-4 scroll-mb-4 border border-ink bg-panel">
+        {listRecordings && (
+          <>
+            <TitleBar title={job.recordings.length > 1 ? "Recordings" : "Recording"} aside={job.recordings.length > 1 ? recordingsSaid(job) : undefined} />
+            <RecordingList job={job} onJob={recordings.onJob} />
+            {toId && <RecordingsAgain job={job} plan={plan} actions={again} />}
+          </>
+        )}
+        <div className={cx(listRecordings && "border-t border-line")}><AddRecording job={job} actions={recordings} /></div>
+      </section>
+      {recordNext && <div className="mt-4 [&>section]:mt-0">{recordNext}</div>}
+
       <Inspector foot={<OutputFoot plan={plan} onError={setError} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />}>
         {/* (Its line at the foot is the output's own when there's no room between them.) */}
         <div className="-mb-px border-b border-ink">
@@ -538,7 +566,7 @@ export function Review({ job, plan, editor, bar, again }: {
       <ActionBar
         left={(
           <Button variant="away" busy={bar.deleting} onClick={bar.onDelete}
-            {...help("The rip and its recording go to the Trash; any files made stay where they are.")}>
+            {...help(`${whatGoes(job)} Any files made stay where they are.`)}>
             Delete rip
           </Button>
         )}
@@ -555,7 +583,7 @@ export function Review({ job, plan, editor, bar, again }: {
           {bar.next && (
             <span {...help(none ? "Every track is left out. Tick Make on one to make it." : undefined)}>
               {/* (While another release is being picked, ID tracks is what the page is for.) */}
-              <Button variant={changed ? "secondary" : "primary"} onClick={bar.next.run} busy={bar.next.busy} disabled={none}>{bar.next.label}</Button>
+              <Button variant={changed || toId ? "secondary" : "primary"} onClick={bar.next.run} busy={bar.next.busy} disabled={none}>{bar.next.label}</Button>
             </span>
           )}
         </>} />

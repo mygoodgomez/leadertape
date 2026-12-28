@@ -16,6 +16,7 @@ from .plan import Plan, Report, relative
 
 ALL_CLEAR = "Every track change had a clear gap, and nothing looks cut off or out of place."
 UNMODIFIED = "The original recording was not modified (checksum verified)."
+UNMODIFIED_ALL = "The original recordings were not modified (checksums verified)."
 
 
 @dataclass
@@ -112,7 +113,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
     left_out = [name(it) for it in plan.items if not it.make]
     checks, splits = report.actionable(), report.uncertain
     return ReportData(
-        recording=plan.recordings[0].named, dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
+        recording=", ".join(r.named for r in plan.recordings), dry_run=dry_run, out_dir=str(plan.folder), making=spec.describe(),
         usual=spec.formats == ["mp3"] and spec.mp3 == "320", subfolders=spec.subfolders,
         as_recorded=spec.level == "as-recorded" and not opts.loud,
         releases=[ReportRelease(r.artist, r.album, r.year, r.genre, r.total) for r in plan.releases.values()],
@@ -126,7 +127,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
         notes=plan.notes(report) + one_file.said(plan, dry_run) + ([f"Left out, so not made: {', '.join(left_out)}."] if left_out else []),
         all_clear=None if checks or splits else ALL_CLEAR,
         closing=([f"Started at {format_time(opts.start)}; everything before it was ignored."] if opts.start else [])
-        + [UNMODIFIED])
+        + [UNMODIFIED if len(plan.recordings) == 1 else UNMODIFIED_ALL])
 
 
 # --- as Markdown -----------------------------------------------------------------------------------------------

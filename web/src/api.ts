@@ -13,8 +13,8 @@ import type {
 } from "./api.gen";
 export type {
   Activity, AppSettings, CleanSettings, CleanStats, CleanupLevel, Clicks, EqSettings, FilesThere, FolderNow, FoldersNow, InputDevice, InputDevices, Job, LiveState,
-  LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Fix, Format, NameExampleResult, OutputSettings, PlanCheck,
-  JoinedTrack, PlanMark, PlanOneFile, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
+  LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
+  JoinedTrack, PlanMark, PlanOneFile, PlanRecording, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
   Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, FoundTrack, IdAgain, Lookup, Pressing, ReleaseLength, ReleaseTrack, SearchAnswer,
 } from "./api.gen";
@@ -167,6 +167,11 @@ export const api = {
   ripWhereItIs: (body: LocalRecording) => call<Job>("POST", "/api/inbox/local", body),
   /** In the Mac app: the rip's recording, moved, found again; refused if it's a different recording. */
   locate: (id: string, path: string) => call<Job>("POST", `/api/jobs/${id}/locate`, { path }),
+  /** The rip's next side: a recording added after those it has, by its name in the Recordings folder or, in the Mac app, its
+   * whole path. */
+  addRecording: (id: string, recording: string) => call<Job>("POST", `/api/jobs/${id}/recordings`, { recording }),
+  /** The rip's recordings (their paths) in another order, or without one. */
+  arrangeRecordings: (id: string, recordings: string[]) => call<Job>("PUT", `/api/jobs/${id}/recordings`, { recordings }),
   /** Make the files. Files of the same names already there: refused (`filesThere` says which) unless `replace`. */
   render: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/render`, { replace }),
   /** The success screen has been shown: the rip opens to its review from now on. */
@@ -210,8 +215,9 @@ export const api = {
   /** Move the files an earlier make left behind to the Trash. */
   /** Where a made-up track's first file would go with these settings, or what's wrong with them. */
   nameExample: (output: OutputSettings) => call<NameExampleResult>("POST", "/api/names/example", output),
-  peaks: (id: string) => readPeaks(`/api/jobs/${id}/peaks`, "No waveform for this rip."),
-  /** How long the rip's recording is, its sample rate and bit depth, once it's in. */
+  /** The rip's waveform; with `n`, that of one of its recordings (0: the first) by itself. */
+  peaks: (id: string, n?: number) => readPeaks(`/api/jobs/${id}/peaks${n === undefined ? "" : `?n=${n}`}`, "No waveform for this rip."),
+  /** How long the rip's (first) recording is, its sample rate and bit depth, once it's in. */
   recording: (id: string) => call<RecordingInfo>("GET", `/api/jobs/${id}/recording`),
   /** A made file's waveform, from the file's start (offset 0). A track's formats share one. */
   filePeaks: (id: string, name: string) =>
@@ -219,6 +225,9 @@ export const api = {
   /** `version` changes whenever the settings that shape the audio do, so the player fetches it again. */
   audioUrl: (id: string, start: number, end: number, variant: Variant = "original", version = "") =>
     `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&variant=${variant}&v=${encodeURIComponent(version)}`,
+  /** A stretch of one of the rip's recordings (0: the first), by its own time, as it is. */
+  recordingUrl: (id: string, n: number, start: number, end: number) =>
+    `/api/jobs/${id}/audio?start=${start.toFixed(3)}&end=${end.toFixed(3)}&n=${n}`,
   clicks: (id: string, start: number, end: number) =>
     call<Clicks>("GET", `/api/jobs/${id}/clicks?start=${start.toFixed(3)}&end=${end.toFixed(3)}`),
   fileUrl: (id: string, name: string) => `/api/jobs/${id}/files/${encodeURIComponent(name)}`,
@@ -258,6 +267,8 @@ export const api = {
   stopCheck: () => ownTask(fetch("/api/record/stop-check", { method: "POST", keepalive: true, headers: { "x-leadertape-token": host.token } })
     .then((res) => handle<RecordStatus>(res))),
   discardTake: () => call<RecordStatus>("POST", "/api/record/discard"),
+  /** Start side B again: the sides before the one playing, whose needle was first dropped at `at`, are the rip's recording. */
+  sideAgain: (at: number) => call<RecordStatus>("POST", "/api/record/side-again", { at }),
   setSplit: () => call<RecordStatus>("POST", "/api/record/split"),
   undoSplit: () => call<RecordStatus>("POST", "/api/record/split/undo"),
   dismissAdvice: (id: string) => call<RecordStatus>("POST", `/api/record/dismiss/${encodeURIComponent(id)}`),

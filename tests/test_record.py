@@ -137,9 +137,6 @@ def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, mo
     server.recorder.wait(30)
     job = rip_after_find_tracks(server, rip)       # Find tracks ran, with the tracklist kept (on next to no music)
     assert job["status"] in ("review", "failed") and job["stage"] == "analyse"
-    # A rip that has its take isn't recorded into again.
-    r = server.post("/api/record", json={"job": rip})
-    assert r.status_code == 400 and "has its recording already" in r.json()["detail"]
     assert server.post("/api/record", json={"job": "no-such-rip"}).status_code == 404
 
 
@@ -184,7 +181,7 @@ def test_id_tracks_is_told_the_splits(server, tmp_path, monkeypatch):
     """The first time, and each time it's run again."""
     from leadertape.rip import pipeline
     told, real = [], pipeline.analyse
-    monkeypatch.setattr(pipeline, "analyse", lambda opts, services, known: (told.append(known.splits), real(opts, services, known))[1])
+    monkeypatch.setattr(pipeline, "analyse", lambda opts, services, known: (told.append(known[0].splits), real(opts, services, known))[1])
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40), T.groove(4)))), speed=20)
     rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
     recorded(server.recorder, 10)

@@ -170,7 +170,8 @@
        ]
       ]
      }
-    ]
+    ],
+    "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6"
    },
    {
     "kind": "balance",
@@ -178,7 +179,8 @@
     "db": 1.804,
     "mains": null,
     "harmonics": [],
-    "heard": []
+    "heard": [],
+    "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6"
    }
   ],
   "unrecorded": [],
@@ -292,7 +294,8 @@
     "id": "split 30.000",
     "at": 30.0,
     "release_id": "TEST Artist — TEST EP",
-    "release_track": null
+    "release_track": null,
+    "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6"
    }
   ],
   "joined": [
@@ -317,7 +320,8 @@
      20.01
     ],
     "found": null,
-    "version": 1
+    "version": 1,
+    "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6"
    }
   ]
  },
@@ -361,50 +365,54 @@
    }
   },
   "checks": [],
-  "stages": [
+  "cleaning": [
    {
-    "step": "declick",
-    "engine": "targeted",
-    "params": {
-     "k": 20.0
-    }
-   },
-   {
-    "step": "decrackle",
-    "engine": "crackle",
-    "params": {
-     "k": 7.0
-    }
-   },
-   {
-    "step": "derumble",
-    "engine": "fir",
-    "params": {
-     "cutoff_hz": 20,
-     "order": 8
-    }
-   },
-   {
-    "step": "dehiss",
-    "engine": "hiss",
-    "params": {
-     "nr": 8.0
+    "stages": [
+     {
+      "step": "declick",
+      "engine": "targeted",
+      "params": {
+       "k": 20.0
+      }
+     },
+     {
+      "step": "decrackle",
+      "engine": "crackle",
+      "params": {
+       "k": 7.0
+      }
+     },
+     {
+      "step": "derumble",
+      "engine": "fir",
+      "params": {
+       "cutoff_hz": 20,
+       "order": 8
+      }
+     },
+     {
+      "step": "dehiss",
+      "engine": "hiss",
+      "params": {
+       "nr": 8.0
+      }
+     }
+    ],
+    "gap": [
+     1.0,
+     3.0
+    ],
+    "noise": {
+     "stretches": [
+      [
+       1.0,
+       3.0
+      ]
+     ],
+     "sides": []
     }
    }
   ],
-  "gap": [
-   1.0,
-   3.0
-  ],
-  "noise": {
-   "stretches": [
-    [
-     1.0,
-     3.0
-    ]
-   ],
-   "sides": []
-  },
   "chain": [
    "declick (Leadertape: k 20.0)",
    "decrackle (Leadertape: k 7.0)",

@@ -10,7 +10,7 @@ from ..catalogs import genres
 from ..inputs import format_time
 from ..rip import arranging, one_file, output
 from ..rip.plan import NO_SPEED, Plan, relative
-from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, FAULTS, PRESETS, CleanSpec
+from ..sound.sound_types import CLICK_LEVELS, CRACKLE_LEVELS, PRESETS, CleanSpec
 from .jobs import cover_url
 
 PLAY_ORDER = ("mp3", "flac", "wav", "alac", "aiff")      # what a browser is likeliest to play first: only Safari plays AIFF
@@ -132,7 +132,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
         })
     r = plan.result or plan.report
     return {
-        "recording": plan.recording.name, "duration": plan.info["duration"], "sample_rate": plan.info["sample_rate"],
+        "recording": plan.recording.name, "duration": plan.duration, "sample_rate": max(r.info["sample_rate"] for r in plan.recordings),
+        "recordings": [{"name": r.path.name, "at": r.at, "length": r.length, "checksum": r.checksum} for r in plan.recordings],
         "start": plan.offset, "releases": releases, "tracks": tracks,
         "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place[c.id], "at": c.at,
                     "release": c.release, "about": c.about, "fix": plan.fix_for(c)} for c in checks],
@@ -158,8 +159,8 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
                     "fine": not plan.wow_sides() and plan.wow_measured()},
             "speed": {"on": plan.options.fix_speed, "by": plan.speed_text(), "why": plan.speed_why(),
                       "said": plan.speed_said(), "fine": plan.speed_why() == NO_SPEED},
-            "fixes": [{"kind": f.kind, "name": f.fix, "on": f.kind in plan.options.fixes}
-                      for f in sorted(plan.faults, key=lambda f: FAULTS.index(f.kind))],
+            "fixes": [{"kind": plan.fault_key(f), "name": plan.fix_name(f), "on": plan.fault_key(f) in plan.options.fixes}
+                      for f in plan.found_faults],
             "levels": [{"level": name, **{k: getattr(CleanSpec(**preset), k) for k in ("derumble", "declick", "decrackle", "dehiss")}}
                        for name, preset in (("none", {}), *PRESETS.items())],
         },
@@ -169,8 +170,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
 
 def plain_mark(plan: Plan, m) -> dict:
     """A click marked by hand, as the page shows it."""
-    sr = plan.info["sample_rate"]
-    found = m.found.peak / sr if m.found else None
+    found = plan.found_at(m)
     return {"at": m.at, "search": list(m.search), "found": round(found, 5) if found is not None else None,
             "track": plan.track_at(found if found is not None else m.at)}
 
@@ -200,14 +200,15 @@ def listening_spots(plan: Plan, span: float = 20.0) -> list[dict]:
             out.append({"label": "The quietest passage", "start": plan.offset + quiet / fps})
             out.append({"label": "The loudest part", "start": plan.offset + loud / fps})
     for s in out:
-        s["start"] = round(min(s["start"], plan.info["duration"] - span), 2)
+        s["start"] = round(min(s["start"], plan.duration - span), 2)
         s["end"] = round(s["start"] + span, 2)
     return out
 
 
 def split_info(plan: Plan, i: int) -> dict | None:
-    """The split after track i: where it is, why it might be wrong, and the other places it could go."""
-    if i >= len(plan.items) - 1:
+    """The split after track i: where it is, why it might be wrong, and the other places it could go. None after the last
+    on a recording, which nothing goes past."""
+    if i >= len(plan.items) - 1 or arranging.at_a_join(plan, i):
         return None
     seg = plan.items[i].segment
     at = seg.split_after.time if seg.split_after else (seg.cut_end + plan.items[i + 1].segment.cut_start) / 2
@@ -232,7 +233,7 @@ def reasons(plan: Plan, i: int, doubt) -> list[str]:
 
 def plain_cleanup(plan: Plan) -> list[str]:
     """The cleanup and loudness steps in plain words, for the page."""
-    out = [f.fix for f in plan.fixing()]
+    out = [plan.fix_name(f) for f in plan.fixing()]
     if plan.options.clean and plan.options.clean.declick == "marked":
         out.append("Click repair (only the clicks marked by hand)")
     for s in plan.stages:
