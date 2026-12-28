@@ -10,6 +10,7 @@ import pytest
 from e2e import (ASKED, AWAY, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
                  in_review, live_jobs, made, made_seen, notice_look, resize, shoot, shown_in_finder, until,
                  until_idle)
+from leadertape.server.written import would_write
 
 
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
@@ -286,7 +287,7 @@ def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
     go_on = second_held(monkeypatch)
     plan_url = analysed(page, server)
     job = plan_url.split("/")[-2]
-    first = live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0][0][0]
+    first = would_write(live_jobs(server).plan_to_make(job))[0][0][0]
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     rows = making.get_by_role("listitem")
 
@@ -324,7 +325,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     go_on = second_held(monkeypatch)
     plan_url = analysed(page, server, cleanup={"declick": "normal"})
     job = plan_url.split("/")[-2]
-    tracks = [files[0] for files in live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0]]
+    tracks = [files[0] for files in would_write(live_jobs(server).plan_to_make(job))[0]]
     page.get_by_role("button", name="Make 2 MP3s").click()
     making = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     first, second = making.get_by_role("listitem").first, making.get_by_role("listitem").nth(1)
@@ -388,7 +389,7 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     # replacing it (and not about a file at the report's name, whoever wrote it: that's Leadertape's). Cancel
     # leaves it.
     jobs.plan(job).report_file.write_text("the person's own")
-    theirs = jobs.would_write(jobs.plan_to_make(job))[0][0][0]           # the first track's MP3
+    theirs = would_write(jobs.plan_to_make(job))[0][0][0]           # the first track's MP3
     with theirs.open("ab") as f:
         f.write(b"the person's own")
     kept = theirs.read_bytes()

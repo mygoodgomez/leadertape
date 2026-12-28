@@ -15,7 +15,7 @@ from ...catalogs import metadata
 from ...rip import art
 from ...rip.plan import Plan
 from .. import schemas
-from ..jobs import ACTIVE, STOPPED
+from ..job import ACTIVE, STOPPED
 from ..shared import Shared
 from ..views import summarise
 
@@ -170,7 +170,7 @@ def add(app: FastAPI, shared: Shared) -> None:
                 if snapshot != last:
                     last = snapshot
                     yield f"event: job\ndata: {snapshot}\n\n"
-                checking = job.fit is not None and job.fit["state"] == "checking"     # (it may start ID tracks)
+                checking = job.fit is not None and job.fit.state == "checking"     # (it may start ID tracks)
                 if job.status not in (*ACTIVE, "recording") and not checking:
                     yield "event: end\ndata: {}\n\n"
                     return

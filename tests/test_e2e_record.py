@@ -499,11 +499,11 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
     expect(monitor).to_have_attribute("aria-pressed", "true")
-    until_true(lambda: recorder.mode == "record" and recorder.monitor_proc is not None
+    until_true(lambda: recorder.mode == "record" and recorder.monitor.proc is not None
           and page.request.get(record_server + "api/record").json()["monitor_output"])
     page.mouse.move(*AWAY)
     shoot(page, "8c-recording-monitor-on")
-    os.kill(recorder.monitor_proc.pid, signal.SIGKILL)
+    os.kill(recorder.monitor.proc.pid, signal.SIGKILL)
     expect(monitor).to_have_attribute("aria-pressed", "false", timeout=10_000)
     expect(page.get_by_text("Monitoring stopped unexpectedly.")).to_be_visible()
     page.mouse.move(*AWAY)
@@ -554,7 +554,7 @@ def test_the_monitor_is_greyed_out_for_the_macs_microphone_in_the_browser(microp
     token = page.evaluate("document.querySelector('meta[name=leadertape-token]').content")
     r = page.request.post(server + "api/record/monitor/on", headers={"x-leadertape-token": token})
     assert r.status == 400 and "doesn't play a microphone" in r.json()["detail"]
-    assert served[server].state.recorder.monitor_proc is None
+    assert served[server].state.recorder.monitor.proc is None
     page.goto(server + "#/settings/recording")
     expect(monitor).to_be_disabled()
     page.goto(server + "#/rips")
@@ -655,7 +655,7 @@ def test_a_recording_is_saved_before_its_tracks_are_IDd_in_the_browser(offline_r
     from playwright.sync_api import expect
     from leadertape.capture import keeping
     from leadertape.capture.take import partial
-    from leadertape.server.jobs import Settings
+    from leadertape.server.job import Settings
     from leadertape.sound import wavfile
     rec, tracklist = offline_rip
     folder, held = tmp_path / "inbox", threading.Event()

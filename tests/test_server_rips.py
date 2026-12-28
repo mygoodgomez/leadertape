@@ -17,7 +17,7 @@ from api_client import TOKEN, TRACKLIST, in_folder, rip_of, start, upload, wait
 
 def test_the_page_and_the_server_agree_on_what_waits_on_you():
     """The sidebar's To review count is the server's; the To review list is the page's. Both from one list."""
-    from leadertape.server.jobs import YOUR_TURN
+    from leadertape.server.job import YOUR_TURN
     api_ts = (Path(__file__).parents[1] / "web" / "src" / "api.ts").read_text()
     page = re.search(r"export const YOUR_TURN: Status\[\] = \[([^\]]*)\]", api_ts)[1]
     assert tuple(re.findall(r'"(\w+)"', page)) == YOUR_TURN

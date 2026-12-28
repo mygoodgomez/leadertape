@@ -1,6 +1,6 @@
 """The tracks a make has finished, kept as it goes, so one that's stopped (or fails, or is quit) can be gone on with
 without making them again: each track's figures and what was said of it, which the report needs, and which files they
-are, as they were left (the server's `written.json`, server/jobs.py). Thrown away once the make is done.
+are, as they were left (the server's `written.json`, server/written.py). Thrown away once the make is done.
 
 A finished track is used again only while nothing its files are made from has changed (`Plan.fingerprint`) and all of
 its files are as the make left them."""
@@ -11,7 +11,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .plan import MADE, Check, Item, _dump, _load
+from . import as_json
+from .plan import MADE, Check, Item
 
 if TYPE_CHECKING:
     import numpy as np
@@ -31,20 +32,20 @@ class Finished:
 
     @classmethod
     def of(cls, it: Item, checks: list[Check], clicks: int | None, counts: dict | None) -> Finished:
-        return cls({name: _dump(getattr(it, name)) for name in MADE}, [replace(c) for c in checks], clicks, counts)
+        return cls({name: as_json.dump(getattr(it, name)) for name in MADE}, [replace(c) for c in checks], clicks, counts)
 
     def to(self, it: Item) -> None:
         """Give the track what it had from the make."""
-        was = _load(Item, {"title": it.title, "artist": it.artist, "album": it.album, "listed": it.listed, **self.made})
+        was = as_json.load(Item, {"title": it.title, "artist": it.artist, "album": it.album, "listed": it.listed, **self.made})
         for name in MADE:
             setattr(it, name, getattr(was, name))
 
     def to_dict(self) -> dict:
-        return _dump(self)
+        return as_json.dump(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> Finished:
-        return _load(cls, d)
+        return as_json.load(cls, d)
 
 
 class Kept:

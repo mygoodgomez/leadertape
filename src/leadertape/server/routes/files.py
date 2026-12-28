@@ -14,6 +14,7 @@ from .. import schemas
 from ..jobs import FilesThere, cover_url
 from ..shared import Shared
 from ..views import PLAY_ORDER, made_files
+from ..written import would_write
 
 MEDIA_TYPES = {f.ext: f.mime for f in output.FORMATS.values()}
 
@@ -185,7 +186,7 @@ def add(app: FastAPI, shared: Shared) -> None:
             (show_in_finder or inputs.reveal)(*shown)
             return {"opened": str(shown[0])}
         if there:
-            tracks, _ = jobs.would_write(plan)         # (not the report, which isn't asked about)
+            tracks, _ = would_write(plan)         # (not the report, which isn't asked about)
             named = {name_in(plan.folder, f): f for made in tracks for f in made}
         else:
             named = {name: f for name, (_, f) in made_files(plan).items()}

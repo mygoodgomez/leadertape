@@ -21,7 +21,7 @@ from leadertape.capture.take import partial
 from leadertape.rip import pipeline
 from leadertape.rip.output import OutputSpec
 from leadertape.server.app import create_app
-from leadertape.server.jobs import Settings
+from leadertape.server.job import Settings
 from leadertape.sound import audio, wavfile
 
 import takes as T

@@ -17,7 +17,8 @@ from ..catalogs.services import Services
 from ..rip import migrate
 from ..rip.plan import Options
 from . import schemas
-from .jobs import JobManager, Settings
+from .job import Settings
+from .jobs import JobManager
 from .notices import Notifier, Show
 from .previews import PreviewCache
 from .recorder import Recorder

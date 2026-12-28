@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from leadertape.capture import rig
-from leadertape.rip import plan
+from leadertape.rip import as_json, plan
 from leadertape.sound import sound_types, speed, track_edges, wow
 from leadertape.sound.cleanup import clean, clicks
 
@@ -117,7 +117,7 @@ def test_two_who_need_the_sound_code_at_once_both_get_it_whole(tmp_path):
     parts = ["track_edges", "waveform", "pipeline", "clean", "recording_cache", "preview", "fitting", "limiter"]
     assert run(tmp_path, """
 import importlib, sys, threading
-from leadertape.rip import plan
+from leadertape.rip import as_json, plan
 start, got = threading.Barrier(len(sys.argv) - 1), []
 def need(part):
     start.wait()
@@ -144,6 +144,6 @@ def test_the_sound_modules_export_the_types_they_always_did():
 
 def test_a_plan_saves_numpys_numbers_as_its_own(tmp_path):
     """What measures the sound gives numpy's numbers: they're saved as Python's, and an array isn't."""
-    got = plan._dump({"a": np.float64(0.1), "b": np.float32(0.5), "c": np.int64(3), "d": np.bool_(True),
+    got = as_json.dump({"a": np.float64(0.1), "b": np.float32(0.5), "c": np.int64(3), "d": np.bool_(True),
                       "e": np.zeros(3), "f": (np.float64(1), {np.int64(2), 1}), "g": 0.1})
     assert json.dumps(got) == '{"a": 0.1, "b": 0.5, "c": 3, "d": true, "e": null, "f": [1.0, [1, 2]], "g": 0.1}'

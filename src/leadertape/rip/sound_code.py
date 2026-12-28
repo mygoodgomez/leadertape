@@ -14,4 +14,4 @@ by different parts could find one half made. The types are in sound_types.py, fo
 from ..capture import rig  # noqa: F401
 from ..sound import audio, levels, speed, track_edges, wow  # noqa: F401
 from ..sound.cleanup import clean, clicks, crackle, hiss, limiter  # noqa: F401
-from . import fitting, pipeline, preview, recording_cache, waveform  # noqa: F401
+from . import fitting, making, pipeline, preview, recording_cache, waveform  # noqa: F401

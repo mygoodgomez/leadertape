@@ -135,11 +135,12 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 - `mac/`: the Mac app (see [Building the Mac app](#building-the-mac-app)). `Sources/Leadertape/`: the shell, in Swift, a Swift package with no Xcode project (`main.swift` says which file does what). `build.sh`: makes the app; `build-ffmpeg.sh`: its ffmpeg and ffprobe, and the libraries they share; `requirements.lock`: the very files of Leadertape's dependencies the app has (`build.sh lock` makes it); `Info.plist.in`; `icon/`: the app's icon, `Leadertape.icon` (an Icon Composer document: open it in Icon Composer, or edit its SVGs and `icon.json`), and `make.sh`, which makes the icon from it on each build, with Liquid Glass when Xcode 26 or later is there and flat when it isn't (run `mac/icon/make.sh` and look at the previews it made in `mac/build/icon/previews`); `licences/`: licence texts the packages don't carry themselves. `check.sh`: the app, launched and recorded with.
 - `src/leadertape/`: the engine, in packages, with what they all share beside them.
   - `rip/`: a rip, from its recording to its files.
-    - `pipeline.py`: running an ID (`analyse`) and a make (`render`): the order of the steps, what each is told, and how far a make has got. The steps themselves:
+    - `pipeline.py`: running an ID (`analyse`): the order of the steps, and what each is told. `making.py`: a make (`render`): each track cleaned, encoded and tagged, how far it has got, and what came of it. The steps themselves:
       - `release_info.py`: the release for a tracklist (`find_releases`): read from its link, or looked up in the catalogs, or made from the tracklist itself. It needs nothing of the recording.
       - `recording_cache.py`: what's worked out from a recording once and kept: its checksum and its samples' checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
       - `checking.py`: the checks of the recording (with `sound/levels.py` and `capture/rig.py`), and each side's wow and speed measured (with `sound/wow.py` and `sound/speed.py`).
       - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
+    - `finished.py`: the tracks a make has finished, kept as it goes, so one that stopped can be gone on with. `as_json.py`: dataclasses as JSON and back, as those and a plan are saved.
     - `waveform.py`: the waveform as the page draws it, and a made file's peaks and its play button's meter.
     - `fitting.py`: the release picked, checked against the recording (`recorded.fit`) before ID tracks.
     - `recorded.py`: which of a release's tracks are on the recording, from their lengths.
@@ -196,8 +197,8 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
     - `views.py`: what the page is told about a plan, as plain functions that need no server.
     - `previews.py`: the cache of the stretches of a recording the page plays.
     - `schemas.py`: every shape the API sends or accepts. The server checks its answers against them, and `python -m leadertape.server.openapi` generates the page's TypeScript types from them (`web/src/api.gen.ts`). A test fails if that file is out of date.
-    - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records.
-    - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, gives the recording to the rip at Stop, and settles recordings left unfinished.
+    - `jobs.py`: the rips, from the moment Record is pressed (or a file is dropped), each in its own folder (with the release info it was given, and its recording's checksum, so a recording that's moved can be found again: `locate`); ID'ing tracks and making files run one at a time in a background thread, held while something records. `job.py`: one rip as it's saved (`job.json`); `written.py`: what a make has written so far (`written.json`), so one that stopped can be gone on with; `left_alone.py`: the rips this version can't read, and what's said of them.
+    - `recorder.py`: the recording (a "take" in the code): starts the recording process for its rip, keeps what it says for the page, and gives the recording to the rip at Stop. `unfinished.py`: the recordings that didn't finish, made whole and given to their rips; `monitor.py`: the input played through the Mac's output meanwhile.
     - `notices.py`: the macOS notifications, each sent only if switched on in Settings.
     - `shell.py`: `serve --app`, the engine as the Mac app starts it: a ready line, the notifications and what's running as JSON on stdout, the app's own token, and stopping when stdin closes; and what the app asks before quitting.
     - `webbuild.py`: builds the page, at install and when `serve` finds it out of date.
@@ -236,13 +237,14 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `catalogs/tracklist.py`, `catalogs/links.py` | `test_tracklist.py` |
 | `rip/release_info.py`, `catalogs/services.py`, `catalogs/discogs.py`, `catalogs/musicbrainz.py`, `catalogs/genres.py`, `catalogs/metadata.py` | `test_services.py`, `test_musicbrainz.py`, `test_misc.py` |
 | `rip/pipeline.py`, `rip/plan.py`, `rip/preview.py`, `events.py` | `test_plan.py`, `sound/test_make_progress.py` |
+| `rip/making.py`, `rip/finished.py`, `server/written.py` | `test_output.py`, `test_server_files.py`, `sound/test_make_progress.py`, `sound/test_fixes.py`, `sound/test_wow.py`, `sound/test_speed.py` |
 | `rip/encoding.py` | `test_output.py`, `sound/test_loud.py`, `sound/test_speed.py`, `sound/test_make_progress.py` |
 | `rip/checking.py` | `sound/test_levels.py`, `sound/test_rig.py`, `sound/test_wow.py`, `sound/test_speed.py` |
 | `rip/recording_cache.py`, `rip/waveform.py` | `test_server_review.py`, `test_server_files.py`, `test_plan.py`, `sound/test_audio.py` |
 | `rip/output.py`, `rip/tagging.py`, `rip/archive.py` | `test_output.py`, `test_covers.py` |
 | `rip/art.py` | `test_covers.py` |
 | `rip/reporting.py` | `test_reporting.py` |
-| `rip/migrate.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
+| `rip/migrate.py`, `rip/as_json.py`, `server/job.py`, `server/left_alone.py`, `settings.py`, `tests/fixtures/` | `test_migrate.py` |
 | `sound/cleanup/clean.py`, `sound/cleanup/clicks.py` | `sound/test_clean.py`, `sound/test_clicks.py` |
 | `sound/sound_types.py`, `rip/sound_code.py` | `test_sound_code.py`, `test_plan.py`, `sound/test_clean.py`, `test_server_cleanup.py` |
 | `sound/cleanup/crackle.py` | `sound/test_crackle.py` |
@@ -253,7 +255,8 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `capture/live.py` | `sound/test_live.py` |
 | `rip/recorded.py` | `test_recorded.py` |
 | `sound/audio.py`, `sound/track_edges.py`, `inputs.py` | `sound/test_audio.py`, `test_misc.py` |
-| `sound/wavfile.py`, `capture/take.py`, `capture/record_worker.py`, `server/recorder.py` | `test_record.py` |
+| `sound/wavfile.py`, `capture/take.py`, `capture/record_worker.py`, `server/recorder.py`, `server/unfinished.py` | `test_record.py`, `test_keeping.py` |
+| `capture/monitor_worker.py`, `server/monitor.py` | `test_monitor.py` |
 | `capture/keeping.py`, the samples' checksum in `sound/audio.py` | `test_keeping.py`, `test_server_mac_app.py` |
 | `capture/coreaudio.py` | `sound/test_coreaudio.py` (macOS only) |
 | `server/app.py`, `server/routes/`, `server/shared.py`, `server/jobs.py` | `test_server_*.py`, `test_record.py`, `test_notifications.py` |

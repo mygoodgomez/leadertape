@@ -29,7 +29,7 @@ def test_settings(client, tmp_path, monkeypatch):
     assert s["clean"] == "light" and s["discogs_token_set"] and s["loud_max_gr_db"] == 5
     assert client.put("/api/settings", json={"loud_max_gr_db": 12.5}).status_code == 400
     # A rip started with it limits at most that much.
-    from leadertape.server.jobs import Settings
+    from leadertape.server.job import Settings
     assert Settings(loud=True, loud_max_gr_db=5).specs()[1].max_gr_db == 5
     assert oct(paths.env_file().stat().st_mode & 0o777) == "0o600"
     assert "DISCOGS_TOKEN=TEST-token" in paths.env_file().read_text().splitlines()

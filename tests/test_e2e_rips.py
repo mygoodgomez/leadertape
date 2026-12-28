@@ -5,6 +5,7 @@ import re
 
 from conftest import make_recording
 from e2e import AWAY, RECORDING, TAB, files_box, found, live_jobs, shoot, until
+from leadertape.server.written import would_write
 
 
 def tiles(page):
@@ -189,7 +190,7 @@ def test_going_on_with_a_rip_from_rips_in_the_browser(server, page, tmp_path, mo
     encode = encoding.encode_track
     monkeypatch.setattr(encoding, "encode_track", lambda *a, **k: 1 / 0)
     job, headers = found(page, server)
-    out = live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0][1][0]             # (one it won't have got to)
+    out = would_write(live_jobs(server).plan_to_make(job))[0][1][0]             # (one it won't have got to)
     assert page.request.post(f"{server}api/jobs/{job}/render", headers=headers).ok
     until(page, server, job, "failed", timeout=60)
     monkeypatch.setattr(encoding, "encode_track", encode)
