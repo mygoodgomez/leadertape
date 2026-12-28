@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CleanSettings, CleanupLevel, Plan } from "./api";
-import { asItWas, atLevel, levelNow, levelText } from "./levels";
+import { asItWas, atLevel, levelNow, levelText, takesOut } from "./levels";
 
 const LEVELS: CleanupLevel[] = [
   { level: "none", derumble: false, declick: null, decrackle: null, dehiss: null },
@@ -25,6 +25,15 @@ describe("the cleanup's levels", () => {
     const own = { ...OFF, mono_bass: 100, tracks: [2] };
     expect(atLevel(own, LEVELS[3])).toEqual({ derumble: true, declick: "normal", decrackle: "gentle", dehiss: 6, mono_bass: 100, tracks: [2] });
     expect(levelNow(own, LEVELS)).toBe("none");
+  });
+  it("lists what a level takes out, with the rumble filter as it's set beside it", () => {
+    expect(takesOut("none", null)).toEqual(["Nothing taken out"]);
+    expect(takesOut("light", null)).toEqual(["Loud clicks", "Rumble"]);
+    expect(takesOut("standard", null)).toEqual(["Clicks", "Rumble"]);
+    expect(takesOut("heavy", null)).toEqual(["Clicks", "Rumble", "Some crackle", "Some hiss"]);
+    expect(takesOut("standard", false)).toEqual(["Clicks"]);
+    expect(takesOut("none", true)).toEqual(["Rumble"]);
+    expect(takesOut("none", false)).toEqual(["Nothing taken out"]);
   });
   it("says what the level does, or only that it's your own", () => {
     expect(levelText("standard")).toBe("Clicks and turntable rumble.");

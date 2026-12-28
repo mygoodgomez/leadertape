@@ -49,12 +49,12 @@ def test_a_folder_leadertape_isnt_allowed_to_use_in_the_browser(own_folders, pag
         page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text("Leadertape isn't allowed to use Music › Vinyl. Choose another folder.")
         expect(main.get_by_role("button", name="Open System Settings")).to_have_count(0)
-        expect(page.get_by_label("Recordings folder")).to_have_value("Music › Vinyl")       # still the one set
-        files = page.get_by_label("Processed files folder")
+        recordings, files = (page.get_by_role("group", name=name) for name in ("Recordings folder", "Processed files folder"))
+        expect(recordings.get_by_role("button").first).to_have_text("Music › Vinyl")        # still the one set
         with refusing(elsewhere, 0o500):
-            files.focus()
-            files.fill("~/Music/Elsewhere")
-            files.press("Enter")
+            files.get_by_role("button", name=re.compile("^Change")).click()
+            files.get_by_role("textbox").fill("~/Music/Elsewhere")
+            files.get_by_role("textbox").press("Enter")
             expect(main.get_by_role("alert").filter(has_text="Elsewhere")).to_have_text(
                 "Leadertape isn't allowed to use Music › Elsewhere. Choose another folder.")
         assert page.request.get(server + "api/settings").json()["files_folder"] != str(elsewhere)
@@ -151,7 +151,7 @@ def test_system_settings_in_the_words_of_the_macs_macos_in_the_browser(fake_host
         page.goto(server + "#/settings/files-and-output")
         expect(refused).to_have_text(f"Leadertape isn't allowed to use {shown(vinyl)}. Choose another folder.")
     page.reload()                                         # (the page asks the engine once a load)
-    expect(page.get_by_role("textbox", name="Recordings folder")).to_be_visible()
+    expect(page.get_by_role("group", name="Recordings folder")).to_be_visible()
     page.goto(server + "#/settings/notifications")
     page.get_by_role("button", name="Send a test notification").click()
     expect(page.get_by_role("main").get_by_text("Sent.", exact=True)).to_be_visible()

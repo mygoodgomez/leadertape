@@ -10,7 +10,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle
+from e2e import AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle, until_true
 
 TODAY = re.compile(r"^Today, \d{1,2}:\d\d [AP]M")       # what a rip with no release info is called: when it was started
 
@@ -516,15 +516,6 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     expect(monitor).to_have_attribute("aria-pressed", "false")
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^Rips")).click()
     until_idle(page, record_server, 5)
-
-
-def until_true(what, timeout: float = 15.0):
-    """Until `what()` is true; its value."""
-    deadline = time.monotonic() + timeout
-    while not (got := what()):
-        assert time.monotonic() < deadline, "not in time"
-        time.sleep(0.1)
-    return got
 
 
 @pytest.fixture

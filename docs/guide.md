@@ -166,7 +166,7 @@ The first time, macOS asks whether Leadertape may use the microphone (from sourc
 
 ## Notifications
 
-Leadertape shows a notification when something happens that you may not be watching, and clicking it opens the rip. **Show system notifications**, under **Notifications** in **Settings**, turns them all off or on; while it's on, each can be switched off on its own. They're all on to start with:
+Leadertape shows a notification when something happens that you may not be watching, and clicking it opens the rip. **Settings › Notifications** shows each as it looks, with a switch; **All notifications**, at the top, turns them all off or on, and sits halfway while some are on. They're all on to start with:
 
 - **Ready to review**: ID'ing tracks finished.
 - **Files made**: making the files finished.
@@ -174,7 +174,7 @@ Leadertape shows a notification when something happens that you may not be watch
 - **A recording stopped by itself**: the interface went away, the disk is almost full, or the recorder stopped, while the record is still playing.
 - **A recording reached the end of the record**: with **Auto-stop recording when the record ends**, the run-out groove has played, or the needle's been up, for the time chosen after the music.
 
-Switching them all off keeps which ones were on, for when they're switched back on. A change counts from the next notification. **Send a test notification** sends one whichever are switched on, to check that macOS shows them.
+Switched all off, then on again, all five are on. A change counts from the next notification. **Send a test notification** sends one whichever are on, unless they're all off, to check that macOS shows them.
 
 ## What's made
 
@@ -221,7 +221,7 @@ WAV files get a plain PCM header (some players refuse the extended kind ffmpeg w
 | `{total}` | how many tracks the release has | 4 |
 | `{date}` | the day the recording was made | 2026-12-07 |
 
-A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. A recording with two releases on it makes a folder for each, with the report in the first. If a folder name comes out empty (a rip with no artist or album, say), the folder is `Vinyl Rips <recording date>`. **Settings › Files & Output** shows where a track would go, and what it would be called, as you type.
+A field that's empty for a track drops out, with the separator next to it and any brackets around it, so `{catno} - {artist} - {title}` names a track with no catalogue number `Artist - Title`. In the folder name, `/` makes subfolders: `{album_artist}/{album} [{catno}]`. Characters a file name can't have are replaced with `-`, and a name that two tracks share gets ` (2)`. A recording with two releases on it makes a folder for each, with the report in the first. If a folder name comes out empty (a rip with no artist or album, say), the folder is `Vinyl Rips <recording date>`. In **Settings › Files & Output**, and in a rip's review, the same names are made of blocks, with no fields to remember: **+** adds one at the end, its cross takes it out, dragging it (or the arrow keys on it) moves it, and pressing the mark between two changes that. **Your own words** is a block to type in. Under them is what a file would be called.
 
 ### The cue sheet
 

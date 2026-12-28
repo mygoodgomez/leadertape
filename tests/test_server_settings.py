@@ -132,6 +132,20 @@ def test_make_files_writes_into_the_folder_set_now(own_folders, tmp_path):
     assert made["status"] == "done" and second.parent == tmp_path / "TEST made" and len(list(second.glob("*.mp3"))) == 2
 
 
+def test_a_folder_set_is_shown_in_the_finder(own_folders, tmp_path, monkeypatch):
+    """Settings' two folders, pressed, are shown in the Finder; one that isn't there yet says so."""
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(p))
+    folder = tmp_path / "TEST made"
+    own_folders.put("/api/settings", json={"files_folder": str(folder)})
+    r = own_folders.post("/api/settings/folders/files_folder/show")
+    assert r.status_code == 200 and r.json() == {"opened": str(folder)} and shown == [(folder,)]
+    folder.rmdir()
+    r = own_folders.post("/api/settings/folders/files_folder/show")
+    assert r.status_code == 400 and "There's no folder TEST made yet" in r.json()["detail"] and len(shown) == 1
+    assert own_folders.post("/api/settings/folders/another/show").status_code == 422
+
+
 def test_the_names_are_shown_in_the_folder_set_now(own_folders, tmp_path):
     """The example in Settings, and a rip's first file in its review, say where a make would put it now."""
     rip = rip_of(own_folders, str(make_recording(tmp_path / "TEST side A.aif")), tracklist_text=TRACKLIST)
@@ -139,7 +153,7 @@ def test_the_names_are_shown_in_the_folder_set_now(own_folders, tmp_path):
     for folder in (paths.files(), tmp_path / "TEST made"):
         own_folders.put("/api/settings", json={"files_folder": str(folder)} if folder != paths.files() else {})
         ex = own_folders.post("/api/names/example", json={}).json()
-        assert ex["path"] == str(folder / "Artist - Album EP" / "Artist - Title (Original Mix).mp3")
+        assert ex["path"] == str(folder / "Halden Ross - Night Shift EP" / "Halden Ross - Tannoy.mp3")
         first = own_folders.get(f"/api/jobs/{rip}/plan").json()["first_file"]
         assert first == str(folder / "TEST Artist - TEST EP" / "TEST Artist - First.mp3")
 

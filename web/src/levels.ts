@@ -11,6 +11,18 @@ const DOES: Record<Preset, string> = {
   heavy: "Clicks, rumble, and a little crackle and hiss.",
 };
 
+const TAKES_OUT: Record<Preset, string[]> = {
+  none: [], light: ["Loud clicks", "Rumble"], standard: ["Clicks", "Rumble"], heavy: ["Clicks", "Rumble", "Some crackle", "Some hiss"],
+};
+
+/** What a level takes out, a line each, in Settings. `rumble`: the rumble filter as it's set there, which a level doesn't
+ * change; null, as the level has it. */
+export function takesOut(level: Preset, rumble: boolean | null): string[] {
+  const all = TAKES_OUT[level].filter((what) => what !== "Rumble" || rumble !== false);
+  if (rumble && !all.includes("Rumble")) all.push("Rumble");
+  return all.length ? all : ["Nothing taken out"];
+}
+
 /** The level a cleanup is at, or null when it's at none of them. Mono bass, which tracks are cleaned and the volume
  * aren't part of one. */
 export function levelNow(clean: CleanSettings, levels: CleanupLevel[]): Preset | null {

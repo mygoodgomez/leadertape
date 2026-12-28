@@ -2,10 +2,11 @@
 
 import dataclasses
 import os
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 
-from ... import LeadertapeError, folders, settings
+from ... import LeadertapeError, folders, inputs, settings
 from ...catalogs import discogs
 from ...rip import output
 from ...sound.sound_types import PRESETS, check_mono_bass
@@ -80,14 +81,25 @@ def add(app: FastAPI, shared: Shared) -> None:
             return {"problem": e and str(e), "refused": isinstance(e, folders.NotAllowed), "synced": folder.synced()}
         return {"recordings_folder": now(recordings_folder), "files_folder": now(files_folder)}
 
+    @app.post("/api/settings/folders/{name}/show")
+    def show_folder(name: Literal["recordings_folder", "files_folder"]) -> schemas.Opened:
+        """Show one of the two folders in the Finder. One that isn't there says why, if it can't be made (its disk
+        unplugged); else it's made with the first recording or the first files."""
+        folder = recordings_folder if name == "recordings_folder" else files_folder
+        path = folder.path
+        if not path.exists():
+            raise folder.problem() or LeadertapeError(f"There's no folder {path.name} yet: it's made when it's first needed.")
+        (shared.show_in_finder or inputs.reveal)(path)
+        return {"opened": str(path)}
+
     @app.post("/api/notify/test")
     def test_notification() -> schemas.NotifySent:
-        """Send a notification, whichever kinds are switched on (with Show system notifications on), to show that
+        """Send a notification, whichever kinds are switched on (unless they all are off), to show that
         macOS lets them through."""
         if not notify:
             raise HTTPException(409, "Notifications are off: Leadertape was started with --no-notify.")
         if not defaults().notify.on:
-            raise HTTPException(409, "Notifications are switched off: switch on Show system notifications first.")
+            raise HTTPException(409, "Notifications are all switched off: switch one on first.")
         return {"sent": notifier.test()}
 
     @app.post("/api/names/example")

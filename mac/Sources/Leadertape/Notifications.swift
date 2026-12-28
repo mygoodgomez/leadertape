@@ -7,7 +7,7 @@
 // the page shows what happened. Only the test notification (Settings' "Send a test notification", kind `test`) shows all the same.
 //
 // macOS asks the person once whether Leadertape may notify. Not at launch: the first time a notification would be
-// shown, or when the page asks (Settings › Notifications, as "Show system notifications" is switched on). Refused,
+// shown, or when the page asks (Settings › Notifications, as one is switched on). Refused,
 // nothing is shown, and the page says so there (the bridge's `notifications`).
 //
 // A launch by mac/check.sh (LEADERTAPE_SHELL_INFO) never asks and never shows one: what it would have shown is
@@ -142,7 +142,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The page's `notifications`: whether macOS lets Leadertape notify, `allowed`, `denied` or `unasked`. With
-    /// `ask` (Show system notifications, switched on), macOS asks the person first if it hasn't yet, and the answer
+    /// `ask` (one switched on in Settings), macOS asks the person first if it hasn't yet, and the answer
     /// is theirs. A check never asks.
     func answer(_ id: Int?, ask: Bool) {
         center.getNotificationSettings { settings in

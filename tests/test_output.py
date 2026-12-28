@@ -213,17 +213,21 @@ def test_as_recorded_turns_down_only_what_goes_over(job):
 
 
 def test_templates():
-    v = dict(output.EXAMPLE, catno="", position="")
+    example = {"artist": "Artist", "title": "Title (Original Mix)", "album": "Album EP", "album_artist": "Artist",
+               "label": "Label", "catno": "CAT001", "year": "1996", "genre": "Techno", "position": "A1", "number": "01",
+               "total": "4", "date": "2026-12-07"}
+    assert set(example) == set(output.EXAMPLE) == set(output.FIELDS)
+    v = dict(example, catno="", position="")
     assert output.render("{catno} - {artist} - {title}", v) == ["Artist - Title (Original Mix)"]
     assert output.render("{artist} - {catno} - {title}", v) == ["Artist - Title (Original Mix)"]
     assert output.render("{artist} - {title} [{catno}]", v) == ["Artist - Title (Original Mix)"]
     assert output.render("{position}. {title}", v) == ["Title (Original Mix)"]
     assert output.render("{label}/{catno} {album}", v) == ["Label", "Album EP"]
-    assert output.render("{album_artist}/{album} [{catno}]", output.EXAMPLE) == ["Artist", "Album EP [CAT001]"]
+    assert output.render("{album_artist}/{album} [{catno}]", example) == ["Artist", "Album EP [CAT001]"]
     # Characters a file name can't have, and a field's own slash, don't make folders or escape the output folder.
     assert output.render("{artist}: {title}?", {"artist": "AC/DC", "title": "What"}) == ["AC-DC- What-"]
-    assert output.render("../{album}", output.EXAMPLE) == ["Album EP"]
-    assert output.render("/{album}", output.EXAMPLE) == ["Album EP"]
+    assert output.render("../{album}", example) == ["Album EP"]
+    assert output.render("/{album}", example) == ["Album EP"]
     assert output.render("{catno}", v) == []
     # A folder per release; with nothing to call it, the day of the recording, never loose among the folders.
     assert output.folders(output.DEFAULT_FOLDER, v) == ["Artist - Album EP"]

@@ -350,3 +350,25 @@ dialog::backdrop {
 .cover[data-reveal="image"] > :not(img) {
   visibility: hidden;
 }
+
+/* A notification as macOS draws one, in Settings › Notifications: the one thing on the page that's a picture of something
+ * outside it, so it has macOS's corners, letters and shadow, and the app's icon in the colours it has in both themes. */
+.mac-notice {
+  border-radius: 16px;
+  background: #ececee;
+  color: #1d1d1f;
+  font: 400 13px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  letter-spacing: 0;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 2px 6px rgb(0 0 0 / 0.14);
+}
+.mac-notice strong { font-weight: 600; }
+.mac-notice-when { font-size: 11px; color: rgb(0 0 0 / 0.45); }
+.mac-notice-icon {
+  --ink: #111111;
+  --accent: #ff4f00;
+  border-radius: 9px;
+  background: #f7f7f5;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12);
+}
+:root[data-theme="dark"] .mac-notice { background: #3a3a3c; color: #f5f5f7; box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.14), 0 2px 6px rgb(0 0 0 / 0.5); }
+:root[data-theme="dark"] .mac-notice-when { color: rgb(255 255 255 / 0.5); }

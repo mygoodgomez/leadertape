@@ -141,7 +141,7 @@ class PlanEdit(BaseModel):
 
 class NotifyEdit(BaseModel):
     """Which macOS notifications the server sends (see server/notices.py): all, unless switched off."""
-    on: bool = True                              # Show system notifications: off, none are (the rest are kept)
+    on: bool = True                              # off: none are, whichever of the rest are on
     review: bool = True                          # ID'ing tracks finished
     made: bool = True                            # Make files finished
     failed: bool = True                          # ID'ing tracks or making files stopped with an error

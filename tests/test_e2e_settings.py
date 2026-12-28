@@ -7,7 +7,8 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import host_calls, host_send, host_told, record_phase, resize, serve, shoot, two_lines, until_idle
+from e2e import (host_calls, host_send, host_told, record_phase, resize, serve, shoot, two_lines, until, until_idle,
+                 until_true)
 
 
 def test_settings_and_offline(server, page):
@@ -20,19 +21,27 @@ def test_settings_and_offline(server, page):
     tabs.get_by_role("link", name="Cleanup").click()
     expect(page).to_have_url(re.compile(r"#/settings/cleanup$"))
     expect(page.get_by_role("heading", name="Default Cleanup Settings")).to_be_visible()
+    # Each level says what it takes out. Changed, it says that it's for new rips, until another tab's opened.
+    levels = page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio")
+    expect(levels).to_have_text(["OffNothing taken out", "GentleLoud clicksRumble", "NormalClicksRumble",
+                                 "StrongClicksRumbleSome crackleSome hiss"])
+    new_rips = page.get_by_text("New rips will use this. Rips you've started stay as they are.")
+    expect(new_rips).to_have_count(0)
     page.get_by_role("radiogroup", name="Default cleanup").get_by_role("radio", name="Normal").click()
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
+    expect(new_rips).to_be_visible()
     # Loudness's target and limit go on a line of their own, under the choice.
     level = page.get_by_role("radiogroup", name="Default volume")
     level.get_by_role("radio", name="Loudness").click()
-    expect(page.get_by_label("Target LUFS")).to_be_visible()
-    assert two_lines(level, page.get_by_label("Target LUFS"), page.get_by_label("Max limiting dB"))
+    expect(page.get_by_label("LUFS")).to_be_visible()
+    assert two_lines(level, page.get_by_label("LUFS"), page.get_by_label("Max limit dB"))
     level.get_by_role("radio", name="Peak −1 dB").click()
-    expect(page.get_by_label("Target LUFS")).to_be_hidden()
+    expect(page.get_by_label("LUFS")).to_be_hidden()
     shoot(page, "5-settings-cleanup")
     tabs.get_by_role("link", name="Files & Output").click()
     expect(page).to_have_url(re.compile(r"#/settings/files-and-output$"))
     expect(page.get_by_role("heading", name="Output Format")).to_be_visible()
+    expect(new_rips).to_have_count(0)
     # One format at a time: choosing one replaces the other.
     fmt = page.get_by_role("radiogroup", name="Format")
     fmt.get_by_role("radio", name="AIFF").click()
@@ -40,8 +49,9 @@ def test_settings_and_offline(server, page):
     expect(fmt.get_by_role("radio", name="MP3")).to_have_attribute("aria-checked", "false")
     fmt.get_by_role("radio", name="MP3").click()
     expect(fmt.get_by_role("radio", name="AIFF")).to_have_attribute("aria-checked", "false")
+    expect(new_rips).to_have_count(1)                                           # (under the box changed, not Names too)
     shoot(page, "5-settings")
-    expect(page.get_by_label("File name template")).to_be_visible()             # (on the same pane, Files & Output)
+    expect(page.get_by_role("group", name="File name")).to_be_visible()         # (on the same pane, Files & Output)
 
     # The folders given to `leadertape serve` are shown, on the same pane, and not to be typed over.
     main = page.get_by_role("main")
@@ -54,6 +64,7 @@ def test_settings_and_offline(server, page):
     auto = page.get_by_role("switch", name="Auto-stop recording when the record ends")
     after = page.get_by_role("combobox", name="Auto-stop after")
     expect(auto).to_have_attribute("aria-checked", "false")
+    expect(page.get_by_text("When it's off, the recording runs until you press “Stop”.", exact=True)).to_be_visible()
     expect(after).to_have_text("1 minute")
     expect(after).to_be_disabled()
     after.scroll_into_view_if_needed()
@@ -111,9 +122,15 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_role("heading", name="Notifications")).to_be_visible()
-    # Switched off, the notifications to choose from go; back on, they're as they were.
-    show = page.get_by_role("switch", name="Show system notifications")
-    expect(show).to_have_attribute("aria-checked", "true")
+    # Each is beside one as macOS shows it. The switch for all of them goes halfway when some are on; off, they all are,
+    # and pressed from there, on.
+    every = page.get_by_role("switch", name="All notifications")
+    expect(every).to_have_attribute("aria-checked", "true")
+    for says in ("Ready to review: Halden Ross – Night Shift EP", "Files made: Halden Ross – Night Shift EP",
+                 "Making the files failed: Pale Circuit – Chalk Lines",
+                 "Recording stopped at 14:02: the interface went away. Halden Ross – Night Shift EP",
+                 "Needle's up: Halden Ross – Night Shift EP, 25:46 recorded"):
+        expect(page.get_by_text(says, exact=True)).to_be_visible()
     expect(page.get_by_text("Leadertape is in front")).to_have_count(0)      # (the app's: a browser has none of it)
     made = page.get_by_role("switch", name="Files made")
     expect(made).to_have_attribute("aria-checked", "true")
@@ -122,12 +139,25 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     page.reload()
     expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
     expect(page.get_by_role("switch", name="Ready to review")).to_have_attribute("aria-checked", "true")
-    show.click()
-    expect(page.get_by_text("Off: Leadertape shows no system notifications")).to_be_visible()
-    expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
-    expect(page.get_by_role("button", name="Send a test notification")).to_have_count(0)
-    show.click()
-    expect(page.get_by_role("switch", name="Files made")).to_have_attribute("aria-checked", "false")
+    expect(every).to_have_attribute("aria-checked", "mixed")
+    five = [page.get_by_role("switch", name=name, exact=True) for name in (
+        "Ready to review", "Files made", "Something failed", "A recording stopped by itself",
+        "A recording reached the end of the record")]
+    every.click()                                                            # halfway: all on
+    expect(every).to_have_attribute("aria-checked", "true")
+    for one in five:
+        expect(one).to_have_attribute("aria-checked", "true")
+    every.click()
+    expect(every).to_have_attribute("aria-checked", "false")
+    for one in five:
+        expect(one).to_have_attribute("aria-checked", "false")
+    expect(page.get_by_role("button", name="Send a test notification")).to_be_disabled()
+    expect(page.get_by_text("Switch one on first.")).to_be_visible()
+    five[2].click()                                                          # one on: only that one
+    expect(every).to_have_attribute("aria-checked", "mixed")
+    expect(five[0]).to_have_attribute("aria-checked", "false")
+    until_true(lambda: page.request.get(url + "api/settings").json()["notify"] == {
+        "on": True, "review": False, "made": False, "failed": True, "take_stopped": False, "take_end": False})
     # The test is sent whichever are switched on.
     page.get_by_role("button", name="Send a test notification").click()
     expect(page.get_by_text("Sent. If nothing appeared")).to_be_visible()
@@ -139,8 +169,9 @@ def test_notifications_in_the_browser(notifying_server, server, page):
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="Settings").click()
     page.get_by_role("navigation", name="Settings").get_by_role("link", name="Notifications").click()
     expect(page.get_by_text("Off: Leadertape was started with")).to_be_visible()
-    expect(page.get_by_role("switch", name="Show system notifications")).to_be_disabled()
-    expect(page.get_by_role("switch", name="Ready to review")).to_have_count(0)
+    expect(page.get_by_role("switch", name="All notifications")).to_be_disabled()
+    expect(page.get_by_role("switch", name="Ready to review")).to_be_disabled()
+    expect(page.get_by_role("button", name="Send a test notification")).to_be_disabled()
 
 
 def test_theme_in_the_browser(server, new_context):
@@ -214,7 +245,7 @@ def test_settings_recording_grows_with_the_pane_in_the_browser(server, page):
     interface = page.get_by_role("combobox", name="Interface")
     expect(interface).to_have_text("Test input")
     refresh = page.get_by_role("main").get_by_role("button", name="Refresh the list")
-    hint = page.get_by_text("What “Record” records from:")
+    hint = page.get_by_text("It records at the sample rate the interface is set to")
     level = page.get_by_text("Leadertape can't change the interface's gain: turn its knob.")
     column = hint.locator("..")                        # the row's, beside its name
     fields = lambda: refresh.locator("..").bounding_box()["width"]       # noqa: E731  (the pickers and the refresh)
@@ -340,39 +371,52 @@ def test_discogs_is_suggested_only_where_it_can_be_asked(server, page, tmp_path,
     expect(hint()).to_have_text("Or paste a MusicBrainz or Bandcamp link, or type the tracks, one a line.")
 
 
-def test_the_files_pane_in_the_browser(own_folders, page):
-    """Where recordings and files go, and what they're called: a folder reads as the page writes one, and is typed
-    over as a path; it's checked as you leave the field. The example's the whole path, as the names are typed."""
+def test_the_files_pane_in_the_browser(own_folders, page, monkeypatch):
+    """Where recordings and files go, and what they're called: a folder reads as the page writes one, is shown in the
+    Finder when pressed, and with Change… is typed over as a path, checked as you leave it. The example follows the
+    folder and the names."""
     from playwright.sync_api import expect
+    shown = []
+    monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(p))
     server, home = own_folders
     saved = lambda: page.request.get(server + "api/settings").json()                # noqa: E731
     page.goto(server + "#/settings/files-and-output")
-    recordings, files = page.get_by_label("Recordings folder"), page.get_by_label("Processed files folder")
-    expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
-    expect(recordings).to_have_attribute("aria-description", str(home / "Music/Leadertape/Raw Recordings"))
-    expect(files).to_have_value("Music › Leadertape › Processed Rips")
     main = page.get_by_role("main")
-    example = "For example: Music › Leadertape › Processed Rips › Artist - Album EP › Artist - Title (Original Mix).mp3"
-    expect(main.get_by_text(example)).to_be_visible()
+    recordings, files = main.get_by_role("group", name="Recordings folder"), main.get_by_role("group", name="Processed files folder")
+    path = lambda which: which.get_by_role("button").first                          # noqa: E731
+    expect(path(recordings)).to_have_text("Music › Leadertape › Raw Recordings")
+    expect(path(recordings)).to_have_attribute("aria-description", f"Show in Finder\n{home / 'Music/Leadertape/Raw Recordings'}")
+    expect(path(files)).to_have_text("Music › Leadertape › Processed Rips")
+    looks = main.get_by_text("Processed Rips › Halden Ross - Night Shift EP › Halden Ross - Tannoy.mp3", exact=True)
+    expect(looks).to_be_visible()
     shoot(page, "f3-1-files-pane")
+    path(files).click()                                                          # (not there until files are made)
+    expect(main.get_by_role("alert")).to_have_text("There's no folder Processed Rips yet: it's made when it's first needed.")
+    (home / "Music/Leadertape/Processed Rips").mkdir(parents=True)
+    path(files).click()
+    until_true(lambda: shown == [(home / "Music/Leadertape/Processed Rips",)])
+    expect(main.get_by_role("alert")).to_have_count(0)
 
-    # In the field it's a path, to type over. Left as it was, nothing's saved, nor with Esc.
-    files.focus()
-    expect(files).to_have_value("~/Music/Leadertape/Processed Rips")
-    files.blur()
-    expect(files).to_have_value("Music › Leadertape › Processed Rips")
-    files.focus()
-    files.fill("~/Elsewhere")
-    files.press("Escape")
-    expect(files).to_have_value("Music › Leadertape › Processed Rips")
+    # Changed, it's a path, to type over. Left as it was, nothing's saved, nor with Esc.
+    def typing(which):
+        which.get_by_role("button", name=re.compile("^Change")).click()
+        field = which.get_by_role("textbox")
+        expect(field).to_be_focused()
+        return field
+    field = typing(files)
+    expect(field).to_have_value("~/Music/Leadertape/Processed Rips")
+    field.blur()
+    expect(path(files)).to_have_text("Music › Leadertape › Processed Rips")
+    typing(files).fill("~/Elsewhere")
+    field.press("Escape")
+    expect(path(files)).to_have_text("Music › Leadertape › Processed Rips")
     assert saved()["files_folder"] == str(home / "Music/Leadertape/Processed Rips") and not (home / "Elsewhere").exists()
 
     # One that can't be used: why, with what was typed still there to put right.
-    files.focus()
-    files.fill("~/Nowhere/Rips")
-    files.press("Enter")
+    typing(files).fill("~/Nowhere/Rips")
+    field.press("Enter")
     expect(main.get_by_role("alert")).to_have_text("There's no folder Nowhere to make “Rips” in.")
-    expect(files).to_have_value("~/Nowhere/Rips")
+    expect(field).to_have_value("~/Nowhere/Rips")
     shoot(page, "f3-2-folder-refused")
     # Checked again: the same answer while it's still so; once what it's to be made in is there, it's made and saved.
     again = main.get_by_role("button", name="Check the folder again")
@@ -381,43 +425,43 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     expect(main.get_by_role("alert")).to_have_text("There's no folder Nowhere to make “Rips” in.")
     (home / "Nowhere").mkdir()
     again.click()
-    expect(files).to_have_value("Nowhere › Rips")
+    expect(path(files)).to_have_text("Nowhere › Rips")
     expect(again).to_have_count(0)
     assert (home / "Nowhere/Rips").is_dir() and saved()["files_folder"] == str(home / "Nowhere/Rips")
-    files.focus()
-    files.fill("~/Music/Rips")
-    files.press("Enter")
+    typing(files).fill("~/Music/Rips")
+    field.press("Enter")
     expect(page.get_by_text("Saved", exact=True)).to_be_visible()
-    expect(files).to_have_value("Music › Rips")
+    expect(path(files)).to_have_text("Music › Rips")
     expect(main.get_by_role("alert")).to_have_count(0)
     assert (home / "Music/Rips").is_dir() and saved()["files_folder"] == str(home / "Music/Rips")
-    # The example follows the folder, and the names as they're typed.
-    expect(main.get_by_text("For example: Music › Rips › Artist - Album EP › Artist - Title (Original Mix).mp3")).to_be_visible()
-    page.get_by_label("Folder name template").fill("{label}/{album}")
-    expect(main.get_by_text("For example: Music › Rips › Label › Album EP › Artist - Title (Original Mix).mp3")).to_be_visible()
-    page.get_by_label("Folder name template").blur()
-    expect(page.get_by_text("Saved", exact=True)).to_be_visible()
-    assert saved()["output"]["folder"] == "{label}/{album}"
+    # The example follows the folder, and the names as they're changed: a folder's name can have a folder in it.
+    expect(main.get_by_text("Rips › Halden Ross - Night Shift EP › Halden Ross - Tannoy.mp3", exact=True)).to_be_visible()
+    folder = main.get_by_role("group", name="Folder", exact=True)
+    folder.get_by_role("button", name="Take out Album artist").click()
+    main.get_by_role("button", name="Add Label").last.click()
+    expect(main.get_by_text("Rips › Night Shift EP - Tarn Records › Halden Ross - Tannoy.mp3", exact=True)).to_be_visible()
+    folder.get_by_role("combobox", name="Between Album and Label").click()
+    page.get_by_role("option", name="A folder inside it").click()
+    expect(main.get_by_text("Rips › Night Shift EP › Tarn Records › Halden Ross - Tannoy.mp3", exact=True)).to_be_visible()
+    until_true(lambda: saved()["output"]["folder"] == "{album}/{label}")
     # Emptied, it's the folder it started as.
-    files.focus()
-    files.fill("")
-    files.press("Enter")
-    expect(files).to_have_value("Music › Leadertape › Processed Rips")
+    typing(files).fill("")
+    field.press("Enter")
+    expect(path(files)).to_have_text("Music › Leadertape › Processed Rips")
 
     # One iCloud Drive syncs is said, more quietly, and used all the same (issue vinylrip#144).
     (home / "Library/Mobile Documents/com~apple~CloudDocs").mkdir(parents=True)
-    recordings.focus()
-    recordings.fill("~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl")
-    recordings.press("Enter")
-    expect(recordings).to_have_value("Library › Mobile Documents › com~apple~CloudDocs › Vinyl")
+    field = typing(recordings)
+    field.fill("~/Library/Mobile Documents/com~apple~CloudDocs/Vinyl")
+    field.press("Enter")
+    expect(path(recordings)).to_have_text("Library › Mobile Documents › com~apple~CloudDocs › Vinyl")
     synced = main.get_by_text("This is an iCloud Drive, which uploads each recording as it's made", exact=False)
     expect(synced).to_be_visible()
     expect(main.get_by_role("alert")).to_have_count(0)
     shoot(page, "f3-2b-folder-synced")
-    recordings.focus()
-    recordings.fill("")
-    recordings.press("Enter")
-    expect(recordings).to_have_value("Music › Leadertape › Raw Recordings")
+    typing(recordings).fill("")
+    field.press("Enter")
+    expect(path(recordings)).to_have_text("Music › Leadertape › Raw Recordings")
     expect(synced).to_have_count(0)
 
     # New rip says where its recording and its files go.
@@ -426,6 +470,111 @@ def test_the_files_pane_in_the_browser(own_folders, page):
     makes = page.get_by_role("region", name="This rip will make")
     expect(makes.get_by_text("Music › Leadertape › Processed Rips", exact=True)).to_be_visible()
     shoot(page, "f3-3-new-rip")
+
+
+def test_names_from_blocks_in_the_browser(server, page, tmp_path):
+    """A file's name changed with its blocks: one added, one taken out, a mark changed, words of your own, and one moved with
+    the arrow keys and by dragging it. The next rip's files are called what the page said they would be."""
+    from playwright.sync_api import expect
+    saved = lambda: page.request.get(server + "api/settings").json()["output"]["name"]          # noqa: E731
+    page.set_viewport_size({"width": 1320, "height": 1000})
+    page.goto(server + "#/settings/files-and-output")
+    main = page.get_by_role("main")
+    name = main.get_by_role("group", name="File name")
+    blocks = lambda: name.locator("[data-block]")                                                # noqa: E731
+    expect(blocks()).to_have_text(["Artist", "Title"])
+    main.get_by_role("button", name="Add Year").first.click()
+    expect(blocks()).to_have_text(["Artist", "Title", "Year"])
+    until_true(lambda: saved() == "{artist} - {title} - {year}")
+    expect(main.get_by_text("New rips will use this. Rips you've started stay as they are.")).to_have_count(1)
+    # The arrow keys move the block the keyboard's on, which stays on it, no further than the first.
+    block = name.get_by_role("button", name="Year", exact=True)
+    block.focus()
+    for _ in range(3):
+        page.keyboard.press("ArrowLeft")
+        expect(block).to_be_focused()
+    expect(blocks()).to_have_text(["Year", "Artist", "Title"])
+    until_true(lambda: saved() == "{year} - {artist} - {title}")
+    # Moved on again before the first move is saved: that one's answer puts nothing back, and the last is what's saved.
+    held, asks = [], []
+
+    def hold_the_first(route):
+        if route.request.method == "PUT":
+            asks.append(route.request.post_data_json["output"]["name"])
+            if not held:
+                held.append(route)
+                return
+        route.continue_()
+    page.route("**/api/settings", hold_the_first)
+    page.keyboard.press("ArrowRight")
+    until_true(lambda: page.wait_for_timeout(20) or held)
+    page.keyboard.press("ArrowRight")
+    expect(blocks()).to_have_text(["Artist", "Title", "Year"])
+    name.evaluate("""(box) => { window.orders = [];
+        new MutationObserver(() => window.orders.push([...box.querySelectorAll('[data-block]')].map((b) => b.textContent).join()))
+            .observe(box, { childList: true }); }""")
+    held[0].continue_()
+    until_true(lambda: page.wait_for_timeout(20) or len(asks) == 2)
+    until_true(lambda: page.wait_for_timeout(20) or saved() == "{artist} - {title} - {year}")
+    expect(blocks()).to_have_text(["Artist", "Title", "Year"])
+    expect(block).to_be_focused()
+    page.wait_for_timeout(300)                                    # (the answer's drawn)
+    assert page.evaluate("window.orders") == []                   # not put back, even for a moment
+    assert asks == ["{artist} - {year} - {title}", "{artist} - {title} - {year}"]
+    page.unroute("**/api/settings")
+    for _ in range(2):
+        page.keyboard.press("ArrowLeft")
+    until_true(lambda: saved() == "{year} - {artist} - {title}")
+    expect(block).to_be_focused()
+    # The mark between two, from its menu.
+    name.get_by_role("combobox", name="Between Year and Artist").click()
+    expect(page.get_by_role("option")).to_have_text(["Dash // -", "Space", "Dot // .", "Underscore // _", "Comma // ,", "Nothing"])
+    page.get_by_role("option", name="Dot").click()
+    until_true(lambda: saved() == "{year}. {artist} - {title}")
+    # Dragged past the one before it.
+    title = name.get_by_role("button", name="Title", exact=True).bounding_box()
+    artist = name.get_by_role("button", name="Artist", exact=True).bounding_box()
+    page.mouse.move(title["x"] + 10, title["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(artist["x"] + 5, artist["y"] + 10, steps=6)
+    page.mouse.up()
+    expect(blocks()).to_have_text(["Year", "Title", "Artist"])
+    until_true(lambda: saved() == "{year}. {title} - {artist}")
+    # Words of your own; emptied, they're gone, and Escape puts back what was there.
+    main.get_by_role("button", name="Add Your own words").first.click()
+    words = name.get_by_role("textbox")
+    expect(words).to_be_focused()
+    page.keyboard.type("off vinyl")
+    page.keyboard.press("Enter")
+    until_true(lambda: saved() == "{year}. {title} - {artist} - off vinyl")
+    words.fill("another")
+    words.press("Escape")
+    expect(words).to_have_value("off vinyl")
+    # A name a file can't have says why, and isn't saved.
+    words.fill("a/b")
+    words.press("Enter")
+    expect(main.get_by_text("A file name can't have / in it", exact=False)).to_be_visible()
+    words.fill("off vinyl")
+    words.press("Enter")
+    name.get_by_role("button", name="Take out Artist").click()
+    until_true(lambda: saved() == "{year}. {title} - off vinyl")
+    looks = main.get_by_text("out › Halden Ross - Night Shift EP › 1996. Tannoy - off vinyl.mp3", exact=True)
+    expect(looks).to_be_visible()
+    shoot(page, "5-settings-names")
+
+    # The same record as the example's, made: the file is where, and called what, the page said.
+    html = page.request.get(server).text()
+    headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}
+    recording = next((tmp_path / "inbox").iterdir()).name
+    r = page.request.post(server + "api/jobs", headers=headers, data={
+        "recording": recording, "tracklist_text": "Artist: Halden Ross\nAlbum: Night Shift EP\nYear: 1996\n\nA1  Tannoy  0:35\nA2  Second  0:20\n"})
+    assert r.ok, r.text()
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    assert page.request.post(f"{server}api/jobs/{job}/render", headers=headers).ok
+    until(page, server, job, "done", timeout=120)
+    made = [str(f.relative_to(tmp_path / "out")) for f in (tmp_path / "out").rglob("*.mp3")]
+    assert "Halden Ross - Night Shift EP/1996. Tannoy - off vinyl.mp3" in made, made
 
 
 def test_settings_in_the_mac_app(server, new_context):
@@ -480,8 +629,8 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
 
     # A folder, chosen: the panel opens at the folder that's set.
     page.goto(server + "#/settings/files-and-output")
-    field = page.get_by_role("textbox", name="Recordings folder")
-    expect(field).to_be_visible()
+    shown = page.get_by_role("group", name="Recordings folder").get_by_role("button").first
+    expect(shown).to_be_visible()
     before = page.request.get(server + "api/settings").json()["recordings_folder"]
     page.get_by_role("button", name="Change the recordings folder").click()
     panel = page.get_by_role("dialog", name="Choose a folder")
@@ -492,7 +641,7 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     path.fill(str(chosen))
     panel.get_by_role("button", name="Choose").click()
     expect(panel).to_have_count(0)
-    expect(field).to_have_attribute("aria-description", str(chosen))     # saved: the whole path in its balloon
+    expect(shown).to_have_attribute("aria-description", f"Show in Finder\n{chosen}")      # saved: the whole path in its balloon
     assert page.request.get(server + "api/settings").json()["recordings_folder"] == str(chosen)
     assert chosen.is_dir()                                                 # made, as a typed one is
     shoot(page, "a5-files-in-the-app")
@@ -500,14 +649,13 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
     page.get_by_role("button", name="Change the recordings folder").click()
     page.keyboard.press("Escape")
     expect(page.locator("dialog")).to_have_count(0)
-    expect(field).to_have_attribute("aria-description", str(chosen))
+    expect(shown).to_have_attribute("aria-description", f"Show in Finder\n{chosen}")
 
     # Notifications allowed: nothing to say.
     page.goto(server + "#/settings/notifications")
-    expect(page.get_by_role("switch", name="Show system notifications")).to_be_visible()
+    expect(page.get_by_role("switch", name="All notifications")).to_be_visible()
     # In the app, none while Leadertape is in front (the test notification all the same): it says so.
-    expect(page.get_by_text("None while Leadertape is in front, with its window on the screen")).to_be_visible()
-    expect(page.get_by_text("even with Leadertape in front")).to_be_visible()
+    expect(page.get_by_text("None show while Leadertape is in front, except this test.")).to_be_visible()
     host_told(page, "notifications")
     off = page.get_by_text("Notifications are switched off for Leadertape in System Settings › Notifications.")
     expect(off).to_have_count(0)
@@ -555,19 +703,19 @@ def test_the_app_switches_in_the_browser(fake_host_server, page):
 
 
 def test_notifications_are_asked_for_when_switched_on_in_the_browser(fake_host_folders_server, page):
-    """In the app, macOS asks the person whether Leadertape may notify only when Show system notifications is
+    """In the app, macOS asks the person whether Leadertape may notify only when a notification, or all of them, is
     switched on (or a notification is first sent: the app's own), never as Settings opens; and once they've said no,
     Notifications says so at once."""
     from playwright.sync_api import expect
     page.goto(fake_host_folders_server + "#/settings/notifications")
-    show = page.get_by_role("switch", name="Show system notifications")
+    show = page.get_by_role("switch", name="All notifications")
     expect(show).to_have_attribute("aria-checked", "true")
     host_told(page, "notifications", [])
     page.evaluate("Object.assign(window.leadertapeHost.answers, {notifications: 'unasked', whenAsked: 'denied'})")
     page.evaluate("dispatchEvent(new Event('focus'))")           # asked again, as the window comes to the front
     page.wait_for_function("window.leadertapeHostCalls.filter((c) => c.name === 'notifications').length >= 2")
     show.click()                                                 # off: nothing to ask
-    expect(page.get_by_text("Off: Leadertape shows no system notifications")).to_be_visible()
+    expect(show).to_have_attribute("aria-checked", "false")
     assert all(c["args"] == [] for c in host_calls(page, "notifications"))
     show.click()                                                 # on: macOS asks, and the person says no
     host_told(page, "notifications", ["ask"])
