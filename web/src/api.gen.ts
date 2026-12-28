@@ -48,6 +48,7 @@ export interface AlbumFound {
 export interface Answer {
   label: string;
   text: string;
+  caret?: number | null;
 }
 
 export interface AppSettings {
@@ -156,7 +157,10 @@ export interface FitCheck {
   link: string;
   state: "checking" | "fits" | "misfit" | "unknown" | "kept";
   says: string;
+  name?: string;
+  tracks?: number;
   other: string;
+  other_name?: string;
   hold: boolean;
   speed?: boolean;
 }
@@ -667,11 +671,12 @@ export interface RecordingInfo {
   channels: number;
 }
 
-/** How much there is on a release picked from what was found, once it's been read. */
+/** What's on a release, read by its link: how much, and the release itself, as a search finds it. */
 export interface ReleaseLength {
   tracks: number;
   seconds: number | null;
   listed: ListedTrack[];
+  found: Pressing;
 }
 
 /** A release as the release info gives it, before anything is looked up. */

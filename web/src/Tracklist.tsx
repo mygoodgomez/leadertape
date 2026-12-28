@@ -5,9 +5,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { api, problem, type FitCheck, type Job, type ReleaseRead, type TracklistCheck } from "./api";
 import { everyWhileShown } from "./activity";
 import { useDiscogs } from "./discogs";
-import { FitLine, FitWarning, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useSearch } from "./ReleaseSearch";
+import { FitAnswer, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useReleases, useSearch } from "./ReleaseSearch";
 import {
-  Button, Callout, Cover, cx, Icon, Modal, Part, Warn,
+  Button, Cover, cx, help, Icon, Modal, Part, Spinner, Warn,
 } from "./ui";
 
 /** "How to type them": the release info's forms, in a modal, for anyone who'd rather read than guess. */
@@ -117,10 +117,11 @@ type SearchProps = { memo?: string; fit?: FitCheck | null; onKeep?: () => Promis
 /** The release info, the same on New rip, while recording, and on a rip before its tracks are ID'd: a field, a line for a
  * link and growing with typed lines, and under it what Leadertape made of it. Empty: what else it takes, and the guide to
  * typing it (or `empty`, instead). A search: what it found. One of those picked: its card, where the field was, with the
- * way back to the results (`backLabel`). A question (is this line the artist or the album?): the question at the left,
- * with a button for each answer, and the tracks as read so far at the right. Read: each release at the left (`cover`, if
- * there's one yet, and what was read) and the tracks at the right (with no tracks listed, as for a link on its own, the
- * releases across the whole width). Otherwise, what's missing. `disabled`: not yet loaded, or no longer to be changed. */
+ * way back to the results (`backLabel`). A question (is this line the artist or the album?): a button for each answer
+ * beside it, and the tracks as read so far under it. Read: each release at the left (`cover`, if there's one yet, and
+ * what was read) and the tracks at the right (with no tracks listed, as for a link on its own, the releases across the
+ * whole width). Otherwise, what's missing. Under the release, on a rip whose recording is in, whether it fits.
+ * `disabled`: not yet loaded, or no longer to be changed. */
 const BOX_LINES = 6;      // the release info box grows to this many lines, at most, then scrolls
 
 /** The release info box as tall as its text, from one line to `BOX_LINES`; a height it was dragged to stays the least
@@ -192,27 +193,42 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
   const pick = usePick(memo, text);
   const fitNow = fit && fit.link === text.trim() ? fit : null;
   const lookup = useLookup(text, !!read && read.listed.length > 0 && !/\S+:\/\//.test(text));
-  const back = pick.words ? () => onText(pick.words!) : null;
-  // With no words to go back to (the page was opened again since), the warning's button empties the box to search.
-  const searchAgain = () => { onText(""); box.current?.focus(); };
-  const warning = fitNow?.state === "misfit" && onKeep && (
-    <div className="mt-4"><FitWarning fit={fitNow} onBack={back ?? searchAgain} backLabel={back ? undefined : "Search again"} onKeep={onKeep} /></div>
+  // The release its link is of: the pressing picked, or, for one that wasn't picked from what was found (pasted, or the
+  // page opened again since), as its catalog has it, once it's read.
+  const [linkRead] = useReleases(!pick.pressing && (pick.picked || fitNow) ? [text.trim()] : []);
+  const release = pick.pressing ?? (linkRead && linkRead !== "unread" ? linkRead.found : null);
+  // Another picked since the last was checked: it's being checked too.
+  const answer = (fitNow || (pick.picked && fit)) && (
+    <FitAnswer fit={fitNow} onKeep={disabled ? undefined : onKeep} onUse={(link) => picked(link, pick.words)} />
   );
-  function picked(link: string, words: string) {
+  function picked(link: string, words: string | null) {
     pick.remember(words, link);
     onText(link);
   }
+  const back = () => {
+    onText(pick.words ?? "");
+    if (!pick.words) typeAt.current = 0;             // (picked by "Use … instead", with nothing found to go back to)
+  };
+  // Where typing goes on once the text has changed: at the start of the box emptied, or where an answer leaves
+  // something still to type.
+  const typeAt = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (typeAt.current === null || !box.current) return;
+    box.current.focus();
+    box.current.setSelectionRange(typeAt.current, typeAt.current);
+    typeAt.current = null;
+  }, [text]);
   /** Another release for a typed list: its link on a Link: line under the first line, the tracks as typed. */
   function linked(url: string) {
     const lines = text.split("\n").filter((l) => !/^\s*link\s*:/i.test(l));
     onText([lines[0], `Link: ${url}`, ...lines.slice(1)].join("\n"));
   }
-  if (pick.pressing && !problem) {
+  if (pick.picked && linkRead !== "unread" && !problem) {
     return (
       <div className="@container text-xs" aria-live="polite">
-        <PickedCard pressing={pick.pressing} onBack={disabled ? null : back} backLabel={backLabel} />
-        {fitNow && fitNow.state !== "misfit" && <div className="mt-3"><FitLine fit={fitNow} /></div>}
-        {warning}
+        {release ? <PickedCard pressing={release} onBack={disabled ? null : back} backLabel={pick.words ? backLabel : "Search again"} />
+          : <p role="status" className="flex min-h-[58px] items-center gap-2 text-sm text-mute"><Spinner /> Reading the release</p>}
+        {answer && <div className="mt-5 border-t border-line pt-5">{answer}</div>}
       </div>
     );
   }
@@ -228,15 +244,13 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
         )) : searching ? (
           <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
         ) : question ? (
-          <div className="grid grid-cols-2 gap-6">
-            <Callout title={question.ask}>
-              <p>{question.why}</p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {question.answers.map((a) => (
-                  <Button key={a.label} disabled={disabled} onClick={() => onText(a.text)}>{a.label}</Button>
-                ))}
-              </div>
-            </Callout>
+          <div className="mt-5 space-y-5 border-t border-line pt-5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="text-sm font-bold" {...help(question.why)}>{question.ask}</p>
+              {question.answers.map((a) => (
+                <Button key={a.label} disabled={disabled} onClick={() => { typeAt.current = a.caret ?? null; onText(a.text); }}>{a.label}</Button>
+              ))}
+            </div>
             <Tracks check={now!} />
           </div>
         ) : problem ? <Warn>{problem}</Warn>
@@ -246,13 +260,13 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
             <div className={cx("grid gap-6", read.listed.length > 0 && "grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
               <div className="space-y-4">
                 {lookup ? <LookupCard found={lookup.found} line={lookup.line} onLink={linked} />
+                  : fitNow && release ? <PickedCard pressing={release} onBack={null} backLabel={backLabel} />
                   : read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
-                {fitNow && <FitLine fit={fitNow} />}
                 {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}
               </div>
-              <Tracks check={read} />
+              {read.listed.length > 0 && <Tracks check={read} />}
             </div>
-            {warning}
+            {answer && <div className="mt-5 border-t border-line pt-5">{answer}</div>}
           </>
         ) : null}
       </div>

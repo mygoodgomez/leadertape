@@ -76,13 +76,21 @@ def test_tracklist_check_asks_when_an_answer_would_do(client):
     r = check(f"Mojo Rhythm\n{tracks}")
     assert not r["readable"] and r["problem"].startswith("Is “Mojo Rhythm” the artist or the album?")
     q = r["question"]
-    assert q["ask"] == "Is “Mojo Rhythm” the artist or the album?" and "“Artist – Mojo Rhythm”" in q["why"]
-    # The tracks don't name their artists, so it can't be the album alone: only “The artist” is offered.
-    assert q["answers"] == [{"label": "The artist", "text": f"Artist: Mojo Rhythm\n{tracks}"}]
+    assert q["ask"] == "Is “Mojo Rhythm” the artist or the album?" and "don't say who they're by" in q["why"]
+    # The tracks don't name their artists, so “The album” leaves the artist to type, and says where.
+    artist, album = q["answers"]
+    assert artist == {"label": "The artist", "text": f"Artist: Mojo Rhythm\n{tracks}", "caret": None}
+    assert album == {"label": "The album", "text": f"Artist: \nAlbum: Mojo Rhythm\n{tracks}", "caret": len("Artist: ")}
+    asks = check(album["text"])
+    assert not asks["readable"] and asks["problem"] == "Type the artist after “Artist:”." and asks["question"] is None
+    typed = album["text"][:album["caret"]] + "Headhunters" + album["text"][album["caret"]:]
+    assert check(typed)["releases"] == ["Headhunters – Mojo Rhythm: 2 tracks"]
     assert [t["title"] for t in r["listed"]] == ["Mojo Rhythm", "I Wanna Dance"]
     assert check(q["answers"][0]["text"])["releases"] == ["Mojo Rhythm: 2 tracks"]
     # A line before the name stays the release's: the year here.
     r = check(f"Electronic · 2019\nMojo Rhythm\n{tracks}")
+    album = r["question"]["answers"][1]
+    assert album["text"][:album["caret"]].endswith("Artist: ")
     answer = check(r["question"]["answers"][0]["text"])
     assert answer["readable"] and answer["releases"] == ["Mojo Rhythm: 2 tracks"]
     assert answer["read"][0]["year"] == "2019"
@@ -91,8 +99,8 @@ def test_tracklist_check_asks_when_an_answer_would_do(client):
     r = check("Headhunters\nMojo Rhythm\nA1 One\nA2 Two")
     q = r["question"]
     assert q["ask"] == "Which is the artist: “Headhunters” or “Mojo Rhythm”?"
-    assert q["answers"] == [{"label": "“Headhunters”", "text": "Headhunters – Mojo Rhythm\nA1 One\nA2 Two"},
-                            {"label": "“Mojo Rhythm”", "text": "Mojo Rhythm – Headhunters\nA1 One\nA2 Two"}]
+    assert q["answers"] == [{"label": "“Headhunters”", "text": "Headhunters – Mojo Rhythm\nA1 One\nA2 Two", "caret": None},
+                            {"label": "“Mojo Rhythm”", "text": "Mojo Rhythm – Headhunters\nA1 One\nA2 Two", "caret": None}]
     assert check(q["answers"][1]["text"])["releases"] == ["Mojo Rhythm – Headhunters: 2 tracks"]
     # Three lines or more before the tracks: the last two are asked about; the others are left out, as before.
     for lead in ("Vinyl LP", "Label: Strange Cargo", "Vinyl LP\nReissue"):

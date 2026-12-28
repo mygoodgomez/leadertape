@@ -106,8 +106,8 @@ def add(app: FastAPI, shared: Shared) -> None:
     @app.post("/api/tracklist/check")
     def check_tracklist(body: schemas.TracklistText) -> schemas.TracklistCheck:
         """What Leadertape makes of a tracklist (see leadertape.catalogs.tracklist), or what it needs to be added. When
-        an answer would settle it, the question, each answer that gets past it as the text it makes, and the tracks
-        as read so far."""
+        an answer would settle it, the question, each answer that gets past it as the text it makes (and where to type
+        what's then missing), and the tracks as read so far."""
         try:
             t = tracklist.parse(body.text)
         except tracklist.Unreadable as e:
@@ -116,6 +116,9 @@ def add(app: FastAPI, shared: Shared) -> None:
                 answers = []
                 for a in q.answers:
                     text = tracklist.answered(body.text, a)
+                    if a.type_after:
+                        answers.append({"label": a.label, "text": text, "caret": tracklist.caret(body.text, a)})
+                        continue
                     try:
                         read = tracklist.parse(text)
                     except tracklist.Unreadable as then:
@@ -173,7 +176,8 @@ def add(app: FastAPI, shared: Shared) -> None:
         lengths = [t.duration for t in rel.tracks]
         listed = [{"position": t.position, "title": t.title, "artist": "" if t.artist == rel.artist else t.artist,
                    "time": inputs.format_length(t.duration) if t.duration else ""} for t in rel.tracks]
-        return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None, "listed": listed}
+        return {"tracks": len(lengths), "seconds": sum(lengths) if all(lengths) else None, "listed": listed,
+                "found": release_found(rel)}
 
     @app.get("/api/search/cover")
     def search_cover(of: str):

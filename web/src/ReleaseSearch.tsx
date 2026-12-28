@@ -1,12 +1,13 @@
 // Searching the catalogs from the release info box (issue #31): one line that isn't a link is a search, asked a second
 // after typing stops; the pressings found, grouped by album, are picked to put their link in the box. Then the pick, in
 // the box's place, with a way back to the results, and on a rip whose recording is in, whether it fits the recording
-// (FitLine). For a typed list, the release ID tracks will look up, and the others ("Not this one?").
+// (FitAnswer). For a typed list, the release ID tracks will look up, and the others ("Not this one?").
 
 import { useEffect, useRef, useState } from "react";
 import { api, problem, type AlbumFound, type FitCheck, type Pressing, type ReleaseLength, type SearchAnswer } from "./api";
+import { MISFIT_TIP, fitSaid } from "./fit";
 import {
-  Brackets, Button, Callout, Cover, cx, duration, Icon, Label, Spinner, Warn,
+  Brackets, Button, Cover, cx, duration, help, Label, Sign, Spinner, Warn,
 } from "./ui";
 
 export const SEARCH_FROM = 4;              // characters: a shorter line isn't searched
@@ -26,7 +27,8 @@ const words = (text: string) => text.trim().split(/\s+/).join(" ");
 const answers = new Map<string, SearchAnswer>();
 // The words a box last searched, and the pick made from them, by the box's `memo` (a rip's id, or "new"): a rip's box
 // is drawn anew as recording stops, and "Back to the results" still knows them.
-const lastPick = new Map<string, { words: string; link: string }>();
+interface Picked { words: string | null; link: string }
+const lastPick = new Map<string, Picked>();
 
 type Searching = {
   state: "short" | "waiting" | "searching" | "shown";
@@ -312,9 +314,9 @@ export function usePick(memo: string, text: string) {
   const picked = kept && kept.link === text.trim() ? kept : null;
   return {
     picked,
-    words: kept?.words ?? null,
+    words: kept?.words ?? null,              // what found it (null: it wasn't picked from what was found)
     pressing: picked ? pressingOf(picked) : null,
-    remember(words: string, link: string) { lastPick.set(memo, { words, link }); redraw((n) => n + 1); },
+    remember(words: string | null, link: string) { lastPick.set(memo, { words, link }); redraw((n) => n + 1); },
   };
 }
 
@@ -325,8 +327,8 @@ export function carryPick(from: string, to: string) {
 }
 
 /** The pressing picked, from the answer it was picked from. */
-function pressingOf(pick: { words: string; link: string }): Pressing | null {
-  for (const a of answers.get(pick.words)?.albums ?? []) {
+function pressingOf(pick: Picked): Pressing | null {
+  for (const a of (pick.words !== null && answers.get(pick.words)?.albums) || []) {
     const p = a.pressings.find((q) => q.link === pick.link);
     if (p) return p;
   }
@@ -344,7 +346,8 @@ export function PickedCard({ pressing: p, onBack, backLabel }: { pressing: Press
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-bold">{p.title}</p>
         <p className="truncate text-sm">{p.artist}</p>
-        <p className="truncate text-xs text-mute">
+        {/* (Its credit is never cut short, as Discogs's terms ask for it: it goes on a line of its own first.) */}
+        <p className="text-xs text-mute">
           {[p.label, p.catno, p.year].filter(Boolean).map((part) => `${part} // `)}<Credit pressing={p} />
         </p>
       </div>
@@ -381,28 +384,22 @@ function useLength(link: string): ReleaseLength | null {
   return r === "unread" ? null : r;
 }
 
-/** How the release picked fits the recording, once it's in: checking, fits, kept, or why it couldn't be told. (Not
- * fitting is the warning, `FitWarning`, under the release.) */
-export function FitLine({ fit }: { fit: FitCheck }) {
-  if (fit.state === "checking") return <p role="status" className="flex items-center gap-2 text-mute"><Spinner /> Checking it against the recording</p>;
-  if (fit.state === "fits") return <p className="flex items-baseline gap-1.5 text-ink-2"><Icon name="check" className="size-3 shrink-0 translate-y-0.5" />Fits the recording: its tracks line up with the gaps in it.</p>;
-  if (fit.state === "kept") return <p className="text-mute">Kept, though it may not fit the recording.</p>;
-  if (fit.state === "unknown") return <p className="text-mute">{fit.says}</p>;
-  return null;
-}
-
-/** The release picked doesn't fit the recording: what's wrong, a pressing that fits if one was found, and "Back to the
- * results" (to pick another) or "Keep it". */
-export function FitWarning({ fit, onBack, backLabel = "Back to the results", onKeep }: {
-  fit: FitCheck; onBack: () => void; backLabel?: string; onKeep: () => Promise<void>;
-}) {
+/** Does the release picked fit the recording, once that's in? One plain answer (fit.ts), told by its sign alone: a tick,
+ * the warning triangle, or a question mark, with why beside it. When it doesn't fit: "Keep …", and "Use … instead" when
+ * a pressing that fits was found (`onUse`). `fit` null: still being checked. */
+export function FitAnswer({ fit, onUse, onKeep }: { fit: FitCheck | null; onUse: (link: string) => void; onKeep?: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function keep() {
+  if (!fit || fit.state === "checking") {
+    return <p role="status" className="flex min-h-[36px] items-center gap-2 text-sm text-mute"><Spinner /> Checking it against the recording</p>;
+  }
+  const { sign, title, why, keep, use } = fitSaid(fit);
+  if (!sign) return <p className="flex min-h-[36px] items-center text-sm text-mute">{why}</p>;
+  async function kept() {
     setBusy(true);
     setError(null);
     try {
-      await onKeep();
+      await onKeep?.();
     } catch (e) {
       setError(problem(e));
     } finally {
@@ -410,14 +407,22 @@ export function FitWarning({ fit, onBack, backLabel = "Back to the results", onK
     }
   }
   return (
-    <Callout title={fit.speed ? "Part of the recording may be at the wrong speed" : "This pressing may not be the one you recorded"} actions={<>
-      <Button variant="quiet" onClick={keep} busy={busy}>Keep it</Button>
-      <Button onClick={onBack}>{backLabel}</Button>
-    </>}>
-      <p className="text-sm leading-relaxed">{fit.says}</p>
-      <p className="text-sm leading-relaxed">ID tracks waits until you choose.</p>
-      {error && <Warn className="mt-2">{error}</Warn>}
-    </Callout>
+    <div data-fit={fit.state}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <Sign kind={sign} />
+        <div className="min-w-0 flex-[1_1_18rem]">
+          <p className="text-lg leading-snug font-bold">{title}</p>
+          <p className="mt-0.5 text-sm leading-relaxed text-mute" {...help(keep ? MISFIT_TIP : undefined)}>{why}</p>
+        </div>
+        {keep && onKeep && (
+          <div className="ml-auto flex shrink-0 items-center gap-2.5">
+            <Button variant="quiet" onClick={kept} busy={busy}>{keep}</Button>
+            {use && <Button variant="primary" onClick={() => onUse(fit.other)} disabled={busy}>{use}</Button>}
+          </div>
+        )}
+      </div>
+      {error && <Warn alert className="mt-3">{error}</Warn>}
+    </div>
   );
 }
 

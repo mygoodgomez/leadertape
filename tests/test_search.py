@@ -311,9 +311,15 @@ def test_how_much_there_is_on_the_release_picked(client, ferric):
     length = lambda link: client.post("/api/search/length", json={"link": link})          # noqa: E731
     listed = [{"position": "A1", "title": "Track 1", "artist": "", "time": "0:35"},
               {"position": "A2", "title": "Track 2", "artist": "", "time": "0:20"}]
-    assert length(EP).json() == {"tracks": 2, "seconds": 55, "listed": listed}
+    got = length(EP).json()
+    # The release itself comes with it, as a search finds it: for one that wasn't picked from what was found.
+    found = got.pop("found")
+    assert (found["link"], found["title"], found["artist"], found["catno"], found["discogs"]) == (
+        EP, "Night Shift EP", "Halden Ross", "FER004", EP)
+    assert got == {"tracks": 2, "seconds": 55, "listed": listed}
     ferric.lengths[EP] = [35, None]
-    assert length(EP).json() == {"tracks": 2, "seconds": None, "listed": [listed[0], {**listed[1], "time": ""}]}
+    got = length(EP).json()
+    assert (got["tracks"], got["seconds"], got["listed"]) == (2, None, [listed[0], {**listed[1], "time": ""}])
     assert length("https://example.com/other").status_code == 400
 
 
@@ -330,8 +336,28 @@ def test_the_lookup_shown_for_a_typed_list_is_the_one_id_tracks_uses(client, fer
 def test_a_pick_that_fits_starts_id_tracks(client, ferric):
     job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": EP}).json()["id"]
     job = wait(client, job_id, checked)
-    assert job["fit"]["state"] == "fits"
+    assert job["fit"]["state"] == "fits" and job["fit"]["says"] == "Both of its tracks end at a gap in the music."
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
+
+
+def test_a_pressing_that_fits_with_no_catalogue_number(client, ferric):
+    """It's called "another pressing"; and the one picked, with none either, has no name to keep it by."""
+    ferric.catnos[EP] = ferric.catnos[TEST_PRESSING] = ""
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": TEST_PRESSING}).json()["id"]
+    fit = wait(client, job_id, checked)["fit"]
+    assert fit["says"] == "It lists 1 track. Another pressing, which fits, lists 2."
+    assert (fit["name"], fit["other"], fit["other_name"]) == ("", EP, "another pressing")
+
+
+@pytest.mark.parametrize("kept, tracks, says", [
+    (4, 4, "All 4 of its tracks end at a gap in the music."),
+    (2, 2, "Both of its tracks end at a gap in the music."),
+    (1, 1, "Its one track ends at a gap in the music."),
+    (2, 4, "2 of its 4 tracks are on the recording, and each ends at a gap in the music."),       # (a side recorded)
+    (1, 2, "1 of its 2 tracks is on the recording, and ends at a gap in the music."),
+])
+def test_what_is_said_of_one_that_fits(kept, tracks, says):
+    assert fitting.fitted(kept, tracks) == says
 
 
 def test_a_pick_that_doesnt_fit_holds_id_tracks_and_names_one_that_does(client, ferric):
@@ -341,12 +367,11 @@ def test_a_pick_that_doesnt_fit_holds_id_tracks_and_names_one_that_does(client, 
                                             "tracklist_text": TEST_PRESSING}).json()["id"]
     job = wait(client, job_id, checked)
     assert job["status"] == "recorded" and job["fit"]["state"] == "misfit" and job["fit"]["hold"]
-    assert job["fit"]["says"] == ("Its tracks don't line up with the gaps in the recording, so ID tracks could put "
-                                  "starts and ends in the wrong places. FER004TP lists 1 track; FER004, which fits, "
-                                  "lists 2.")
-    assert job["fit"]["other"] == EP
+    assert job["fit"]["says"] == "It lists 1 track. FER004, which fits, lists 2."
+    assert (job["fit"]["name"], job["fit"]["tracks"]) == ("FER004TP", 1)
+    assert (job["fit"]["other"], job["fit"]["other_name"]) == (EP, "FER004")
     r = client.post(f"/api/jobs/{job_id}/find")
-    assert r.status_code == 400 and "pick another, or keep it" in r.json()["detail"]
+    assert r.status_code == 400 and "pick one that fits, or keep this one" in r.json()["detail"]
     # Another picked: checked, and as it fits, ID tracks goes on by itself.
     job = client.put(f"/api/jobs/{job_id}/tracklist", json={"text": EP}).json()
     assert job["fit"]["state"] == "checking" and job["fit"]["hold"]
@@ -399,8 +424,8 @@ def test_a_release_whose_lengths_couldnt_be_had_says_so_and_isnt_held(client, fe
                                             "tracklist_text": TEST_PRESSING}).json()["id"]
     job = wait(client, job_id, checked)
     assert job["fit"]["state"] == "unknown" and not job["fit"]["hold"]
-    assert job["fit"]["says"] == ("Its lengths come from MusicBrainz, which couldn't be reached just now, so it can't "
-                                  "be checked against the recording.")
+    assert job["fit"]["says"] == ("Its lengths come from MusicBrainz, which couldn't be reached just now. ID tracks finds "
+                                  "the gaps by itself, and you check them in Review.")
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
 
 

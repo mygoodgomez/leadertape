@@ -707,8 +707,8 @@ class JobManager:
         the recording's analysis copy, which ID tracks keeps). `hold`: ID tracks waits for it, and starts once it fits,
         or can't be told; a release that doesn't fit holds it until it's kept ("Keep it"), or another is picked."""
         with self.lock:
-            self.update(job_id, fit={"link": link, "state": "checking", "says": "", "other": "", "hold": hold,
-                                         "speed": False})
+            self.update(job_id, fit={"link": link, "state": "checking", "says": "", "name": "", "tracks": 0, "other": "",
+                                     "other_name": "", "hold": hold, "speed": False})
 
         def run() -> None:
             from ..rip.sound_code import fitting
@@ -728,14 +728,15 @@ class JobManager:
                 state = {True: "fits", False: "misfit", None: "unknown"}[got.fits]
                 go_on = job.fit["hold"] and state != "misfit"
                 # (In one write with what was found, so it's never seen holding ID tracks for a release that fits.)
-                self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "other": got.other,
-                                         "speed": got.speed, "hold": job.fit["hold"] and not go_on})
+                self.update(job_id, fit={**job.fit, "state": state, "says": got.says, "name": got.name, "tracks": got.tracks,
+                                         "other": got.other, "other_name": got.other_name, "speed": got.speed,
+                                         "hold": job.fit["hold"] and not go_on})
                 if go_on:
                     self._go_on(job_id)
         threading.Thread(target=run, name=f"fit-{job_id}", daemon=True).start()
 
     def keep_fit(self, job_id: str) -> Job:
-        """"Keep it": the release picked is kept though it may not fit the recording; ID tracks goes on, if it was
+        """"Keep FER007": the release picked is kept though it doesn't fit the recording; ID tracks goes on, if it was
         waiting for it."""
         with self.lock:
             job = self.get(job_id)
@@ -765,7 +766,7 @@ class JobManager:
             if not job.tracklist:
                 raise LeadertapeError("Add the release info: a link to the release, or its tracklist.")
             if job.fit and job.fit["state"] == "misfit":
-                raise LeadertapeError("The release picked may not be the one recorded: pick another, or keep it.")
+                raise LeadertapeError("The release picked doesn't fit the recording: pick one that fits, or keep this one.")
             self.recording_there(job)
             if job.fit:
                 self.update(job_id, fit={**job.fit, "hold": False})

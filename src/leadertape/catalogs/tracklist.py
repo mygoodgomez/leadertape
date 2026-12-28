@@ -51,6 +51,7 @@ class Answer:
     at: int                                      # line numbers count from 1, as `parse` counts them
     lines: list[str]
     drop: list[int]
+    type_after: str = ""                         # the first of `lines`, when what it needs is still to be typed ("Artist: ")
 
 
 @dataclass
@@ -67,6 +68,13 @@ class Unreadable(LeadertapeError):
     def __init__(self, message: str, question: Question | None = None):
         super().__init__(message)
         self.question = question
+
+
+def caret(text: str, answer: Answer) -> int | None:
+    """Where in `text`, as `answer` changes it (`answered`), what's still missing is typed; None when nothing is."""
+    if not answer.type_after:
+        return None
+    return sum(len(line) + 1 for line in text.splitlines()[:answer.at - 1]) + len(answer.type_after)
 
 
 def answered(text: str, answer: Answer) -> str:
@@ -293,6 +301,7 @@ class _Parser:
         self.entries: list[list[_Line | tuple]] = [[]]   # per block, in order: _Line or ("key", ...)
         self.notes: list[str] = []
         self.discogs_keys: set[str] = set()
+        self.artist_blank = False                    # an Artist: line with nothing after it: who it's by is still to be typed
         self.page = False                    # credits, headings or shop buttons: copied from a page
         self.bandcamp = False
         self.typed_header = False            # an Artist: or Album: line
@@ -323,6 +332,8 @@ class _Parser:
                 self.set_link(stripped.strip("<>"))
                 pending_key = None
                 continue
+            if low == "artist" and stripped.endswith(":"):
+                self.artist_blank = True
             # The heading row of a table: Position, Title, Duration
             if all(simple(c) in HEADING_CELLS for c in re.split(r"\t+|\s{2,}", stripped)):
                 continue
@@ -472,6 +483,8 @@ class _Parser:
             if not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
                 raise Unreadable(nothing())
             for r in b.rows:
+                if not (r.artist or b.artist or b.link) and self.artist_blank:
+                    raise Unreadable("Type the artist after “Artist:”.")
                 if not (r.artist or b.artist or b.link):
                     raise Unreadable(f"Line {r.line} has no artist: add an Artist: line, or write the first line "
                                      "as “Artist – Album”, or the track as “Artist – Title”.")
@@ -566,10 +579,10 @@ class _Parser:
                                  "or add Artist: and Album: lines.",
                                  Question(f"Is “{text}” the artist or the album?",
                                           "The line before the tracks has one name, and the tracks don't say who "
-                                          f"they're by. If it's the album, write the artist before it: "
-                                          f"“Artist – {text}”.",
+                                          "they're by.",
                                           [Answer("The artist", top, [f"Artist: {text}"], [n]),
-                                           Answer("The album", top, [f"Album: {text}"], [n])]))
+                                           # (Then the artist is still missing: the caret's put where it goes.)
+                                           Answer("The album", top, ["Artist: ", f"Album: {text}"], [n], "Artist: ")]))
             used.append(lead[0])
         lead = [ln for ln in lead if ln not in used]
         left = [ln.text for ln in lead]
