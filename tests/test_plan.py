@@ -40,6 +40,27 @@ def test_analyse_finds_tracks_and_reports_steps(job):
     assert peaks.shape == (pytest.approx(6100, abs=2), 2) and peaks[:, 0].min() < -0.2 < 0.2 < peaks[:, 1].max()
 
 
+def test_where_the_tracks_are_is_said_as_soon_as_theyre_found(job):
+    """One event has every track, in order, with the starts and ends the plan gets, before the recording is checked;
+    and in the recording's own time, whatever part of it was skipped."""
+    from leadertape.rip import pipeline as p
+    for start in (0.0, 0.5):
+        job.start = start
+        plan, got = quiet(p.analyse, job, offline())
+        kinds = [(e.kind, e.step) for e in got if e.kind in ("found", "step")]
+        assert kinds[kinds.index(("found", None)) - 1:] == [("step", "analyse"), ("found", None), ("step", "level")]
+        [said] = [e.tracks for e in got if e.kind == "found"]
+        assert [t["title"] for t in said] == ["First", "Second"]
+        assert [(t["start"], t["end"]) for t in said] == [
+            (pytest.approx(start + it.segment.cut_start), pytest.approx(start + it.segment.cut_end)) for it in plan.items]
+
+
+def test_where_the_tracks_are_isnt_printed(capsys):
+    """(The command line has them in its report.)"""
+    events.emit("found", "", tracks=[{"position": "A1", "title": "First", "start": 0.0, "end": 35.0}])
+    assert capsys.readouterr().out == ""
+
+
 def test_plan_survives_saving(job, tmp_path):
     plan, _ = quiet(pipeline.analyse, job, offline())
     path = tmp_path / "plan.json"

@@ -90,6 +90,10 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         if warning := track_edges.cut_off_warning(seg):
             check = report.add(cut_off(it, it.title, warning))
             events.emit("warning", check.text)
+    # Where they all are, for the page to show while the recording is checked: as the plan will have them.
+    events.emit("found", "", tracks=[
+        {"position": it.track.position if it.track else "", "title": it.title,
+         "start": opts.start + seg.cut_start, "end": opts.start + seg.cut_end} for it, seg in zip(items, segments)])
     log("Checking the recording…", step="level")
     checking.recording_checks(scanning.result(), info, env_path, items, opts, report)
     sides = checking.sides(items, opts.start)

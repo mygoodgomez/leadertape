@@ -16,7 +16,7 @@ export type {
   LoudSettings, NotifySettings, Plan, PlanEdit, PlanRelease, CheckKind, Format, NameExampleResult, OutputSettings, PlanCheck,
   PlanMark, PlanTrack, Preset, ProgressEvent, RecordDrop, RecordMessage, RecordMessages, RecordMeter, RecordSnapshot, RecordStart,
   RecordStatus, RecordWave, RecordingInfo, ReleaseRead, Report, ReportCleanup, ReportRelease, ReportTrack, RipSummary,
-  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, Lookup, Pressing, ReleaseLength, SearchAnswer,
+  Split, Status, TracklistCheck, TracklistQuestion, Variant, AlbumFound, FitCheck, FoundTrack, Lookup, Pressing, ReleaseLength, SearchAnswer,
 } from "./api.gen";
 export type Settings = JobSettings;
 export type System = SystemInfo;

@@ -7,7 +7,7 @@ export type Preset = "none" | "light" | "standard" | "heavy";
 export type Level = "gentle" | "normal" | "strong";
 export type ClickLevel = "marked" | "gentle" | "normal" | "strong";
 export type Variant = "original" | "cleaned" | "removed";
-export type EventKind = "stage" | "step" | "log" | "warning" | "error" | "made";
+export type EventKind = "stage" | "step" | "log" | "warning" | "error" | "made" | "found";
 export type Format = "mp3" | "aiff" | "wav" | "flac" | "alac";
 export type Mp3Quality = "320" | "256" | "192" | "v0";
 export type SampleRate = "source" | "44100" | "48000" | "max48";
@@ -25,6 +25,8 @@ export interface Activity {
   to_review: number;
   recent: RipSummary[];
   open: Job | null;
+  ahead: number;
+  notices: Notices;
   busy: string | null;
   progress: number | null;
   quit: QuitQuestion | null;
@@ -176,6 +178,14 @@ export interface FoldersNow {
   files_folder: FolderNow;
 }
 
+/** One track, where ID'ing has just found it: said before the plan is saved, with the starts and ends it'll have. */
+export interface FoundTrack {
+  position: string;
+  title: string;
+  start: number;
+  end: number;
+}
+
 export interface InputDevice {
   name: string;
   hostapi: string;
@@ -313,6 +323,12 @@ export interface NewJob {
   recording: string;
   tracklist_text?: string | null;
   start?: string;
+}
+
+/** Which of a rip's own notifications would be sent now (Settings › Notifications): what the page promises by. */
+export interface Notices {
+  review: boolean;
+  made: boolean;
 }
 
 /** Which macOS notifications the server sends (see server/notices.py): all, unless switched off. */
@@ -518,7 +534,7 @@ export interface Pressing {
 
 /** One line of the progress stream (/api/jobs/{id}/events, as `progress` events). */
 export interface ProgressEvent {
-  kind: "stage" | "step" | "log" | "warning" | "error" | "made";
+  kind: "stage" | "step" | "log" | "warning" | "error" | "made" | "found";
   text: string;
   step: string | null;
   fraction: number | null;
@@ -527,6 +543,7 @@ export interface ProgressEvent {
   overall?: number | null;
   lufs?: number | null;
   clicks?: number | null;
+  tracks?: FoundTrack[] | null;
 }
 
 /** What the Mac app asks before it quits while something's running, ready to show (server/shell.py). */

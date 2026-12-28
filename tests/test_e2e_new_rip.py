@@ -10,7 +10,7 @@ from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, choose, cursor,
-                 files_box, found, in_review, live_jobs, resize, serve, shoot, tail_at, until, until_idle)
+                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle)
 
 
 def test_rip_in_the_browser(server, tmp_path, page):
@@ -153,7 +153,7 @@ def test_the_tracklist_box_on_new_rip_in_the_browser(server, tmp_path, page):
 @pytest.mark.cold_cache
 def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_path, page, monkeypatch):
     """Ripped with the box empty, the rip asks for its tracklist, keeps it as it's typed, and finds the tracks.
-    (Its cache starts empty, so that "Analysing the audio" is there to be seen.)"""
+    (Its cache starts empty, so that ID'ing is there to be seen.)"""
     from playwright.sync_api import expect
     page.goto(server)
     # A recording ripped with the box empty is a rip at once, asking what it was.
@@ -227,7 +227,7 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     go_on = analysis_held(monkeypatch)
     page.get_by_role("button", name="ID tracks", exact=True).click()
 
-    expect(page.get_by_text("Analysing the audio")).to_be_visible()
+    expect(page.get_by_text("Reading the release info")).to_be_visible()
     go_on.set()
     expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
@@ -289,15 +289,148 @@ def test_a_rip_waiting_for_the_rip_before_it_in_the_browser(server, tmp_path, pa
         job = r.json()["id"]
         assert r.json()["status"] == "queued"
         page.goto(f"{server}#/rip/{job}")
-        expect(page.get_by_text(WAITING_FOR_RIP)).to_be_visible()
-        expect(page.get_by_text("“ID tracks” starts by itself once it's done.", exact=True)).to_be_visible()
+        title = page.get_by_text(WAITING_FOR_RIP, exact=True)
+        expect(title).to_be_visible()
+        expect(page.get_by_text("Another rip is having its tracks ID'd. This starts by itself when it's done.", exact=True)).to_be_visible()
+        assert notice_look(title) == {"kind": "plain", "tape": False, "sign": None, "orange": 0}
         expect(page.get_by_text("Waiting for the recording to stop")).to_have_count(0)
         shoot(page, "1d2-waiting-for-the-rip-before")
+        # One more behind it isn't next.
+        shutil.copy(tmp_path / "inbox" / RECORDING, tmp_path / "inbox" / "TEST third.aif")
+        r = page.request.post(server + "api/jobs", headers=headers,
+                              data={"recording": "TEST third.aif", "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        page.goto(f"{server}#/rip/{r.json()['id']}")
+        expect(page.get_by_text("In line.", exact=True)).to_be_visible()
+        expect(page.get_by_text("Another rip is having its tracks ID'd, and 1 more rip is waiting before this one. "
+                                "This starts by itself after them.", exact=True)).to_be_visible()
+        page.goto(f"{server}#/rip/{job}")
+        expect(title).to_be_visible()
         go_on.set()
         expect(page.get_by_text(WAITING_FOR_RIP)).to_be_hidden(timeout=60_000)
         until(page, server, job, "review", timeout=60)
     finally:
         go_on.set()
+
+
+SAID = """() => {
+    window.said = [];
+    const note = () => {
+        const now = document.querySelector('[role=status].font-bold')?.textContent;
+        if (now && now !== window.said.at(-1)) window.said.push(now);
+        if (document.querySelector('[data-testid=crossing]')) window.crossed = true;
+    };
+    new MutationObserver(note).observe(document, { subtree: true, childList: true, characterData: true });
+}"""
+
+
+def found_tracks(page):
+    """The flags over the waveform, each its words, and where it starts and ends across the box, 0 to 1."""
+    return page.get_by_role("list", name="Tracks found").evaluate("""(list) => {
+        const box = list.getBoundingClientRect();
+        return [...list.children].map((li) => {
+            const r = li.getBoundingClientRect();
+            return [li.textContent, (r.left - box.left) / box.width, (r.right - box.left) / box.width];
+        });
+    }""")
+
+
+@pytest.mark.cold_cache
+def test_tracks_land_on_the_waveform_in_the_browser(server, page, monkeypatch):
+    """While a rip's tracks are ID'd, its page says what's being done and shows no track before it's found. Once they
+    are, each lands on the waveform where the review will have it. The steps are folded away. Opened again, the page has
+    them there already; and it goes on to the review by itself."""
+    from playwright.sync_api import expect
+    from leadertape.rip import checking
+    from leadertape.sound import track_edges
+    finding = held_at(monkeypatch, track_edges, "find_segments")
+    checking_ = held_at(monkeypatch, checking, "recording_checks")
+    page.add_init_script(f"({SAID})()")
+    try:
+        headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]}
+        r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+        assert r.ok, r.text()
+        job = r.json()["id"]
+        page.goto(f"{server}#/rip/{job}")
+        box = page.locator("section", has=page.get_by_role("heading", name="ID'ing tracks", exact=True))
+        line = box.get_by_role("status")
+        expect(line).to_have_text("Finding where each track starts and ends", timeout=20_000)
+        flags = box.get_by_role("list", name="Tracks found").get_by_role("listitem")
+        expect(flags).to_have_count(0)
+        expect(box.get_by_test_id("crossing")).to_have_count(1)
+        # The steps: folded, with what each found.
+        steps = box.get_by_role("list", name="Steps").get_by_role("listitem")
+        expect(steps).to_have_count(0)
+        box.get_by_role("button", name="Show the steps").click()
+        expect(steps).to_have_text([re.compile("^Reading the release info"), re.compile("^Finding the release"),
+                                    "Reading the recording1:01, 48 kHz",
+                                    re.compile("^Finding where each track starts and ends2 of 3 tracks are on the recording"),
+                                    "Checking the recording"])
+        assert [s.get_attribute("data-state") for s in steps.all()] == ["done", "done", "done", "current", "pending"]
+        box.get_by_role("button", name="Show details").click()
+        expect(box.get_by_text("Checksumming the recording…")).to_be_visible()
+        shoot(page, "1f-iding-steps")
+        box.get_by_role("button", name="Hide the steps").click()
+        expect(steps).to_have_count(0)
+        # The recording plays meanwhile, in place of the crossing line.
+        with page.expect_response(lambda r: "/audio?" in r.url and r.ok):
+            box.get_by_role("button", name="Play").click()
+        expect(box.get_by_role("button", name="Pause")).to_be_visible(timeout=15_000)
+        expect(box.get_by_test_id("crossing")).to_be_hidden()
+        box.get_by_role("button", name="Pause").click()
+        assert not [s for s in page.evaluate("said") if "found" in s]                 # nothing found, nothing said to be
+
+        finding.set()
+        expect(line).to_have_text("2 of 2 tracks found", timeout=20_000)
+        said = page.evaluate("said")
+        assert said[-1] == "2 of 2 tracks found" and "0 of 2 tracks found" in said        # they landed, one after another
+        expect(flags).to_have_text(["01 First", "02 Second"])
+        expect(box.get_by_test_id("crossing")).to_have_count(0)
+        shoot(page, "1g-tracks-found")
+        box.get_by_role("button", name="Show the steps").click()
+        box.get_by_role("button", name="Show details").click()
+        expect(box.get_by_text(re.compile(r"First 0:0\d\.\d to 0:\d\d\.\d"))).to_be_visible()
+        # Opened again: folded, and the tracks simply there.
+        page.reload()
+        expect(line).to_have_text("2 of 2 tracks found")
+        assert page.evaluate("said") == ["2 of 2 tracks found"]
+        expect(steps).to_have_count(0)
+        at = found_tracks(page)
+        checking_.set()
+        expect(in_review(page)).to_be_visible(timeout=60_000)
+        plan = page.request.get(f"{server}api/jobs/{job}/plan").json()
+        wanted = [(t["starts_at"] / plan["duration"], t["ends_at"] / plan["duration"]) for t in plan["tracks"]]
+        for (_, start, end), (a, b) in zip(at, wanted, strict=True):
+            assert start == pytest.approx(a, abs=0.003) and end == pytest.approx(b, abs=0.003)
+    finally:
+        finding.set()
+        checking_.set()
+
+
+@pytest.mark.cold_cache
+def test_tracks_found_without_motion_in_the_browser(server, page, monkeypatch):
+    """Asked for less motion, no line crosses the waveform, and the tracks are all there as soon as they're found."""
+    from playwright.sync_api import expect
+    from leadertape.rip import checking
+    from leadertape.sound import track_edges
+    finding = held_at(monkeypatch, track_edges, "find_segments")
+    checking_ = held_at(monkeypatch, checking, "recording_checks")
+    page.emulate_media(reduced_motion="reduce")
+    page.add_init_script(f"({SAID})()")
+    try:
+        headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]}
+        r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": PAGE})
+        page.goto(f"{server}#/rip/{r.json()['id']}")
+        line = page.get_by_role("main").get_by_role("status")
+        expect(line).to_have_text("Finding where each track starts and ends", timeout=20_000)
+        expect(page.get_by_test_id("crossing")).to_be_hidden()
+        finding.set()
+        expect(line).to_have_text("2 of 2 tracks found", timeout=20_000)
+        assert not [s for s in page.evaluate("said") if re.match("[01] of 2", s)]
+        expect(page.get_by_role("list", name="Tracks found").locator("li").first).to_have_css("animation-name", "none")
+    finally:
+        finding.set()
+        checking_.set()
 
 
 def test_stopped_while_iding_in_the_browser(server, page):

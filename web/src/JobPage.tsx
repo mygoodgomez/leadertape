@@ -2,9 +2,9 @@
 // screen, once; after that the rip opens to its review, which stays editable: the rip is the document and the
 // files made from it are exports, the person's own, which nothing here keeps track of.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, WAITING_FOR_RIP, WaitingForRecording, rowsOf, useWaitingFor } from "./Files";
+import { FilesBox, MakingBox, StoppedNote, rowsOf } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
@@ -14,22 +14,12 @@ import { makesText } from "./makes";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
 import { go } from "./nav";
-import { RecordingBox } from "./RecordingBox";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
+import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
 import {
   BRACKETED, Brackets, Button, Callout, cx, duration, fileName, help, Icon, Modal, PathButton, pathText,
-  ProgressBar, Section, Spinner, useConfirmDelete, Warn,
+  Section, Spinner, useConfirmDelete, Warn,
 } from "./ui";
-
-const STEP_LABELS: Record<string, string> = {
-  checksum: "Reading the recording",
-  tracklist: "Reading the release info",
-  release: "Finding the release",
-  analyse: "Analysing the audio",
-  level: "Checking the recording",
-  tracks: "Working out which tracks were recorded",
-  clean: "Cleaning",
-};
 
 /** The job, its progress events (replayed, then live) and, once there is one, its plan. */
 function useJob(id: string) {
@@ -225,12 +215,15 @@ export function JobPage({ id }: { id: string }) {
         <div className={reviewing ? "mb-4" : "mt-6"}><NotAllowed sentence={job.not_allowed} /></div>
       )}
 
-      {/* Before the tracks are ID'd, once the recording's in: the same box, so what it plays carries on as
-          ID'ing starts, or is cancelled. */}
+      {job.status === "queued" && !(job.stage === "render" && plan) && <div className="mt-6"><Waiting job={job} /></div>}
+      {/* Before the tracks are ID'd, once the recording's in, and while they are: the same box, so what it plays
+          carries on as ID'ing starts, or is cancelled. */}
       {((before && job.status !== "new" && job.status !== "recording") || (active && job.stage === "analyse")) && (
-        <div className="mt-6 [&>section]:mt-0"><RecordingBox job={job} /></div>
+        <div className="mt-6 [&>section]:mt-0"><IDing job={job} events={events} /></div>
       )}
-      {active && !(job.stage === "render" && plan) && <Progress job={job} events={events} />}
+      {job.status === "rendering" && !plan && (
+        <Section title="Making files" className="mt-6"><StepList job={job} events={events} /></Section>
+      )}
 
       {rendering && plan && rows && !reviewing && (
         <>
@@ -238,7 +231,7 @@ export function JobPage({ id }: { id: string }) {
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
             : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
-          {active && <p className="mt-4 text-xs text-mute">You can close this page. It keeps going, and you'll get a notification.</p>}
+          {active && <p className="mt-4 text-xs text-mute"><KeepsGoing kind="made" /></p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
         </>
       )}
@@ -315,169 +308,6 @@ export function JobPage({ id }: { id: string }) {
 /** Whether the rip's events are streaming in: while it runs, or records. */
 function streaming(job: Job) {
   return ACTIVE.includes(job.status) || job.status === "recording";
-}
-
-// --- progress -------------------------------------------------------------------------------------
-
-interface StepState {
-  key: string;
-  label: string;
-  state: "done" | "current" | "pending";
-  detail?: string;
-  url?: string;     // the page the detail is about, such as the release found on Discogs
-}
-
-function steps(job: Job, events: ProgressEvent[]): StepState[] {
-  // Only this run's events: everything after the last "stage" marker.
-  const lastStage = events.map((e) => e.kind).lastIndexOf("stage");
-  const run = lastStage >= 0 ? events.slice(lastStage + 1) : events;
-  const expected = job.stage === "render"
-    ? [...(job.settings.clean !== "none" ? ["clean"] : []), "encode"]
-    : ["tracklist", "release", "checksum", "analyse", "level"];
-  const seen: string[] = [];
-  const detail: Record<string, string> = {};
-  const urls: Record<string, string | undefined> = {};
-  const lines: Record<string, number> = {};
-  let current: string | null = null;
-  for (const e of run) {
-    if (e.kind === "step" && e.step) {
-      current = e.step;
-      if (!seen.includes(e.step)) seen.push(e.step);
-    } else if (current && (e.kind === "log" || e.kind === "warning") && e.text.trim()) {
-      lines[current] = (lines[current] ?? 0) + 1;
-      if (current === "tracklist" && lines[current] > 1) continue;      // the first release's line stands for them
-      detail[current] = plainDetail(e.text.trim());
-      urls[current] = /^Found\b/i.test(e.text.trim()) ? e.text.match(URL_RE)?.[0] : undefined;
-    }
-  }
-  const order = [...new Set([...expected, ...seen])].sort((a, b) => {
-    const ia = seen.indexOf(a), ib = seen.indexOf(b);
-    if (ia >= 0 && ib >= 0) return ia - ib;
-    return expected.indexOf(a) - expected.indexOf(b);
-  });
-  const at = current ? order.indexOf(current) : -1;
-  return order.map((key, i) => ({
-    key,
-    label: key === "encode" ? "Making the files" : STEP_LABELS[key] ?? key,
-    state: i < at ? "done" : i === at ? "current" : "pending",
-    detail: detail[key],
-    url: urls[key],
-  }));
-}
-
-/** A step's latest log line, said simply. */
-function plainDetail(text: string): string {
-  const found = text.match(/^Found (?:on |\()(\w+)\)?:/i);
-  if (found) {
-    // (Apple Music: kept for older rips)
-    const where = { apple: "Apple Music", discogs: "Discogs", musicbrainz: "MusicBrainz", bandcamp: "Bandcamp", web: "the web" }[found[1].toLowerCase()] ?? found[1];
-    const lengths = text.match(/the lengths from (\w+):/);
-    return `Found on ${where}` + (lengths ? `, lengths from ${lengths[1]}` : "");
-  }
-  return text.replace(/^! /, "");
-}
-
-/** ID'ing (or, until its rows can show, making the files) as it goes. Waiting its turn: what for, and that it
- * starts by itself (a warning while a record plays). Then the steps as a checklist, under a bar for how far it's
- * got. */
-function Progress({ job, events }: { job: Job; events: ProgressEvent[] }) {
-  const list = useMemo(() => steps(job, events), [job, events]);
-  const waitingFor = useWaitingFor();
-  if (job.status === "queued") {
-    if (waitingFor === "recording") return <div className="mt-5"><WaitingForRecording stage={job.stage} /></div>;
-    return (
-      <Section title="Waiting" className="mt-5">
-        <p className="flex items-baseline gap-2.5 text-sm"><span aria-hidden className="text-faint">·</span>{WAITING_FOR_RIP}</p>
-        <p className="mt-2 text-xs text-mute">
-          {job.stage === "render" ? "Making the files" : "“ID tracks”"} starts by itself once it's done.
-        </p>
-      </Section>
-    );
-  }
-  const at = list.findIndex((s) => s.state === "current");
-  const fraction = at < 0 ? 0 : (at + Math.min(1, Math.max(0, job.fraction ?? 0))) / list.length;
-  return (
-    <Section title="Progress" className="mt-5">
-      <ProgressBar fraction={fraction} label="How far it's got" />
-      <ol className="mt-4 border-b border-line">
-        {list.map((s) => (
-          <Check key={s.key} state={s.state} label={s.label} title={s.detail} aside={s.detail && s.state !== "pending" && (
-            s.url ? (
-              <a href={s.url} target="_blank" rel="noreferrer noopener"
-                className="inline-flex items-center gap-1 underline decoration-dotted underline-offset-4 hover:text-ink">
-                {s.detail} <Icon name="external" className="size-3" />
-              </a>
-            ) : s.detail
-          )} />
-        ))}
-      </ol>
-      <div className="mt-4"><StillGoing events={events} /></div>
-    </Section>
-  );
-}
-
-/** One line of a checklist: ticked when done, a spinner while it's being done, a dot until then; what it found
- * at the right. */
-function Check({ state, label, title, aside }: {
-  state: StepState["state"]; label: string; title?: string; aside?: React.ReactNode;
-}) {
-  return (
-    <li className="flex min-h-9 items-center gap-3 border-t border-line py-1.5 text-sm">
-      <span className={cx("grid w-4 shrink-0 place-items-center", state === "current" ? "text-accent-ink" : "text-faint")}>
-        {state === "done" ? <Icon name="check" className="size-3.5 text-ink" /> : state === "current" ? <Spinner /> : <span aria-hidden>·</span>}
-      </span>
-      <span className={cx("min-w-0 flex-1 truncate", state === "pending" ? "text-mute" : state === "current" && "font-medium")}>{label}</span>
-      {aside && <span className="min-w-0 max-w-[50%] shrink truncate text-xs text-mute" {...help(title, true)}>{aside}</span>}
-    </li>
-  );
-}
-
-function StillGoing({ events }: { events: ProgressEvent[] }) {
-  return (
-    <>
-      <p className="text-xs text-mute">You can close this page. It keeps going, and you'll get a notification.</p>
-      <Log events={events} />
-    </>
-  );
-}
-
-function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen?: boolean }) {
-  const [open, setOpen] = useState(startOpen);
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open) end.current?.scrollIntoView({ block: "nearest" });
-  }, [open, events.length]);
-  const lines = events.filter((e) => e.kind !== "stage");
-  if (!lines.length) return null;
-  return (
-    <div className="mt-4">
-      <Button variant="quiet" small className="-ml-1.5" onClick={() => setOpen(!open)}>
-        {open ? "Hide details" : "Show details"}
-      </Button>
-      {open && (
-        <div className="mt-2 max-h-80 overflow-auto border border-line bg-paper p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
-          {lines.map((e, i) => (
-            <div key={i} className={cx(e.kind === "warning" && "font-medium", e.kind === "error" && "bg-hover font-bold")}>
-              <span aria-hidden className="mr-2 text-mute select-none">{String(i + 1).padStart(3, "0")}</span>
-              {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
-            </div>
-          ))}
-          <div ref={end} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-const URL_RE = /https?:\/\/[^\s)<>"“”]+/;
-
-/** Text with its web addresses as links that open in a new tab. */
-function linkify(text: string): React.ReactNode {
-  const parts = text.split(new RegExp(`(${URL_RE.source})`, "g"));
-  if (parts.length === 1) return text;
-  return parts.map((p, i) => i % 2
-    ? <a key={i} href={p} target="_blank" rel="noreferrer noopener" className="underline decoration-dotted underline-offset-4 hover:text-ink">{p}</a>
-    : p);
 }
 
 // --- the files ------------------------------------------------------------------------------------

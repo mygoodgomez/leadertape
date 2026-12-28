@@ -61,7 +61,7 @@ STEPS = {   # what each pipeline step is called on the page
     "checksum": "Reading the recording",
     "tracklist": "Reading the tracklist",
     "release": "Finding the release",
-    "analyse": "Analysing the audio",
+    "analyse": "Finding where each track starts and ends",
     "level": "Checking the recording",
     "tracks": "Working out which tracks were recorded",
     "encode": "Making the files",
@@ -1006,6 +1006,20 @@ class JobManager:
                 f.write(json.dumps(dataclasses.asdict(events.Event("stage", stage)), ensure_ascii=False) + "\n")
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
+
+    def ahead(self, job_id: str) -> int:
+        """How many of the rips waiting their turn start before this one does (0: it's next, or isn't waiting)."""
+        with self.todo.mutex:
+            line = [j for j in self.todo.queue if j is not None]
+        if job_id not in line:
+            return 0
+        waiting = 0
+        for other in dict.fromkeys(line[:line.index(job_id)]):
+            try:
+                waiting += self.get(other).status == "queued"       # (one cancelled or deleted is passed over)
+            except (KeyError, Unreadable, migrate.OtherVersion):
+                pass
+        return waiting
 
     def stop(self) -> None:
         self.todo.put(None)

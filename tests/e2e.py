@@ -382,7 +382,7 @@ def two_lines(choice, *fields) -> bool:
 
 
 RECORDING = "TEST 1-Audio 0001 [2026-12-03 121950].aif"          # the recording in `server`'s Recordings folder
-WAITING_FOR_RIP = "Waiting for the rip before it to finish…"    # a rip waiting its turn behind another (Files.tsx)
+WAITING_FOR_RIP = "Next in line."                 # a rip waiting its turn behind another (progress.ts)
 
 
 def choose(page, path) -> None:
@@ -522,6 +522,23 @@ def analysis_held(monkeypatch) -> threading.Event:
         return analyse(*a, **k)
 
     monkeypatch.setattr(pipeline, "analyse", held)
+    return go_on
+
+
+def held_at(monkeypatch, module, name: str) -> threading.Event:
+    """ID tracks held where it calls `module.name`, until the event is set (or a minute has gone by), as
+    `analysis_held` holds it at its start."""
+    from leadertape import events
+    go_on = threading.Event()
+    real = getattr(module, name)
+
+    def held(*a, **k):
+        deadline = time.monotonic() + 60
+        while not go_on.wait(0.05) and time.monotonic() < deadline:
+            events.checkpoint()
+        return real(*a, **k)
+
+    monkeypatch.setattr(module, name, held)
     return go_on
 
 

@@ -4,7 +4,8 @@
 // across the dots.
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { useActivity } from "./activity";
+import { lastRun } from "./progress";
+import { Waiting } from "./Running";
 import { api, type Job, type Levels, type Peaks, type Plan, type PlanTrack, type ProgressEvent } from "./api";
 import { MeterBars, useMeter, type Bands } from "./Meter";
 import { flourish, pickFlourish } from "./Paper";
@@ -15,33 +16,6 @@ import { filesText } from "./tracks";
 import { clock, drawWave, setup, useWidth } from "./Waveform";
 import { host, useHostEvent } from "./host";
 import { BRACKETED, Brackets, Callout, Chip, Icon, LineBar, Note, PathButton, ProgressBar, Section, Spinner, Stripes, colours, cx, duration, num, pathText, size, help, useMenu } from "./ui";
-
-/** What a rip waiting its turn waits for: a recording (nothing runs while one does), which is a warning, or the
- * rip before it, which is ordinary queueing. */
-export function useWaitingFor(): "recording" | "rip" {
-  return useActivity()?.take ? "recording" : "rip";
-}
-
-/** The plain words for a rip waiting for the rip before it. */
-export const WAITING_FOR_RIP = "Waiting for the rip before it to finish…";
-
-/** A rip held up while a record plays, and why. Nothing is wrong, so it's a plain notice. It goes by itself once the
- * recording stops and the rip starts. */
-export function WaitingForRecording({ stage }: { stage: Job["stage"] }) {
-  const what = stage === "render" ? "Making the files" : "“ID tracks”";
-  return (
-    <Callout kind="plain" spinner title="Waiting for the recording to stop">
-      {`Nothing else runs while a record plays. ${what} starts by itself when the recording stops.`}
-    </Callout>
-  );
-}
-
-/** The events of the latest run: everything after the last "stage" marker (written when it's queued, and
- * again when it starts). */
-export function lastRun(events: ProgressEvent[]): ProgressEvent[] {
-  const at = events.map((e) => e.kind).lastIndexOf("stage");
-  return at >= 0 ? events.slice(at + 1) : events;
-}
 
 /** One track of a make: its "made" event once it's made (with its loudness and clicks, when the make said). */
 type Row = { track: PlanTrack; state: "made" | "current" | "waiting"; made?: ProgressEvent };
@@ -216,7 +190,6 @@ export function MakingBox({ job, plan, events, title }: {
     : job.status === "failed" ? `stopped at ${count} of ${n}`
     : job.status === "cancelled" ? `${count} of ${n} made` : `${count} of ${n}`;
   const left = running ? timeLeft(job, events) : null;
-  const waitingFor = useWaitingFor();
   const firstWaiting = rows.findIndex((r) => r.state === "waiting");
   return (
     <Section title={title} aside={aside} className="mt-5">
@@ -224,11 +197,9 @@ export function MakingBox({ job, plan, events, title }: {
         <ProgressBar label="Files made" stopped={stopped}
           fraction={stopped || queued ? (job.overall ?? count / n) : (job.overall ?? 0)} />
       )}
-      {queued && waitingFor === "recording" ? (
-        <div className="mt-3"><WaitingForRecording stage={job.stage} /></div>
-      ) : (running || queued) && (
+      {queued ? <div className="mt-3"><Waiting job={job} /></div> : running && (
         <div className="mt-2 flex justify-between gap-3 caps text-mute">
-          <span>{queued ? WAITING_FOR_RIP : `Track ${on ?? 1} of ${n}`}</span>
+          <span>{`Track ${on ?? 1} of ${n}`}</span>
           {left && <span>{left}</span>}
         </div>
       )}
