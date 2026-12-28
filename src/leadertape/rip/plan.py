@@ -23,6 +23,7 @@ load it, so they import it themselves.
 """
 
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -957,6 +958,14 @@ class Plan:
                 "report": self.result and {name: getattr(self.result, name) for name in MADE_REPORT},
             } if self.result or any(it.files for it in self.items) else None,
         })
+
+    def fingerprint(self) -> str:
+        """What the files are made from, in a few letters: everything measured and decided, and which Leadertape makes
+        them. The same as long as making them would give the same files. (Not which checks were dismissed.)"""
+        from .archive import leadertape_version
+        d = self.to_dict()
+        del d["made"], d["decided"]["settled"]
+        return hashlib.sha256(json.dumps([leadertape_version(), d], sort_keys=True).encode()).hexdigest()[:16]
 
     @classmethod
     def from_dict(cls, d: dict) -> "Plan":

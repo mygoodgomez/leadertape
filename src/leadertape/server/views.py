@@ -2,6 +2,7 @@
 No server is needed to call them, so they can be tested on a saved plan (tests/test_views.py)."""
 
 import dataclasses
+from collections.abc import Collection
 from pathlib import Path
 
 from .. import folders
@@ -52,8 +53,9 @@ def missing_tracks(plan: Plan, key: str, rel) -> list[dict]:
             for t in rel.tracks if id(t) not in on]
 
 
-def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
-    """What the page shows about a plan (and, after rendering, the results). `files_folder`: where files go now."""
+def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str] = ()) -> dict:
+    """What the page shows about a plan (and, after rendering, the results). `files_folder`: where files go now. `kept`:
+    the tracks, by id, a make that stopped had finished and going on with it won't make again."""
     names = {f: name for name, (_, f) in made_files(plan).items()}
     releases = []
     for n, (key, rel) in enumerate(plan.releases.items()):
@@ -107,6 +109,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path) -> dict:
         "checks": [{"id": c.id, "text": c.text, "kind": c.kind, "track": place.get(c.track), "at": c.at,
                     "release": c.release, "about": c.about} for c in checks],
         "made": plan.result is not None and made,
+        "kept": [i for i, it in enumerate(plan.items) if it.id in kept],
         "files_word": plan.options.output.words,
         "making": plan.options.output.describe(),
         "first_file": first_file(plan, files_folder),

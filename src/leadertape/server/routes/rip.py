@@ -15,7 +15,7 @@ from ...catalogs import metadata
 from ...rip import art
 from ...rip.plan import Plan
 from .. import schemas
-from ..jobs import ACTIVE
+from ..jobs import ACTIVE, STOPPED
 from ..shared import Shared
 from ..views import summarise
 
@@ -84,13 +84,18 @@ def add(app: FastAPI, shared: Shared) -> None:
         job_or_404(job_id)
         return out(jobs.locate(job_id, Path(body.path).expanduser()))
 
+    def summary(plan: Plan, job_id: str) -> dict:
+        job = jobs.get(job_id)
+        going = job.stage == "render" and job.status in (*ACTIVE, *STOPPED)       # (a make, or one that stopped)
+        return summarise(plan, job_id, files_folder.path, jobs.finished_tracks(job_id) if going else ())
+
     @app.get("/api/jobs/{job_id}/plan")
     def plan_summary(job_id: str) -> schemas.Plan:
         job_or_404(job_id)
         plan = jobs.plan(job_id)
         if plan is None:
             raise HTTPException(404, "The tracks haven't been found yet.")
-        return summarise(plan, job_id, files_folder.path)
+        return summary(plan, job_id)
 
     @app.get("/api/jobs/{job_id}/art/{n}")
     def cover_image(job_id: str, n: int, size: Literal["small", "full"] = "small", made: bool = False):
@@ -213,7 +218,7 @@ def add(app: FastAPI, shared: Shared) -> None:
             if body.mark:
                 joined.append(plan.mark(body.mark.at, body.mark.search).at)
         joined: list[float] = []
-        out = summarise(jobs.edit(job_id, change), job_id, files_folder.path)
+        out = summary(jobs.edit(job_id, change), job_id)
         if body.mark and joined and abs(joined[0] - body.mark.at) >= 5e-4:     # it found a click marked already
             out["marks"] = [{**m, "joined": True} if abs(m["at"] - joined[0]) < 5e-4 else m for m in out["marks"]]
         return out

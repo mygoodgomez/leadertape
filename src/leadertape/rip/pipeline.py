@@ -21,6 +21,7 @@ from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
 from . import archive, art, checking, encoding, output, recorded, recording_cache, release_info, tagging
+from .finished import Finished, Kept
 from .plan import ALL_LEFT_OUT, MADE, Item, Options, Plan, Recording, Report, Side, cut_off
 from .reporting import render_report
 
@@ -188,8 +189,10 @@ def label(it: Item) -> str:
     return f"{it.track.position} {it.title}" if it.track and it.track.position else f"“{it.title}”"
 
 
-def render(plan: Plan) -> Path:
-    """Clean (if asked), encode, tag and report. Returns the rip's folder (the first track's)."""
+def render(plan: Plan, kept: Kept | None = None) -> Path:
+    """Clean (if asked), encode, tag and report. Returns the rip's folder (the first track's). `kept`: the tracks a make
+    that stopped had finished, which are as they'd be made now and aren't made again; and each one finished here is
+    added to it."""
     opts, items, releases = plan.options, plan.items, plan.releases
     src, info, cache, stages = plan.recording, plan.info, plan.cache, plan.stages
     cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
@@ -226,14 +229,30 @@ def render(plan: Plan) -> Path:
     if stages or marks:
         cleaner = clean.Cleaner(src, cache, stages, plan.gap, report.notes, plan.noise, marks)
         log(f"Cleaning each track before it's made: {cleaner.describe()}")
-    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start if it.make else 0.0 for it in items])
+    already = {pos: kept.tracks[it.id] for pos, it in enumerate(items, 1) if it.make and it.id in kept.tracks} if kept else {}
+    progress = MakeProgress([it.segment.cut_end - it.segment.cut_start if it.make else 0.0 for it in items], set(already))
     corrected: dict[int, tuple[wow.WowReading, float, list[tuple[float, np.ndarray]]]] = {}  # side → its tracks as made
     if opts.fix_wow and not plan.wow_sides():
         log(NO_WOW_TO_FIX)
+    for pos, one in already.items():             # (said first, so that they show as made from the start)
+        one.to(items[pos - 1])
+        events.emit("made", f"  {items[pos - 1].file.stem}  (made before, and kept)", track=pos, lufs=items[pos - 1].out_lufs,
+                    clicks=one.clicks, check=False)
     for pos, (it, files) in enumerate(zip(items, plan.plan_files()), 1):
         if not it.make:
             continue
+        if pos in already:
+            one = already[pos]
+            for c in one.checks:
+                report.add(c)
+            if cleaner and one.counts:
+                cleaner.count(one.counts)
+            if (was := kept.heard(one)) is not None:
+                warp = plan.time_map(pos - 1)
+                corrected.setdefault(id(warp.wow), (warp.wow, warp.speed, []))[2].append(was)
+            continue
         events.checkpoint()
+        raised, counts = len(report.checks), None
         rel = releases[it.release_id]
         title = it.out_title
         it.files = files
@@ -243,9 +262,10 @@ def render(plan: Plan) -> Path:
         if cleaner and not failed and (not opts.clean.tracks or pos in opts.clean.tracks):
             log(f"Cleaning “{title}”…", step="clean", track=pos)
             with progress.part("clean", pos, cleaned=True):
+                before = cleaner.clicks, cleaner.marked
                 try:
                     source, offset = cleaner.span(start, end, refresh=opts.refresh)
-                    it.cleaned = True
+                    it.cleaned, counts = True, cleaner.counted(*before)
                 except LeadertapeError as e:
                     report.warn(f"The cleanup failed ({e}), so “{title}” and the tracks after it are uncleaned.",
                                 "cleanup", about="failed")
@@ -274,6 +294,9 @@ def render(plan: Plan) -> Path:
         # The page shows each track as made, with its loudness and (with click or crackle repair) the clicks.
         repaired = it.clean_stats and (opts.clean.declick or opts.clean.decrackle)
         clicks = round(it.clean_stats.repairs_per_min * (end - start) / 60) if repaired else None
+        if kept and not failed:              # (one left uncleaned by a cleanup that failed is made again)
+            kept.add(it, pos, Finished.of(it, report.checks[raised:], clicks, counts),
+                     (start, heard) if heard is not None else None)
         events.emit("made", f"  {it.file.stem}{kinds}  ({format_time(plan.made_length(pos - 1))[:-4]}, "
                     f"gain {it.gain:+.2f} dB{extra})", track=pos, lufs=it.out_lufs, clicks=clicks,
                     check=False)        # the file's there: a stop now still says so (the next track checks)
@@ -349,10 +372,13 @@ class MakeProgress:
     first). It never goes back.
 
     Each progress event's `fraction` is how far the track it's on has got, cleaning and making it together, so
-    the track's own bar goes from 0 to 1 once, and is full when the track is done. It never goes back either."""
+    the track's own bar goes from 0 to 1 once, and is full when the track is done. It never goes back either.
 
-    def __init__(self, lengths: list[float]):
+    `done`: the tracks (1 = first) a make that stopped had finished, which count from the start."""
+
+    def __init__(self, lengths: list[float], done: set[int] | None = None):
         self.lengths = lengths
+        self.done = set(done or ())
         self.total = sum(lengths) or 1.0
         self.took = {"clean": 0.0, "encode": 0.0}     # (s) on the cleaned tracks so far
         self.cleaning = 0.0                           # (s) the current track's cleaning took
@@ -362,7 +388,7 @@ class MakeProgress:
     @contextmanager
     def part(self, step: str, pos: int, cleaned: bool = False) -> Iterator[None]:
         """Within this: cleaning (`clean`) or making (`encode`) track `pos`."""
-        before, length = sum(self.lengths[:pos - 1]), self.lengths[pos - 1]
+        before, length = sum(self.lengths[p - 1] for p in self.done), self.lengths[pos - 1]
         took = self.took["clean"] + self.took["encode"]
         c = self.took["clean"] / took if took else 0.5
         a, b = ((0.0, c) if step == "clean" else (c, 1.0)) if cleaned else (0.0, 1.0)
@@ -379,6 +405,8 @@ class MakeProgress:
             report(0.0)
             yield
             report(1.0)
+        if step == "encode":
+            self.done.add(pos)
         if cleaned and step == "clean":
             self.cleaning = time.monotonic() - t0
         elif cleaned:

@@ -904,6 +904,8 @@ class Plan(Out):
     checks: list[PlanCheck]          # the uncertain splits, then warnings
     made: bool                       # the files the last make wrote are where it wrote them (for the success
                                      # screen, which plays them; nothing else looks at them)
+    kept: list[int]                  # the tracks (index) a make that stopped had finished, their files as it left them:
+                                     # going on with it makes only the others
     files_word: str                  # what they are: "MP3s", "AIFFs", or "files" for several formats
     making: str                      # what's made, in words: "AIFF (24-bit, at most 48 kHz)"
     first_file: str | None           # where the first track's file goes if it's made now: its whole path

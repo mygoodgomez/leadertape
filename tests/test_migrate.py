@@ -248,6 +248,7 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
         for r in page["releases"]:
             r.pop("genre_ideas")
         del page["settings"]["levels"]
+        assert page.pop("kept") == []                  # (no make of it was stopped)
         for k in ("wow", "speed"):
             for new in ("said", "fine"):
                 page["settings"][k].pop(new)

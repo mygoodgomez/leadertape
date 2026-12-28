@@ -395,6 +395,7 @@ export interface Plan {
   tracks: PlanTrack[];
   checks: PlanCheck[];
   made: boolean;
+  kept: number[];
   files_word: string;
   making: string;
   first_file: string | null;

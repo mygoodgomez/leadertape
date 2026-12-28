@@ -1,7 +1,7 @@
 // What a run (ID'ing tracks, or making files) has said so far, read from its events: its steps, the tracks it has
-// found, and what a rip waiting its turn waits for.
+// found or made, how long it has to go, and what stopping it leaves; and what a rip waiting its turn waits for.
 
-import type { FoundTrack, Job, ProgressEvent } from "./api";
+import type { FoundTrack, Job, Plan, PlanTrack, ProgressEvent } from "./api";
 import { duration } from "./ui";
 
 const STEP_LABELS: Record<string, string> = {
@@ -121,4 +121,73 @@ export function queueWords(running: Pick<Job, "album" | "stage"> | null, ahead: 
 /** That the page can be closed; and the notification, when one will be sent. */
 export function keepsGoing(notified: boolean): string {
   return `You can close this page. It keeps going${notified ? ", and you'll get a notification" : ""}.`;
+}
+
+// --- making files ------------------------------------------------------------------------------------
+
+/** One track of a make: its "made" event once it's made (with its loudness and clicks, when the make said). */
+export type Row = { track: PlanTrack; state: "made" | "current" | "waiting"; made?: ProgressEvent };
+
+/** Which tracks are made, which is being made, and which wait. A make says when each track is made (a "made" event); a rip
+ * made before that only says which track it was on. Those a make that stopped had finished (`kept`) are made from the
+ * start, before the one that goes on with it has said so. */
+export function rowsOf(job: Pick<Job, "status" | "track">, plan: Pick<Plan, "tracks" | "kept">, events: ProgressEvent[]) {
+  const of = (run: ProgressEvent[]) => new Map(run.filter((e) => e.kind === "made" && e.track).map((e) => [e.track!, e]));
+  const made = of(lastRun(events)), before = of(events);
+  const done = job.status === "done";
+  const on = job.status === "rendering" ? job.track : null;       // the track being cleaned or made (1 = first)
+  const reached = job.track ? job.track - 1 : 0;                  // the tracks before the one it's on are made
+  // (A track that's left out isn't one of them; the events go by a track's place in the whole list.)
+  const rows: Row[] = plan.tracks.flatMap((track, i) => {
+    if (!track.make) return [];
+    const kept = !done && plan.kept.includes(i);
+    const isMade = done || made.has(i + 1) || kept || i < reached;
+    return [{ track, state: isMade ? "made" : on === i + 1 ? "current" : "waiting", made: made.get(i + 1) ?? (kept ? before.get(i + 1) : undefined) }];
+  });
+  const at = rows.findIndex((r) => r.track.index + 1 === on);
+  return { rows, count: rows.filter((r) => r.state === "made").length, on: at < 0 ? null : at + 1 };      // (on: which of them)
+}
+
+/** How much of the make was done before it started, 0–1, as it counts it (each track for its length): the tracks it said
+ * were made before it had started on any. */
+export function doneBefore(tracks: Pick<PlanTrack, "make" | "starts_at" | "ends_at">[], events: ProgressEvent[]): number {
+  const run = lastRun(events);
+  const first = run.findIndex((e) => e.kind === "step" && e.track);
+  const kept = run.slice(0, first < 0 ? run.length : first).filter((e) => e.kind === "made").map((e) => e.track! - 1);
+  const length = (is: (i: number) => boolean) =>
+    tracks.reduce((all, t, i) => all + (t.make && is(i) ? t.ends_at - t.starts_at : 0), 0);
+  return length(() => true) ? length((i) => kept.includes(i)) / length(() => true) : 0;
+}
+
+/** "About 2 minutes left", from how far the make is (`overall`, 0–1), how far it was when it started (`before`), and how
+ * long it's taken since (s); null until that can be told. */
+export function timeLeft(overall: number | null, before: number, took: number): string | null {
+  if (overall === null || overall - before < 0.03 || took < 3) return null;
+  const left = (took * (1 - overall)) / (overall - before);
+  if (left < 5) return "Nearly done";
+  if (left < 55) return `About ${Math.max(5, Math.round(left / 5) * 5)} seconds left`;
+  if (left < 90) return "About a minute left";
+  return `About ${Math.round(left / 60)} minutes left`;
+}
+
+/** What Stop does to the files, on the button: those already made stay. */
+export function stopLabel(files: number): string {
+  return files ? `Stop, keep ${files} ${files === 1 ? "file" : "files"}` : "Stop";
+}
+
+/** What a make that was stopped left, in a title and a line: which tracks are made, by name (three at most). */
+export function stoppedWords(made: string[], total: number): [string, string] {
+  const rest = "The recording and your review are as you left them.";
+  if (!made.length) return ["Stopped. No files were made.", rest];
+  const names = made.length > 3 ? [...made.slice(0, 3), `${made.length - 3} more`] : made;
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return [`Stopped. ${made.length} of ${total} ${made.length === 1 ? "is" : "are"} made and kept.`, `${list}. ${rest}`];
+}
+
+/** What going on with a make that was stopped makes: the tracks not made; or all of them, when the review or a file has
+ * changed since (`kept`: how many it needn't make again). `all`: what they come to, "4 MP3s". */
+export function goOnLabel(made: number, kept: number, total: number, all: string): string {
+  if (!made) return `Make ${all}`;
+  if (!kept) return total === 1 ? "Make it again" : `Make all ${total} again`;
+  return total - kept === 1 ? "Make the other one" : `Make the other ${total - kept}`;
 }

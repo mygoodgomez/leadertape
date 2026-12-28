@@ -4,7 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, ApiError, STOPPED, api, filesThere, problem, setOnline, type FilesThere, type Job, type Plan, type ProgressEvent } from "./api";
-import { FilesBox, MakingBox, StoppedNote, rowsOf } from "./Files";
+import { FilesBox, MakingBox, StoppedNote } from "./Files";
 import { ReportModal } from "./Report";
 import { Review, usePlanEdits } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
@@ -13,6 +13,7 @@ import { host } from "./host";
 import { makesText } from "./makes";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
+import { goOnLabel, rowsOf, stopLabel } from "./progress";
 import { go } from "./nav";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
@@ -58,7 +59,10 @@ function useJob(id: string) {
         setEvents(backlog);
         backlog = null;
       }
-      setJob(JSON.parse((e as MessageEvent).data));
+      const now: Job = JSON.parse((e as MessageEvent).data);
+      // A make that stopped: with which of its tracks are kept, as the page says what's left to make.
+      if (now.stage === "render" && STOPPED.includes(now.status)) loadPlan().then(() => { if (!closed) setJob(now); });
+      else setJob(now);
     });
     es.addEventListener("end", () => {
       es.close();
@@ -200,7 +204,9 @@ export function JobPage({ id }: { id: string }) {
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
   const count = plan ? filesText(plan.tracks, plan.settings.output.formats.length, files) : files;    // "4 MP3s"
-  const again = job.status === "interrupted" ? "Carry on" : job.status === "cancelled" && madeStop ? <>Make {count} <span aria-hidden>→</span></> : "Try again";
+  const again = job.status === "interrupted" ? "Carry on"
+    : job.status === "cancelled" && madeStop && rows ? <>{goOnLabel(rows.count, plan!.kept.length, rows.rows.length, count)} <span aria-hidden>→</span></>
+    : "Try again";
 
   return (
     <div key={found} className="[&>:first-child]:mt-0">
@@ -227,10 +233,11 @@ export function JobPage({ id }: { id: string }) {
 
       {rendering && plan && rows && !reviewing && (
         <>
-          {stopped && <div className="mt-5"><StoppedNote job={job} made={rows.count} total={rows.rows.length} /></div>}
+          {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} /></div>}
+          {job.status === "queued" && <div className="mt-6"><Waiting job={job} /></div>}
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReport={() => setReport(true)} onReveal={reveal} />
-            : <MakingBox job={job} plan={plan} events={events} title={job.status === "cancelled" ? "Where it got to" : "Making files"} />}
+            : <MakingBox job={job} plan={plan} events={events} />}
           {active && <p className="mt-4 text-xs text-mute"><KeepsGoing kind="made" /></p>}
           {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
         </>
@@ -240,7 +247,7 @@ export function JobPage({ id }: { id: string }) {
       {/* ID'ing that didn't finish says what happened, over the release info to try again with. */}
       {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
         <div>
-          <StoppedNote job={job} made={0} total={0} />
+          <StoppedNote job={job} />
           <Log events={events} startOpen={job.status === "failed"} />
         </div>
       )} />}
@@ -271,6 +278,7 @@ export function JobPage({ id }: { id: string }) {
               Cancel
             </Button>
           )}
+          {job.status === "rendering" && <p className="ml-1.5 text-sm text-mute">Recording waits while the files are made.</p>}
           {!active && (
             <Button variant="away" busy={busy === "delete"} onClick={remove}
               {...help(`The rip and its recording go to the Trash; any files made stay where they are.`)}>
@@ -279,9 +287,10 @@ export function JobPage({ id }: { id: string }) {
           )}
         </>}
         right={<>
-          {job.status === "rendering" && <p className="text-sm text-mute">Recording waits while the files are made.</p>}
           {active && job.stage === "render" && (
-            <Button variant="secondary" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>Stop</Button>
+            <Button variant="secondary" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}>
+              {stopLabel((rows?.count ?? 0) * (plan?.settings.output.formats.length ?? 1))}
+            </Button>
           )}
           {/* A make that stopped: where it got to, and its review. */}
           {madeStop && plan && (
