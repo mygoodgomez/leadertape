@@ -454,6 +454,14 @@ class Cleaner:
         self._reached()
         return dest, a / sr
 
+    def span_again(self, start: float, end: float) -> tuple[Path, float]:
+        """`span` for a stretch that's counted already, by a make this one goes on with: not again."""
+        was = self.clicks, self.marked, self.hiss, list(self.reached)
+        try:
+            return self.span(start, end)
+        finally:
+            self.clicks, self.marked, self.hiss, self.reached = was
+
     def _reached(self) -> None:
         if self.hiss:
             self.reached.append(self.hiss)

@@ -1,10 +1,11 @@
 // The close-ups: under the waveform's controls, each track's start and end, ten seconds across with the edge in the
-// middle. One is pressed to go there and hear it, and J and K go through them.
+// middle, and one of the two together where a track runs straight into the next. One is pressed to go there and hear it,
+// and J and K go through them.
 
 import { useEffect, useRef, useState } from "react";
 import type { Peaks, PlanTrack } from "./api";
 import { colours, setup, useWidth } from "./canvas";
-import { CLOSE_UP_S, closeUp, edgeAt, edgesOf, type Edge, type EdgeAt, type EdgeRef } from "./edges";
+import { CLOSE_UP_S, closeUp, edgeAt, edgesOf, runs, runsInto, withEdgeAt, type Edge, type EdgeAt, type EdgeRef } from "./edges";
 import { clock } from "./format";
 import { Key } from "./keys";
 import { useTheme } from "./theme";
@@ -14,6 +15,7 @@ import { drawGaps, drawWave } from "./wave";
 
 const KEY = "leadertape.close-ups";
 const HEIGHT = 54;
+const START_W = 75, INTO_W = 35;                 // the least room each has: "A1 start", and as much more for "A10 into A11"
 
 function storedOpen(): boolean {
   try {
@@ -52,20 +54,20 @@ export function CloseUps({ peaks, duration, tracks, selected, draft, problems, o
     if (b.left < a.left + 10) box.scrollBy({ left: b.left - a.left - 40 });
     else if (b.right > a.right - 10) box.scrollBy({ left: b.right - a.right + 40 });
   }, [selected?.track, selected?.edge]); // eslint-disable-line react-hooks/exhaustive-deps
-  const live = draft ? tracks.map((t) => (t.index !== draft.track ? t
-    : draft.edge === "start" ? { ...t, starts_at: draft.t } : { ...t, ends_at: draft.t })) : tracks;
+  const live = draft ? withEdgeAt(tracks, draft, draft.t) : tracks;
   const edges = edgesOf(tracks);
   return (
     <div className="relative border-t border-ink bg-hover">
       <Key k="J" className="-top-2.5 left-1" />
       <Key k="K" className="-top-2.5 right-1" />
       <div ref={row} role="group" aria-label="Close-ups of each track's start and end" className="flex gap-2 overflow-x-auto px-3 py-2">
-        {tracks.map((t) => (
-          <div key={t.index} className="flex min-w-[150px] flex-1 border border-ink bg-panel">
-            {edges.filter((e) => e.track === t.index).map((e) => (
-              <CloseUp key={e.edge} peaks={peaks} duration={duration} tracks={live} track={live[t.index]} edge={e.edge}
-                selected={selected?.track === t.index && selected.edge === e.edge}
-                problem={problems.some((p) => p.track === t.index && p.edge === e.edge)} onPick={() => onPick(e)} />
+        {runs(tracks).map((run) => (
+          <div key={run[0].index} className="flex border border-ink bg-panel"
+            style={{ flex: `${run.length + 1} 0 ${run.length * (START_W + INTO_W) + START_W - INTO_W}px` }}>
+            {edges.filter((e) => run.some((t) => t.index === e.track)).map((e) => (
+              <CloseUp key={`${e.track}-${e.edge}`} peaks={peaks} duration={duration} tracks={live} track={live[e.track]} edge={e.edge}
+                selected={selected?.track === e.track && selected.edge === e.edge}
+                problem={problems.some((p) => p.track === e.track && p.edge === e.edge)} onPick={() => onPick(e)} />
             ))}
           </div>
         ))}
@@ -97,13 +99,16 @@ function CloseUp({ peaks, duration, tracks, track, edge, selected, problem, onPi
     else if (set) ctx.fillRect(x, 0, 1, HEIGHT);
     else for (let y = 0; y < HEIGHT; y += 6) ctx.fillRect(x, y, 1, 4);
   }, [peaks, duration, tracks, at, set, selected, width, scheme]);
-  const name = `${trackNumber(track)} ${edge}`;
+  // (Where one runs straight into the next, it's the next's start, and stands for both.)
+  const from = edge === "start" && track.index > 0 && runsInto(tracks, track.index - 1) ? tracks[track.index - 1] : null;
+  const name = from ? `${trackNumber(from)} into ${trackNumber(track)}` : `${trackNumber(track)} ${edge}`;
   return (
     <button type="button" onClick={onPick} data-edge={`${track.index}-${edge}`} aria-pressed={selected}
       aria-label={problem ? `${name}, something to check` : name}
-      {...help(`Hear where “${track.title}” ${edge}s, at ${clock(at, 1)}. ${CLOSE_UP_S} seconds, with the ${edge} in the middle.`)}
-      className={cx("group relative min-w-0 flex-1 text-xs hover:bg-hover", edge === "end" && "border-l border-ink",
-        !track.make && "text-mute",
+      {...help(from ? `Hear “${from.title}” run into “${track.title}”, at ${clock(at, 1)}. ${CLOSE_UP_S} seconds, with that in the middle.`
+        : `Hear where “${track.title}” ${edge}s, at ${clock(at, 1)}. ${CLOSE_UP_S} seconds, with the ${edge} in the middle.`)}
+      className={cx("group relative min-w-0 flex-1 text-xs hover:bg-hover", (edge === "end" || from) && "border-l border-ink",
+        !track.make && !from?.make && "text-mute",
         selected && "z-1 outline-2 outline-accent")}>
       <span ref={box} className="relative block overflow-hidden border-b border-line" style={{ height: HEIGHT }}>
         <canvas ref={canvas} className="absolute inset-0" />

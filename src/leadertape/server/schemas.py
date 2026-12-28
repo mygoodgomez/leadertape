@@ -146,6 +146,7 @@ class Arrangement(BaseModel):
     cuts: list[CutEdit]
     joined: list[str]                           # the tracks joined to the one before them: their ids
     trims: dict[str, TrimEdit]                  # a track's id → its start and end, as set by hand (s, analysed audio)
+    runs_on: dict[str, bool]                    # a track's id → whether it runs straight into the next, if they said
     changes: dict[str, float]                   # a track's id → the change after it, moved by hand (s, analysed audio)
     cleaned: list[str] | None                   # the only tracks the cleanup is for: their ids
 
@@ -158,12 +159,13 @@ class PlanEdit(BaseModel):
     splits: dict[int, float] = {}               # split index (0 = after the first track) → time in the recording (s)
     tags: dict[int, dict[str, str]] = {}        # track index → title / artist / album / album_artist / year / genre
     trims: dict[int, TrimEdit] = {}             # track index → where its file starts or ends
+    runs_on: dict[int, bool] = {}               # track index → whether it runs straight into the next (undone by `arrangement`)
     make: dict[int, bool] = {}                  # track index → whether it gets a file, or is left out
     which: dict[int, int | None] = {}           # track index → which of its release's tracks it is, or null: none of them
     split: SplitEdit | None = None              # a track to split in two
     join: int | None = None                     # the index of a track to join with the next, so the two are one file
     separate: str | None = None                 # the id of a track joined to another, to be one of its own again
-    arrangement: Arrangement | None = None      # given: the track list as it was before a split or a join
+    arrangement: Arrangement | None = None      # given: the track list as it was before a split, a join or a `runs_on`
     dismiss: list[str] = []                     # things to check, ticked off: their ids
     cleanup: CleanupEdit | None = None          # given (even as null): the new cleanup settings
     loud: LoudEdit | None = None                # given (even as null): the new loudness settings
@@ -839,6 +841,8 @@ class PlanTrack(Out):
     end_set: bool                    # likewise ends_at
     min_start: float                 # how far its start and end can go: the splits either side of it
     max_end: float
+    runs_on: bool                    # it runs straight into the next: its file ends on the sample before that one's starts
+    can_run_on: bool                 # whether it could: there's a track after it on its side
     checks: list[str]                # its lines in the plan's checks (not the splits either side of it)
     make: bool                       # whether it gets a file: false, it's left out
     split_off: bool                  # it was split off the one before it, by hand
@@ -851,7 +855,7 @@ class PlanTrack(Out):
 
 
 # "not_found" (No match) and "preview" (No preview) are only in rips made before previews were removed.
-CheckKind = Literal["speed", "split", "cut_off", "not_found", "clipping", "dropout", "quiet", "hum", "channels", "wow",
+CheckKind = Literal["speed", "split", "cut_off", "overlap", "not_found", "clipping", "dropout", "quiet", "hum", "channels", "wow",
                     "preview", "tracklist", "screenshot", "release", "art", "cleanup", "loudness", "limit_cap", "other"]
 
 

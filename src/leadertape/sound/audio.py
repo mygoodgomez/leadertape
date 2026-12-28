@@ -18,6 +18,7 @@ ANALYSIS_SR = 8000          # analysis copy: mono, 8 kHz
 PEAK_TARGET_DB = -1.0       # loudest sample in each file, at the level "peak"
 AS_RECORDED_MAX_DB = -0.1   # at the level "as recorded", a track the EQ or cleanup takes louder than this is turned down to it
 SILENCE_DB = -180.0
+FLOAT_WAV = ["-c:a", "pcm_f32le", "-rf64", "auto"]       # what's written on the way to a file: over 4 GB too
 
 
 @dataclass(frozen=True)
@@ -198,8 +199,10 @@ def mp3_rate(sample_rate: int) -> int:
 
 def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float | None = None,
            end: float | None = None, bits: int = 24, mp3: str = "320", gain_db: float = 0.0, fade_in: float = 0.0,
-           fade_out: float = 0.0, duration: float | None = None, metadata: dict[str, str] | None = None) -> None:
-    """Encode `src` (or its `start`..`end`, in seconds) to `dest` as `fmt` at `sample_rate`, turned up or down
+           fade_out: float = 0.0, duration: float | None = None, metadata: dict[str, str] | None = None,
+           samples: tuple[int, int, int] | None = None) -> None:
+    """Encode `src` (or its `start`..`end`, in seconds, or `samples`: the first, the one after the last, and the rate
+    they're counted at, for a cut that's to be on a sample) to `dest` as `fmt` at `sample_rate`, turned up or down
     by `gain_db` and resampled (`resampler`) if that isn't src's rate. `fade_in` / `fade_out` fade the lead and
     tail around the music (the silence or groove noise kept before and after it) along a cubic curve, so the
     file doesn't start or stop on a jump in the noise; `duration` is the encoded stretch's length. A gain of 0
@@ -209,7 +212,12 @@ def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float
     (ffmpeg's names) is written as the format's own tags, for a WAV its RIFF INFO; `tagging` writes the rest."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
-    filters = [f"volume={gain_db:.4f}dB:precision=float"] if gain_db else []
+    filters = []
+    if samples:
+        span = _around(*samples)
+        filters.append(_cut(*samples))
+    if gain_db:
+        filters.append(f"volume={gain_db:.4f}dB:precision=float")
     if fade_in > 0.01:
         filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
     if fade_out > 0.01 and duration:
@@ -227,6 +235,45 @@ def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float
                 "-af", ",".join(filters), *codec, "-fflags", "+bitexact", *tags, str(dest)], length=duration)
     if fmt.key == "wav":
         plain_wav_header(dest)
+
+
+def _around(first: int, end: int, rate: int) -> list[str]:
+    """Reading a file from one sample up to another: from a whole second, which ffmpeg starts on exactly, for `_cut` to cut
+    it from there."""
+    s = first // rate
+    return ["-ss", str(s), "-t", str(-(-end // rate) - s + 1)]
+
+
+def _cut(first: int, end: int, rate: int) -> str:
+    """The filter that cuts what `_around` reads to the samples asked for."""
+    s = first // rate
+    return f"atrim=start_sample={first - s * rate}:end_sample={end - s * rate},asetpts=N/SR/TB"
+
+
+def join(pieces: list[tuple[Path, int, int]], dest: Path, info: dict) -> None:
+    """Stretches of files (each its path, its first sample, and the one after its last), one straight after another, as a
+    32-bit float WAV, all at the rate and with the channels that `info` says. Two that are side by side in the same file are
+    read as one."""
+    rate, layout = info["sample_rate"], {1: "mono", 2: "stereo"}.get(info["channels"])
+    whole: list[tuple[Path, int, int]] = []
+    for path, a, b in pieces:
+        if whole and whole[-1][0] == path and whole[-1][2] == a:
+            whole[-1] = (path, whole[-1][1], b)
+        else:
+            whole.append((path, a, b))
+    args, chains = [], []
+    for n, (path, a, b) in enumerate(whole):
+        args += [*_around(a, b, rate), "-i", str(path)]
+        chains.append(f"[{n}:a:0]" + _cut(a, b, rate) + ",aformat=sample_fmts=flt" + (f":channel_layouts={layout}" if layout else "")
+                      + f"[p{n}]")
+    chains.append("".join([f"[p{n}]" for n in range(len(whole))]) + f"concat=n={len(whole)}:v=0:a=1[out]")
+    run_ffmpeg(["-v", "error", "-y", *args, "-filter_complex", ";".join(chains), "-map", "[out]", *FLOAT_WAV, str(dest)],
+               length=sum(b - a for _, a, b in whole) / rate)
+
+
+def resample(src: Path, dest: Path, sample_rate: int) -> None:
+    """`src` at another rate, as a 32-bit float WAV."""
+    run_ffmpeg(["-v", "error", "-y", "-i", str(src), "-af", f"aresample=osr={sample_rate}:{resampler()}", *FLOAT_WAV, str(dest)])
 
 
 def plain_wav_header(path: Path) -> None:

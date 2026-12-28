@@ -7,7 +7,7 @@ import pytest
 from leadertape import LeadertapeError
 from leadertape.sound import gaps
 from leadertape.sound.gaps import Lift, Stretch
-from leadertape.sound.track_edges import FPS
+from leadertape.sound.track_edges import FPS, plays_on
 
 UP, GROOVE, MUSIC = -85.0, -60.0, -18.0      # (dB) the needle up, the groove's noise, and music
 
@@ -154,3 +154,16 @@ def test_with_a_split_at_every_sure_gap_a_break_without_one_is_none():
 def test_a_split_where_the_person_joined_two_tracks_is_no_change():
     found, _ = gaps.find(SIDE, ONE, [], never=[109.0], marked=[108.5])
     assert at(found) == [pytest.approx(211.5, abs=2)]
+
+
+def test_the_music_plays_on_only_where_its_nearly_as_loud_as_either_side():
+    """What decides that a track runs straight into the next: (the music before the change, 1 s there, the music after)."""
+    def on(before: float, there: float, after: float, noise: float = 0.3) -> bool:
+        half = levels((25, before), (1, there), (25, after)) + np.random.default_rng(1).normal(0, noise, 51 * FPS)
+        return plays_on(half, 25.5)
+
+    assert on(-18, -18, -18) and on(-18, -23, -18)              # one into the next, and with a beat's rest between
+    assert on(-16, -30, -30)                                    # a loud one into a quiet one
+    assert not on(-18, -26, -18) and not on(-18, -60, -18)      # a breath between them, and the groove
+    assert not on(-14, -40, -40)                                # a quiet one that fades in from nothing
+    assert not on(-46, -47, -46)                                # as quiet as a noisy groove

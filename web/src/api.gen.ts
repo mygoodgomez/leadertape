@@ -17,7 +17,7 @@ export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out
 export type AdviceLevel = "restart" | "fix" | "info";
 export type Fix = "silent" | "balance" | "polarity" | "hum";
 export type KeepAs = "flac" | "wav";
-export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+export type CheckKind = "speed" | "split" | "cut_off" | "overlap" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 /** What's happening anywhere, for the title bar and the sidebar: one request for both. */
 export interface Activity {
@@ -87,6 +87,7 @@ export interface Arrangement {
   cuts: CutEdit[];
   joined: string[];
   trims: Record<string, TrimEdit>;
+  runs_on: Record<string, boolean>;
   changes: Record<string, number>;
   cleaned: string[] | null;
 }
@@ -457,7 +458,7 @@ export interface Plan {
 export interface PlanCheck {
   id: string;
   text: string;
-  kind: "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
+  kind: "speed" | "split" | "cut_off" | "overlap" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
   track: number | null;
   at: number | null;
   release: string | null;
@@ -469,6 +470,7 @@ export interface PlanEdit {
   splits?: Record<string, number>;
   tags?: Record<string, Record<string, string>>;
   trims?: Record<string, TrimEdit>;
+  runs_on?: Record<string, boolean>;
   make?: Record<string, boolean>;
   which?: Record<string, number | null>;
   split?: SplitEdit | null;
@@ -565,6 +567,8 @@ export interface PlanTrack {
   end_set: boolean;
   min_start: number;
   max_end: number;
+  runs_on: boolean;
+  can_run_on: boolean;
   checks: string[];
   make: boolean;
   split_off: boolean;

@@ -335,6 +335,24 @@ def test_a_track_is_split_joined_and_put_back(client):
     assert client.get(url).json() == before
 
 
+def test_a_track_is_set_to_run_straight_into_the_next(client):
+    """Its end is the next one's start then, whichever of the two is moved. The plan's `arrangement` from before undoes it."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}/plan"
+    before = client.get(url).json()
+    assert [(t["runs_on"], t["can_run_on"]) for t in before["tracks"]] == [(False, True), (False, False)]
+    r = client.patch(url, json={"runs_on": {"0": True}})
+    assert r.status_code == 200, r.text
+    one, two = r.json()["tracks"]
+    assert one["runs_on"] and one["ends_at"] == two["starts_at"] == before["tracks"][1]["starts_at"] and not one["end_set"]
+    one, two = client.patch(url, json={"trims": {"0": {"end": two["starts_at"] + 1}}}).json()["tracks"]
+    assert one["ends_at"] == two["starts_at"] == pytest.approx(before["tracks"][1]["starts_at"] + 1) and two["start_set"]
+    assert client.patch(url, json={"arrangement": before["arrangement"]}).json()["tracks"] == before["tracks"]
+    refused = client.patch(url, json={"runs_on": {"1": True}})
+    assert refused.status_code == 400 and "no track after “Second” on its side" in refused.json()["detail"]
+
+
 # --- the release changed, and the tracks ID'd again -----------------------------------------------------------------
 
 REPRESS = "Artist: TEST Artist\nAlbum: TEST EP (Repress)\n\nA1  First (Repress)   0:35\nA2  Second (Repress)  0:20\n"

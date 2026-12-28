@@ -938,6 +938,91 @@ def test_the_splits_in_the_review_in_the_browser(white_label_server, page):
     assert [t["split"] for t in page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"]] == [None, 51.0, 127.0, None]
 
 
+def test_a_track_that_runs_straight_into_the_next_in_the_browser(white_label_server, page):
+    """Switched on, the first's end is where the next starts: its field says so, it's one close-up and one stop for J and K,
+    and dragging either flag moves both. One split in the middle of its music plays on by itself; switched off, the two share
+    a moment, which is something to check."""
+    from playwright.sync_api import expect
+    server, _ = white_label_server
+    page.set_viewport_size({"width": 1320, "height": 840})
+    job = rip_ready(page, server, "Lookup: none")
+    plan_url = f"{server}api/jobs/{job}/plan"
+    tracks = lambda: page.request.get(plan_url).json()["tracks"]
+    is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
+    before = tracks()
+    ups = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    apart = [f"{t} {edge}" for t in ("A1", "A2", "B1", "B2") for edge in ("start", "end")]
+    expect(ups).to_have_text(apart)
+
+    def edit(go):
+        with page.expect_response(is_edit, timeout=10_000) as answer:
+            go()
+        assert answer.value.ok, answer.value.text()
+
+    page.get_by_role("button", name=re.compile("^Track A2: ")).click()
+    expect(page.locator("#track-1").get_by_role("switch")).to_have_count(1)                  # (it's the last of its side)
+    page.get_by_role("button", name=re.compile("^Track A1: ")).click()
+    row = page.locator("#track-0")
+    on = row.get_by_role("switch", name="“A1” runs straight into “A2”")
+    expect(on).to_have_attribute("aria-checked", "false")
+    expect(row.get_by_text("Auto-detected", exact=True)).to_have_count(2)
+    edit(on.click)
+    expect(on).to_have_attribute("aria-checked", "true")
+    expect(row.get_by_text("Where A2 starts", exact=True)).to_be_visible()
+    now = tracks()
+    assert now[0]["ends_at"] == now[1]["starts_at"] == before[1]["starts_at"]
+    expect(row.get_by_label("End", exact=True)).to_have_value(f"0:{now[0]['ends_at']:06.3f}")
+    expect(ups).to_have_text(["A1 start", "A1 into A2", *apart[3:]])
+    shoot(page, "review-runs-on")
+
+    ups.nth(0).click()
+    for n in (1, 2):
+        page.keyboard.press("k")
+        expect(ups.nth(n)).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("j")
+    expect(ups.nth(1)).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Space")
+    page.get_by_role("main").evaluate("(m) => { m.scrollTop = 0; }")
+    shoot(page, "review-runs-on-line")
+
+    # The line's in the middle of the view: dragged by the first's flag two seconds earlier, then the second's three later.
+    zoomed = page.get_by_label(re.compile("^Zoomed view"))
+    for from_x, by in ((-20, -2), (20, 3)):
+        was, box = tracks()[1]["starts_at"], zoomed.bounding_box()
+        ups.nth(1).click()
+        x, y, second = box["x"] + box["width"] / 2 + from_x, box["y"] + 8, box["width"] / 20
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + (by * second - from_x) / 2, y, steps=4)
+        page.mouse.move(box["x"] + box["width"] / 2 + by * second, y, steps=4)
+        edit(page.mouse.up)
+        now = tracks()
+        assert now[0]["ends_at"] == now[1]["starts_at"] == pytest.approx(was + by, abs=0.15)
+        expect(row.get_by_text("Where A2 starts", exact=True)).to_be_visible()
+    for _ in range(3):
+        edit(lambda: page.keyboard.press("Meta+z"))
+    # (All but what there was to check of the second's end: a start set by hand has dealt with that, undone or not.)
+    of = lambda all: [{k: v for k, v in t.items() if k not in ("checks", "cut_off")} for t in all]
+    assert of(tracks()) == of(before)
+    expect(on).to_have_attribute("aria-checked", "false")
+
+    b1 = page.locator("#track-2")
+    b1.get_by_role("button", name=re.compile("^Track B1: ")).click()
+    page.get_by_role("button", name="Show the start of B1").click()
+    box = zoomed.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * 0.8, box["y"] + 60)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    page.keyboard.press("Space")
+    edit(b1.get_by_role("button", name="Split at playhead").click)
+    on = b1.get_by_role("switch", name=re.compile("runs straight into"))
+    expect(on).to_have_attribute("aria-checked", "true")
+    edit(on.click)
+    expect(b1.get_by_role("button", name=re.compile("To check: Shares 0.2 s with “.*”: there's no gap between them, so each has a little of the other"))).to_be_visible()
+    now = tracks()
+    assert now[2]["ends_at"] - now[3]["starts_at"] == pytest.approx(0.2, abs=0.01)     # (the split set where it starts)
+    shoot(page, "review-runs-on-off")
+
+
 def test_the_review_of_a_record_that_isnt_released_in_the_browser(white_label_server, page):
     """Its heading says so, and how the tracks were found; the Release column's empty and nothing's asked for. Another count
     of tracks changes nothing until ID tracks, which keeps what was set by hand; and a release can be added later."""

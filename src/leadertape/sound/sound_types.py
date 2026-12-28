@@ -272,6 +272,7 @@ class Segment:
     candidates: list[Candidate] = field(default_factory=list)  # other places the split could be
     flags: list[str] = field(default_factory=list)
     abrupt_end: bool = False
+    runs_on: bool = False                         # the music plays on through the change after it: there's no gap
 
     @property
     def length(self) -> float:
