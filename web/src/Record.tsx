@@ -945,8 +945,9 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
     return s;
   });
 
-  // Between the take ending and the rip saying so: a moment.
-  if (!status || status.job !== rip.id || status.phase === "idle") {
+  // Between the take ending and the rip saying so: a moment. And one left from the last time, being saved as Leadertape
+  // starts: there's nothing playing, so no meters or advice (nor a rate).
+  if (!status || status.job !== rip.id || status.phase === "idle" || (status.phase === "saving" && !status.rate)) {
     return <div className="mt-16 flex justify-center gap-2 text-sm text-mute">
       {ending === "discard" ? "Moving the recording to the Trash" : "Saving the recording"}<Spinner /></div>;
   }
@@ -970,7 +971,7 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
         {recording && <Alerts status={status} side={drops.side === 0 ? says.name : null} busy={busy === "discard"}
           onStartAgain={startAgain} onCarryOn={(ids) => dismiss(...ids)} />}
         <Happening said={says} seconds={seconds}
-          saving={recording ? null : { words: status.status_line ?? "", line: phase === "saving" ? `${size(bytes)}, 24-bit` : "" }}>
+          saving={recording ? null : { words: status.status_line ?? "", line: phase === "saving" && bytes ? `${size(bytes)}, 24-bit` : "" }}>
           <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
         </Happening>
         {says.strip && <Strip strip={says.strip} />}

@@ -9,7 +9,7 @@ the file (`wavfile`), and making sense of it (`live.Take`).
 Otherwise the first line on stdin is the job, as JSON:
 
     {"mode": "record" | "check", "device": "name" | null, "hostapi": "Core Audio" | null,
-     "first": 1, "channels": 2, "folder": "...", "name": "Leadertape [...].wav",
+     "first": 1, "channels": 2, "folder": "...", "name": "Leadertape [...].wav", "keep_as": "flac" | "wav",
      "stop_at_end": false, "stop_after_s": 60,
      "fake": {"file": "...", "overflows": [12.5], "speed": 0, "rerate": [20.0, 48000]} | null}
 
@@ -19,8 +19,12 @@ either: it converts, so a "96 kHz" take from an interface at 44.1 kHz was 44.1 k
 
 The lines after the job are commands: {"cmd": "stop" | "discard" | "dismiss" | "reset_hold", "id": "..."}.
 The worker answers with JSON lines on stdout (`t` says which): ready, meter (the 50 ms peaks since the last,
-in dBFS), status, messages, then done, discarded or error. stdin closing (the server's gone) stops it, keeping
-what's recorded, and it goes on to save the take with no one to tell.
+in dBFS), status, messages, then saving and done, or discarded, or error. stdin closing (the server's gone) stops it,
+keeping what's recorded, and it goes on to save the take with no one to tell.
+
+Kept as a FLAC, the take is made one between `saving` and `done` (`keeping`), which takes some seconds. Leadertape
+quitting ({"cmd": "stop", "quitting": true}) or gone doesn't wait for it: the take is left whole where it was
+recorded, hidden, with no `done`, for the next start to do it.
 
 When things go wrong:
 - The interface unplugged or switched off: PortAudio says nothing. Either the audio just stops coming, or
@@ -67,11 +71,11 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import paths
+from .. import events, paths
 from ..folders import refused, shown
 from ..inputs import sha256
 from ..sound import wavfile
-from . import coreaudio, live
+from . import coreaudio, keeping, live
 from .take import FAKE_NAME, free_name, partial
 
 METER_EVERY = 0.1           # (s) meters are sent this often
@@ -301,7 +305,8 @@ def send_meters(take: live.Take) -> None:
              clip=[any(c[k] for _, c in frames) for k in range(take.channels)])
 
 
-def run(job: dict, commands: "queue.Queue") -> None:
+def run(job: dict, commands: "queue.Queue", leaving: threading.Event) -> None:
+    """The check or the take, to its end. `leaving` is set once Leadertape is quitting, or gone."""
     q: queue.Queue = queue.Queue(maxsize=64 if job.get("fake") else 0)
     source = FakeInput(job["fake"], q) if job.get("fake") else DeviceInput(job, q)
     check = job.get("mode") == "check"
@@ -405,11 +410,23 @@ def run(job: dict, commands: "queue.Queue") -> None:
     if ending == "discard":                                  # the server puts it in the Trash, under its name
         send(t="discarded", partial=str(writer.path), name=job["name"])
         return
-    dest = free_name(folder, job["name"])
-    writer.path.replace(dest)
-    send(t="saving", file=dest.name, seconds=take.seconds)
+    how = {"seconds": take.seconds, "reason": reason, "rate_was": source.started_at, "rate_now": rate_now}
+    send(t="saving", **how)
+    dest = note = None
+    if job.get("keep_as") == "flac":
+        try:
+            with events.listening(lambda e: None, leaving):
+                events.checkpoint()
+                dest = keeping.as_flac(writer.path, job["name"])
+        except events.Cancelled:                             # the next start does it (Recorder._settle_left_over)
+            return
+        except keeping.CantKeep as e:
+            note = str(e)
+    if dest is None:
+        dest = free_name(folder, job["name"])
+        writer.path.replace(dest)
     save_scan(dest, take)
-    send(t="done", file=dest.name, seconds=take.seconds, reason=reason, rate_was=source.started_at, rate_now=rate_now)
+    send(t="done", file=dest.name, note=note, **how)
 
 
 def main() -> int:
@@ -423,18 +440,23 @@ def main() -> int:
         return 0
     job = json.loads(sys.stdin.readline())
     commands: queue.Queue = queue.Queue()
+    leaving = threading.Event()
 
     def read() -> None:
         for line in sys.stdin:
             try:
-                commands.put(json.loads(line))
+                command = json.loads(line)
             except ValueError:
                 continue
+            if command.get("quitting"):
+                leaving.set()
+            commands.put(command)
+        leaving.set()
         commands.put({"cmd": "stop"})                    # the server's gone: keep what's recorded
 
     threading.Thread(target=read, daemon=True).start()
     try:
-        run(job, commands)
+        run(job, commands, leaving)
     except OSError as e:                                # writing the file: what's written goes to the rip
         # Refused (by macOS, or the folder's permissions), the server says so as Settings does (folders.NotAllowed).
         send(t="error", text=f"Couldn't write the recording in {shown(Path(job['folder']))}: {e.strerror or e}. What "

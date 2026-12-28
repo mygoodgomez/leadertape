@@ -3,6 +3,7 @@
 import os
 import re
 import signal
+import threading
 import time
 
 import pytest
@@ -641,3 +642,57 @@ def test_the_interface_unplugged_while_recording_in_the_browser(unplugged_server
     expect(page.get_by_label("Release info")).to_have_value("TEST Artist – TEST EP\nA1  First  0:30\n")
     expect(page.get_by_role("button", name="ID tracks anyway", exact=True)).to_be_enabled()   # not started: look first
     shoot(page, "8b-record-unplugged")
+
+
+def test_a_recording_is_saved_before_its_tracks_are_IDd_in_the_browser(offline_rip, tmp_path, page, monkeypatch):
+    """Once the record's over it's made a FLAC, and the page says it's being saved until its rip has it: only then does
+    ID tracks start. One that's kept as a WAV after all says why, before its tracks are ID'd and in the review's Notes.
+    (Here they're two takes left from the last time, so what makes the FLAC is this process, and can be held.)"""
+    import subprocess
+    import numpy as np
+    from playwright.sync_api import expect
+    from leadertape.capture import keeping
+    from leadertape.capture.take import partial
+    from leadertape.server.jobs import Settings
+    from leadertape.sound import wavfile
+    rec, tracklist = offline_rip
+    folder, held = tmp_path / "inbox", threading.Event()
+    folder.mkdir()
+
+    def start():
+        return create_app(folder, tmp_path / "out", home=tmp_path / "home", notify=False, services=lambda opts: offline(),
+                          fake_input={"file": None})
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(rec), "-f", "f32le", "-c:a", "pcm_f32le", "-ac", "2", "-"],
+                         capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, "<f4").reshape(-1, 2)
+    jobs, rips = start().state.jobs, []
+    for name, text in {"TEST with.wav": tracklist.read_text(), "TEST without.wav": ""}.items():
+        rips.append(jobs.take_started(folder / name, Settings(), text).id)
+        jobs.take_saving(rips[-1])
+        w = wavfile.Writer(partial(folder, name), 2, 48000)
+        w.write(wavfile.quantise(x))
+        w.close()
+
+    def as_flac(take, name):
+        assert held.wait(60)
+        raise keeping.CantKeep(keeping.NO_ROOM)
+    monkeypatch.setattr(keeping, "as_flac", as_flac)
+    for server in serve(start()):
+        page.goto(f"{server}#/rip/{rips[0]}")
+        main = page.get_by_role("main")
+        expect(main.get_by_text("Saving the recording")).to_be_visible()
+        expect(main.get_by_role("heading", name="Recording")).to_have_count(0)      # nothing's playing: no meters
+        sidebar = page.get_by_role("navigation", name="Sidebar")
+        expect(sidebar.get_by_text("Saving", exact=True)).to_have_count(2)          # the one waiting its turn too
+        shoot(page, "record-saving")
+        assert page.request.get(f"{server}api/jobs/{rips[0]}").json()["status"] == "recording"
+        held.set()
+        notes = main.locator("details", has_text="Notes")
+        expect(notes).to_be_visible(timeout=60_000)
+        notes.locator("summary").click()
+        expect(notes.get_by_text(keeping.NO_ROOM)).to_be_visible()
+        shoot(page, "record-kept-as-wav-review")
+        page.goto(f"{server}#/rip/{rips[1]}")
+        expect(main.get_by_text(keeping.NO_ROOM)).to_be_visible()
+        expect(main.get_by_role("alert")).to_have_count(0)          # it's a note: nothing's wrong with it
+        shoot(page, "record-kept-as-wav")

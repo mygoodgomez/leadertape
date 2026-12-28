@@ -295,8 +295,9 @@ function closeToToggle() {
 function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: boolean }) {
   const activity = useActivity();
   const iface = useInterface(route.key);
-  const savingRip = activity?.take && (activity.take.phase === "stopping" || activity.take.phase === "saving")
-    ? activity.take.job : null;
+  // One's recorded at a time, so every rip still without its recording is being saved then (several, if they were left
+  // from the last time).
+  const saving = activity?.take?.phase === "stopping" || activity?.take?.phase === "saving";
   useEffect(() => {
     if (!overlay) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeToToggle();
@@ -326,7 +327,7 @@ function Sidebar({ route, overlay }: { route: Route & { key: string }; overlay: 
       )}
       <ul aria-label="Recent" className="min-h-0 flex-1 overflow-y-auto">
         {activity?.recent.map((r) => (
-          <RecentRip key={r.id} rip={r} saving={r.id === savingRip} current={route.page === "rip" && route.id === r.id} />
+          <RecentRip key={r.id} rip={r} saving={saving} current={route.page === "rip" && route.id === r.id} />
         ))}
       </ul>
       <a href="#/settings/recording" className="block shrink-0 border-t border-line px-3 pt-3 pb-2.5 hover:bg-hover"

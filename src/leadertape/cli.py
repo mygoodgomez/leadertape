@@ -225,10 +225,16 @@ def serve(argv: list[str]) -> int:
         print(f"Leadertape is running at {url}  (Ctrl-C to stop)", flush=True)
         if args.open:
             threading.Thread(target=webbrowser.open, args=[url], daemon=True).start()
+
+    def shell_listening(port: int) -> None:
+        """The same for the shell; then it's told what's running, as it changes: the app keeps the Mac awake for it. (Only
+        then: a recording left from last time can be being saved already.)"""
+        shell.ready(port)
+        shell.follow(app.state.activity)
     # Ctrl-C: the app's event streams are told to end, so a page left open doesn't keep the server running
     # (it waits for every request to finish); anything else still going is cut off after a few seconds.
     from .server.shell import server_class as listening_server
-    server_class = listening_server(shell.ready if shell else listening)
+    server_class = listening_server(shell_listening if shell else listening)
     server = server_class(uvicorn.Config(LoadsSoundLater(app), host="127.0.0.1", port=args.port,
                                          log_level="warning", timeout_graceful_shutdown=5))
     handle_exit = server.handle_exit
@@ -242,7 +248,6 @@ def serve(argv: list[str]) -> int:
             app.state.stopping.set()
             server.should_exit = True
         shell.on_stdin_closed(on_stdin_closed)
-        shell.follow(app.state.activity)       # what's running, as it changes: the app keeps the Mac awake for it
     try:
         server.run()
     except KeyboardInterrupt:                  # uvicorn passes Ctrl-C on once it has stopped cleanly

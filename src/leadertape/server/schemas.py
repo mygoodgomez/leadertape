@@ -139,6 +139,9 @@ class PlanEdit(BaseModel):
     unmark: list[float] = []                    # marks to take off, by where they were made (s, recording)
 
 
+KeepAs = Literal["flac", "wav"]
+
+
 class NotifyEdit(BaseModel):
     """Which macOS notifications the server sends (see server/notices.py): all, unless switched off."""
     on: bool = True                              # off: none are, whichever of the rest are on
@@ -167,6 +170,9 @@ class Defaults(BaseModel):
     monitor: bool = False
     notify: NotifyEdit = NotifyEdit()            # (only the switches given change)
     recordings_folder: str | None = Field(None, max_length=2000)   # where recordings go; None: the default folder
+    # What a recording made here is kept as, from then on. (Settings kept from before this was one of them say "wav":
+    # Shared.saved.)
+    keep_as: KeepAs = "flac"
     files_folder: str | None = Field(None, max_length=2000)        # where the made files go; None: the default one
 
 
@@ -426,6 +432,7 @@ class AppSettings(Out):
     # until an update), none (run from source: a token is needed). See discogs.key_state.
     discogs_key: Literal["yes", "turned_away", "none"]
     recordings_folder: str                       # where recordings go
+    keep_as: KeepAs                              # what a recording made here is kept as
     files_folder: str                            # where the rips' folders of made files go
     recordings_folder_by_flag: bool              # set by `leadertape serve --folder`, so it can't be changed here
     files_folder_by_flag: bool                   # ...and by `--out`
@@ -617,6 +624,7 @@ class Job(Out):
                                      # the rip puts it in the Trash; false: the person's own, left where it is
     length: float | None             # (s) the recording's
     take_problem: str | None         # why the take stopped before Stop, or what was lost of it
+    recording_note: str | None       # what there is to say of the file its recording is kept as, for its notes
     recorded: str | None             # when a recording brought in was made (its name's stamp, or the file's time);
                                      # null: a take made here (named by `created`), or a rip from before
     updated: str

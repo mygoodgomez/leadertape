@@ -526,7 +526,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
         } />
         <TrackList plan={plan} checks={placed.tracks} releaseChecks={placed.releases} open={editing} editingRelease={editingRelease}
           jobId={job.id} playing={heard && { edge: heard, loading: playerState.loading }} actions={actions} />
-        <Notes notes={plan.notes} />
+        <Notes notes={job.recording_note ? [job.recording_note, ...plan.notes] : plan.notes} />
       </section>
 
       <Inspector foot={<OutputFoot plan={plan} onError={setError} onChange={(next) => edit({ output: next }, { output: plan.settings.output })} />}>

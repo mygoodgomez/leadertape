@@ -47,10 +47,11 @@ pkgconf==3.0.7.post0 --hash=sha256:47cbf6889d84297b9a4e1741ae016daa4e198f3ec8bab
 PICTURES="alias_pix apng bmp brender_pix cri dds dpx exr fits gem gif hdr hevc jpeg2000 jpegls libdav1d mjpeg pam pbm
   pcx pfm pgm pgmyuv pgx phm photocd pictor png ppm psd ptx qdraw qoi rw2 sgi sunrast targa tiff vbn vp8 wbmp webp
   webp_anim wrapped_avframe xbm xface xpm xwd"
-# What Leadertape writes: the formats it makes (output.FORMATS), its working files, and covers. And, for its tests,
-# which GitHub runs with this ffmpeg: 32-bit PCM, and the TIFFs, GIFs and BMPs they try as covers.
+# What Leadertape writes: the formats it makes (output.FORMATS), its working files, covers, and a recording's samples'
+# checksum (md5, of 32-bit PCM too). And, for its tests, which GitHub runs with this ffmpeg: raw 32-bit PCM, and the TIFFs,
+# GIFs and BMPs they try as covers.
 ENCODERS="alac flac libmp3lame mjpeg pcm_f32le pcm_s16be pcm_s16le pcm_s24be pcm_s24le png  bmp gif pcm_s32le tiff"
-MUXERS="aiff flac image2 ipod mp3 null pcm_f32le wav  gif pcm_s16le pcm_s32le"
+MUXERS="aiff flac image2 ipod md5 mp3 null pcm_f32le wav  gif pcm_s16le pcm_s32le"
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
 
 MACOS=${MACOS:-14.0}

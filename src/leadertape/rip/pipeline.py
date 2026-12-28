@@ -62,6 +62,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
     log("Checksumming the recording…", step="checksum")
     log(f"Recording: {src.name} ({format_time(info['duration'])}, {info['sample_rate']} Hz)")
     checksum = recording_cache.recording_checksum(src)
+    samples = events.meanwhile(recording_cache.samples_checksum, src)      # (all of it's read, unless it's a FLAC)
     cache = paths.cache_folder(checksum)
     cache.mkdir(parents=True, exist_ok=True)
     # The level scan (for `recording_checks`) reads the whole recording too: it's read meanwhile, on another core.
@@ -115,7 +116,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
 
     for it in items:
         it.recording = checksum
-    plan = Plan(recordings=[Recording.of(src, checksum, info)], date=date, options=opts, items=items, found=releases,
+    plan = Plan(recordings=[Recording.of(src, checksum, info, samples.result())], date=date, options=opts, items=items, found=releases,
                 report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
                 sides=plan_sides(sides, wows, speeds, checksum))
     if opts.fix_speed or opts.speed:

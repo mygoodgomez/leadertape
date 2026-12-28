@@ -15,6 +15,7 @@ export type OutputLevel = "peak" | "as-recorded";
 export type RecordPhase = "idle" | "starting" | "checking" | "recording" | "stopping" | "saving";
 export type LiveState = "waiting" | "lead_in" | "playing" | "between" | "run_out" | "needle_up";
 export type AdviceLevel = "restart" | "fix" | "info";
+export type KeepAs = "flac" | "wav";
 export type CheckKind = "speed" | "split" | "cut_off" | "not_found" | "clipping" | "dropout" | "quiet" | "hum" | "channels" | "wow" | "preview" | "tracklist" | "screenshot" | "release" | "art" | "cleanup" | "loudness" | "limit_cap" | "other";
 
 /** What's happening anywhere, for the title bar and the sidebar: one request for both. */
@@ -74,6 +75,7 @@ export interface AppSettings {
   discogs_from_env: boolean;
   discogs_key: "yes" | "turned_away" | "none";
   recordings_folder: string;
+  keep_as: "flac" | "wav";
   files_folder: string;
   recordings_folder_by_flag: boolean;
   files_folder_by_flag: boolean;
@@ -227,6 +229,7 @@ export interface Job {
   ours: boolean;
   length: number | null;
   take_problem: string | null;
+  recording_note: string | null;
   recorded: string | null;
   updated: string;
   made_seen: boolean;
@@ -828,6 +831,7 @@ export interface SettingsEdit {
   monitor?: boolean;
   notify?: NotifyEdit;
   recordings_folder?: string | null;
+  keep_as?: "flac" | "wav";
   files_folder?: string | null;
   discogs_token?: string | null;
 }

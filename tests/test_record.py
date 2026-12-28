@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import inputs, paths
+from leadertape import inputs, paths, settings
 from leadertape.capture import record_worker
 from leadertape.server import notices
 from leadertape.server.app import create_app
@@ -68,8 +68,9 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     (drop,) = status["drops"]
     assert len(drop["starts"]) == 2 and drop["at"] < drop["starts"][0] < drop["starts"][1] < drop["until"]
     assert not status["locked"]
-    # The file: a 24-bit WAV named with its date, all of the take, nothing left hidden.
+    # The file: a 24-bit FLAC (a new install's) named with its date, all of the take, nothing left hidden.
     f = server.inbox / result["file"]
+    assert f.suffix == ".flac"
     assert inputs.recording_date(f) in (today, time.strftime("%Y-%m-%d"))
     info = audio.probe(f)
     assert info["bits"] == 24 and info["duration"] == pytest.approx(len(take) / T.SR, abs=1e-3)
@@ -496,9 +497,11 @@ def test_nothing_starts_while_a_take_records(server, tmp_path):
 
 def test_a_take_left_when_leadertape_stopped_goes_to_its_rip(tmp_path, monkeypatch):
     """Leadertape or the Mac stopped while recording: the file reads up to its last header, and when Leadertape
-    starts again it's made whole and given to its rip, saying what happened; a take with no rip gets one."""
+    starts again it's made whole and given to its rip, saying what happened; a take with no rip gets one. (Recordings
+    are kept as WAVs here: see test_a_take_left_is_made_a_flac_by_the_next_start.)"""
     monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
     inbox = tmp_path / "inbox"
+    settings.write(tmp_path / "home" / "settings.json", {"keep_as": "wav"})
     app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False, token=TOKEN,
                      services=lambda opts: offline(), fake_input={})
     jobs = app.state.jobs

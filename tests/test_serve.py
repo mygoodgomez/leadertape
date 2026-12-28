@@ -236,7 +236,7 @@ def test_the_app_is_told_its_ready_and_uses_its_own_token(tmp_path):
 
 def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
     """As the shell quitting or crashing does: the engine stops as on Ctrl-C, and what was being recorded is kept,
-    a rip with its recording."""
+    a rip with its recording: made a FLAC once it's started again, which it says it's doing after it's ready."""
     take = pretend_take(tmp_path)
     with engine(tmp_path, "--fake-input", str(take)) as (proc, lines):
         port = said(lines)["port"]
@@ -256,9 +256,12 @@ def test_the_app_closing_stdin_stops_it_keeping_the_recording(tmp_path):
                 if json.loads(line) != {"t": "activity", "busy": None, "recording": False, "progress": None}] == []
     with engine(tmp_path, "--fake-input", "none") as (proc, lines):       # started again, as the app would be
         port = said(lines)["port"]
-        status, job = ask(port, "GET", f"/api/jobs/{rip}")
-        assert status == 200, job
+        deadline = time.monotonic() + 20
+        while (job := ask(port, "GET", f"/api/jobs/{rip}")[1])["status"] == "recording":
+            assert time.monotonic() < deadline, job
+            time.sleep(0.1)
         assert job["status"] == "recorded" and job["recording"].startswith(str(tmp_path / "in")), job
+        assert job["recording"].endswith(".flac") and job["take_problem"] is None, job      # (all of it's there)
         assert audio.probe(job["recording"])["duration"] >= 2
 
 

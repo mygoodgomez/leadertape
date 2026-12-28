@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from leadertape import folders, paths
+from leadertape import folders, paths, settings
 from leadertape.server.app import create_app
 from leadertape.sound import wavfile
 
@@ -280,6 +280,7 @@ def test_a_take_left_in_the_to_process_folder_gets_its_rip(tmp_path):
     w.f.flush()
     then = time.time() - 60                        # long still: no recorder is saving it
     os.utime(old / f".{name}.recording", (then, then))
+    settings.write(tmp_path / "home" / "settings.json", {})       # (from before too, so it stays a WAV)
     app = create_app(home=tmp_path / "home", notify=False, token=TOKEN, services=lambda opts: offline(), fake_input={})
     with TestClient(app, headers={"x-leadertape-token": TOKEN}) as c:
         [job] = c.get("/api/jobs").json()
