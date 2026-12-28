@@ -43,6 +43,26 @@ export function setup(canvas: HTMLCanvasElement, width: number, height: number) 
   return ctx;
 }
 
+const SPLIT = "SPLIT";
+export const SPLIT_W = SPLIT.length * 6 + 12, SPLIT_H = 17;   // (px) as a start's flag is
+
+/** The flag of a split set while recording, its left edge on what it marks. */
+export function splitFlag(ctx: CanvasRenderingContext2D, x: number, y: number, c: { ink: string; panel: string }) {
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1;
+  ctx.fillStyle = c.panel;
+  ctx.fillRect(x, y, SPLIT_W, SPLIT_H);
+  ctx.strokeStyle = c.ink;
+  ctx.strokeRect(x + 0.5, y + 0.5, SPLIT_W - 1, SPLIT_H - 1);
+  ctx.fillStyle = c.ink;
+  ctx.font = CANVAS_FONT;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(SPLIT, x + SPLIT_W / 2, y + SPLIT_H / 2 + 0.5);
+  ctx.restore();
+}
+
 /** Horizontal hairlines, one device pixel every three, in a colour: the quiet detail's fill. */
 export function hatch(ctx: CanvasRenderingContext2D, colour: string) {
   const dpr = window.devicePixelRatio || 1;

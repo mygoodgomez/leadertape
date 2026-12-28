@@ -64,6 +64,7 @@
     "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6",
     "side": "A",
     "change": null,
+    "split": null,
     "release_track": 0
    },
    {
@@ -77,6 +78,7 @@
     "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6",
     "side": "A",
     "change": null,
+    "split": 63.2,
     "release_track": 1
    }
   ],

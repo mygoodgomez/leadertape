@@ -11,7 +11,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import (AWAY, LIGHT_INK, PAGE, STARTS, notice_look, record_phase, resize, serve, served, shoot, until_idle,
+from e2e import (AWAY, LIGHT_INK, PAGE, STARTS, live_jobs, notice_look, record_phase, resize, serve, served, shoot, until_idle,
                  until_listening, until_true)
 
 TODAY = re.compile(r"^Today, \d{1,2}:\d\d [AP]M")       # what a rip with no release info is called: when it was started
@@ -335,6 +335,52 @@ def test_the_recording_is_drawn_up_to_now_in_the_browser(record_server, page):
         seen.append((pressed.bounding_box()["x"], drawn["columns"]))
     assert seen[0][0] > seen[1][0] > seen[2][0], seen    # Start slides left with the audio...
     assert seen[0][1] < seen[1][1] < seen[2][1], seen    # ...and there's more audio drawn each time
+    page.get_by_role("button", name="Stop", exact=True).click()
+    expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
+
+
+def test_setting_splits_while_it_records_in_the_browser(record_server, page):
+    """Set track split and S each leave a flag, said under the waveform; Undo split takes back the last, and is there only
+    once there's one. S in the release info box types an s. Start again is alone at the left of the bar."""
+    from playwright.sync_api import expect
+    page.goto(record_server)
+    page.get_by_role("button", name="Record", exact=True).click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    split, undo = page.get_by_role("button", name="Set track split"), page.get_by_role("button", name="Undo split")
+    wave = page.get_by_label("The recording's waveform")
+    flags = lambda n: expect(wave).to_have_attribute("aria-label", re.compile(                     # noqa: E731
+        r"^The recording's waveform" + (r", split at " + ", ".join([r"\d+:\d\d"] * n) if n else "") + "$"))
+    expect(split).to_be_enabled(timeout=20_000)
+    expect(split).to_have_text("Set track split S")                             # (its key, always there)
+    expect(page.get_by_text("To help ID tracks, set a split as each track starts.", exact=True)).to_be_visible()
+    expect(undo).to_have_count(0)
+    flags(0)
+    expect(page.get_by_text("Playing", exact=True)).to_be_visible(timeout=20_000)
+    split.click()
+    flags(1)
+    expect(page.get_by_text(re.compile(r"^1 split set, at \d+:\d\d$"))).to_be_visible()
+    page.wait_for_timeout(700)
+    page.keyboard.press("s")
+    flags(2)
+    expect(page.get_by_text(re.compile(r"^2 splits set, the last at \d+:\d\d$"))).to_be_visible()
+    info = page.get_by_label("Release info")
+    info.click()
+    page.keyboard.type("tests")
+    expect(info).to_have_value("tests")
+    info.fill("")
+    page.get_by_role("heading", name="Recording", exact=True).click()                # (out of the box again)
+    page.keyboard.press("Meta+s")                                                  # (and no other shortcut with S in it)
+    page.wait_for_timeout(700)
+    page.keyboard.press("S")
+    flags(3)
+    shoot(page, "8c-recording-splits")
+    undo.click()
+    flags(2)
+    stop, again = page.get_by_role("button", name="Stop", exact=True), page.get_by_role("button", name="Start again", exact=True)
+    assert again.bounding_box()["x"] < split.bounding_box()["x"] < stop.bounding_box()["x"] + stop.bounding_box()["width"]
+    assert split.bounding_box()["y"] + split.bounding_box()["height"] < stop.bounding_box()["y"]        # (not beside Stop)
+    rip = live_jobs(record_server).get(page.url.split("/")[-1])
+    assert len(rip.recordings[0].splits) == 2
     page.get_by_role("button", name="Stop", exact=True).click()
     expect(page.get_by_role("button", name="ID tracks", exact=True)).to_be_visible(timeout=20_000)
 

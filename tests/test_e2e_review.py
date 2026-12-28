@@ -808,14 +808,19 @@ def test_a_track_too_long_is_split_at_its_gap_in_the_browser(server, page):
 
 # --- another release, and the tracks ID'd again ---------------------------------------------------------------------
 
-def rip_ready(page, server, text, **edit) -> str:
-    """The page open on a rip in review whose release info was `text`, changed by `edit`. Returns the rip's id."""
+def rip_ready(page, server, text, splits=(), **edit) -> str:
+    """The page open on a rip in review whose release info was `text`, changed by `edit`, and with these `splits` as if set
+    while it recorded. Returns the rip's id."""
     from playwright.sync_api import expect
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
     headers = {"x-leadertape-token": token}
-    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": text})
+    r = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING, "tracklist_text": None if splits else text})
     assert r.ok, r.text()
     job = r.json()["id"]
+    if splits:
+        live_jobs(server).take_split(job, splits)
+        r = page.request.put(f"{server}api/jobs/{job}/tracklist", headers=headers, data={"text": text})
+        assert r.ok and page.request.post(f"{server}api/jobs/{job}/find", headers=headers).ok, r.text()
     until(page, server, job, "review", timeout=60)
     if edit:
         r = page.request.patch(f"{server}api/jobs/{job}/plan", headers=headers, data=edit)
@@ -903,6 +908,34 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     expect(back).to_have_count(0)
     page.get_by_role("button", name="Track A1: Track 1").click()
     expect(revert).to_be_visible()
+
+
+def test_the_splits_in_the_review_in_the_browser(white_label_server, page):
+    """How the tracks were found counts them, and a start one led to says so while it's automatic. One that led to nothing is
+    something to check, on the track it's in."""
+    from playwright.sync_api import expect
+    server, _ = white_label_server
+    page.set_viewport_size({"width": 1320, "height": 840})
+    job = rip_ready(page, server, "Lookup: none", splits=[51.0, 70.0, 127.0])
+    heading, main = page.locator("#release-0"), page.get_by_role("main")
+    expect(heading.get_by_text("Found from the gaps and your 2 splits", exact=True)).to_be_visible()
+    row = main.get_by_role("listitem").filter(has=page.get_by_role("button", name=re.compile(r"^Track A2: ")))
+    expect(row).to_contain_text("The split you set at 1:10 wasn't used")
+    row.get_by_role("button", name=re.compile(r"^Track A2: ")).click()
+    said = row.get_by_text("Auto-detected by your split", exact=True)
+    expect(said).to_have_attribute("aria-description", "You set a split at 0:51 while recording")
+    expect(row.get_by_text("Auto-detected", exact=True)).to_be_visible()                     # (its end)
+    shoot(page, "review-splits")
+    page.get_by_role("button", name=re.compile("A2 start")).first.click()                    # (with its flag, on the waveform)
+    heading.evaluate("(h) => { for (let e = h; e; e = e.parentElement) e.scrollTop = 0; }")
+    shoot(page, "review-split-flag")
+    start = row.get_by_label("Start", exact=True)
+    start.fill("0:51.5")
+    start.press("Enter")
+    expect(said).to_have_count(0)
+    row.get_by_role("button", name="Start: back to auto-detected").click()
+    expect(said).to_be_visible()
+    assert [t["split"] for t in page.request.get(f"{server}api/jobs/{job}/plan").json()["tracks"]] == [None, 51.0, 127.0, None]
 
 
 def test_the_review_of_a_record_that_isnt_released_in_the_browser(white_label_server, page):

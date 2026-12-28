@@ -2,14 +2,16 @@
 // tracks, the waveform, its release info and the recorder's advice. The recording happens in the server (see
 // src/leadertape/server/recorder.py), so it carries on if this page is closed.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useActivity, useTakeSeconds } from "./activity";
 import { api, problem, type Job, type RecordMessage, type RecordStatus } from "./api";
 import { duration, size } from "./format";
 import { ActionBar } from "./frame";
+import { KeyShown } from "./keys";
 import { DiskLeft, Meters, MonitorButton } from "./RecordParts";
 import { isSearch, useReleases } from "./ReleaseSearch";
 import { played, said, sideNow, sidesOf, type Said, type Sides } from "./sides";
+import { splitsSaid } from "./splits";
 import { BYTES_PER_SAMPLE, useTake } from "./take";
 import { TakeWave } from "./TakeWave";
 import { ReleaseInfoField, sendable, useRipTracklist, type Checked } from "./Tracklist";
@@ -41,6 +43,17 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
   }
   const stop = () => act("stop", async () => { await tracklist.flush(); return api.stopRecording(); });
   const startAgain = () => act("discard", api.discardTake);
+  // (Not through `act`: one can follow another before it's answered, and nothing waits for it.)
+  const split = async (send: () => Promise<RecordStatus>) => {
+    try {
+      setStatus(await send());
+    } catch (e) {
+      setError(problem(e));
+    }
+  };
+  useSplitKey(status?.phase === "recording" && status.job === rip.id, () => split(api.setSplit));
+  const setAt = status?.splits.join() ?? "";
+  const splits = useMemo(() => (setAt ? setAt.split(",").map(Number) : []), [setAt]);      // (another only when one's set)
   const dismiss = (...ids: string[]) => act("dismiss", async () => {
     let s = status!;
     for (const id of ids) s = await api.dismissAdvice(id);
@@ -77,7 +90,16 @@ export function RecordingStage({ rip, tracklist }: { rip: Job; tracklist: Return
           <Meters channels={channels} meters={recording ? meters : []} onResetClips={resetClips} />
         </Happening>
         {says.strip && <Strip strip={says.strip} />}
-        <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} /></div>
+        <div className="border-t border-ink"><TakeWave recent={recent} ended={!recording} splits={splits} /></div>
+        <div className="flex items-center gap-2 border-t border-line px-5 py-2">
+          <p aria-live="polite" className="min-w-0 flex-1 truncate text-sm text-mute">{splitsSaid(splits)}</p>
+          {splits.length > 0 && (
+            <Button variant="quiet" disabled={!recording} {...help("Take back the last split")} onClick={() => split(api.undoSplit)}>Undo split</Button>
+          )}
+          <Button disabled={!recording} aria-keyshortcuts="s" {...help(SPLIT_TIP)} onClick={() => split(api.setSplit)}>
+            Set track split <KeyShown k="S" />
+          </Button>
+        </div>
       </Section>
 
       <div className="mt-5 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-5 [&>section]:mt-0">
@@ -190,6 +212,25 @@ function Strip({ strip }: { strip: NonNullable<Said["strip"]> }) {
       </ol>
     </div>
   );
+}
+
+const SPLIT_TIP = "Press as a track starts, or just after (S). ID tracks takes each split as a hint, and puts the start at the nearest quiet point or change in the music. Miss one and nothing's lost: the gaps are still found.";
+
+/** S sets a split, while the take records (`on`): not in a field that's typed in, an open list or a modal, and once
+ * however long it's held. */
+function useSplitKey(on: boolean, set: () => void) {
+  const latest = useRef(set);
+  latest.current = set;
+  useEffect(() => {
+    if (!on) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest("input, textarea, select, [contenteditable], dialog, [role=listbox]")) return;
+      if (e.key.toLowerCase() !== "s" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      latest.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [on]);
 }
 
 const AGAIN_TIP = "The recording goes to the Trash (Put Back in Finder brings it back); the rip stays, to record again";

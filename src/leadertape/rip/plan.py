@@ -59,7 +59,8 @@ PLACED_BY_EDGES = ("cut_off", "not_found")
 
 NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
 # What a track (`Item`) has from ID'ing it (with its release's own track), and from the last make of its files.
-MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side", "change")
+MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side", "change",
+            "split")
 MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter", "limiting_db",
         "cap_hit", "made_as")
 MADE_REPORT = ("checks", "notes", "chain", "cleanup_notes")
@@ -117,8 +118,10 @@ class Item:
     track: Track | None = None
     recording: str = ""             # the recording it's a stretch of: its checksum
     side: str | None = None         # the side it's on: its id
-    change: float | None = None     # on a record that isn't released: where the change after it was found (s, analysed
-    #                                 audio), which it's kept at (unreleased.py). None: it's found again from the lengths
+    change: float | None = None     # where the change after it was found (s, analysed audio), when it's kept there: on a
+    #                                 record that isn't released (unreleased.py), or where a split set while recording says
+    #                                 it is (sound/splits.py). None: it's found again from the lengths
+    split: float | None = None      # when the split that led to its start was set (s, analysed audio), if one was
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
     files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen

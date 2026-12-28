@@ -143,6 +143,60 @@ def test_start_again_throws_the_take_away_and_keeps_the_rip(server, tmp_path, mo
     assert server.post("/api/record", json={"job": "no-such-rip"}).status_code == 404
 
 
+def test_splits_are_kept_with_the_take(server, tmp_path):
+    """Each as it's set, in its rip's own file; the last one taken back; and all of them on the FLAC the take's kept as."""
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
+    for path in ("split", "split/undo"):
+        r = server.post(f"/api/record/{path}")
+        assert r.status_code == 400 and r.json()["detail"] == "Splits are set while a recording is made."
+    rip = server.post("/api/record", json={}).json()["job"]
+    saved = lambda: json.loads((server.app.state.jobs.folder(rip) / "job.json").read_text())["recordings"][0]["splits"]  # noqa: E731
+    assert server.get("/api/record").json()["splits"] == saved() == []
+    at = []
+    for seconds in (4, 6, 8):
+        recorded(server.recorder, seconds)
+        at = server.post("/api/record/split").json()["splits"]
+        assert at == saved() and at[-1] == pytest.approx(server.recorder.status()["seconds"], abs=2)
+    assert len(at) == 3 and at == sorted(at)
+    assert server.post("/api/record/split/undo").json()["splits"] == saved() == at[:2]
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+    take = server.app.state.jobs.get(rip).recordings[0]
+    assert take.path.endswith(".flac") and take.splits == saved() == at[:2]
+    assert server.post("/api/record/split").status_code == 400                   # (it's over)
+
+
+def test_start_again_leaves_no_splits(server, tmp_path):
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=30)))), speed=4)
+    rip = server.post("/api/record", json={}).json()["job"]
+    recorded(server.recorder, 4)
+    assert len(server.post("/api/record/split").json()["splits"]) == 1
+    server.post("/api/record/discard")
+    server.recorder.wait(30)
+    assert server.post("/api/record", json={"job": rip}).json()["splits"] == []
+    recorded(server.recorder, 2)
+    server.post("/api/record/stop")
+    server.recorder.wait(30)
+    assert server.app.state.jobs.get(rip).recordings[0].splits == []
+
+
+def test_id_tracks_is_told_the_splits(server, tmp_path, monkeypatch):
+    """The first time, and each time it's run again."""
+    from leadertape.rip import pipeline
+    told, real = [], pipeline.analyse
+    monkeypatch.setattr(pipeline, "analyse", lambda opts, services, known: (told.append(known.splits), real(opts, services, known))[1])
+    server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40), T.groove(4)))), speed=20)
+    rip = server.post("/api/record", json={"tracklist_text": TRACKLIST}).json()["job"]
+    recorded(server.recorder, 10)
+    splits = server.post("/api/record/split").json()["splits"]
+    server.recorder.wait(60)
+    assert rip_after_find_tracks(server, rip)["status"] == "review"
+    server.put(f"/api/jobs/{rip}/tracklist", json={"text": "Lookup: none"})
+    assert server.post(f"/api/jobs/{rip}/find").status_code == 200
+    assert rip_after_find_tracks(server, rip)["status"] == "review"
+    assert told == [splits, splits]
+
+
 def test_a_tracklist_given_while_recording_starts_find_tracks(server, tmp_path):
     server.fake.update(file=str(write(tmp_path / "take.wav", T.take(T.up(3), *T.side(music_secs=40)))), speed=32)
     rip = server.post("/api/record", json={}).json()["job"]

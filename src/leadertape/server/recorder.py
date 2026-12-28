@@ -58,6 +58,7 @@ LAST_WORDS_S = 5.0         # (s) the most Leadertape, stopping, waits to have he
 # (`status_line`). The state is the take's as `live` hears it.
 STATES = {"waiting": "Waiting for the needle", "lead_in": "Lead-in", "playing": "Playing", "between": "Between tracks",
           "run_out": "Run-out", "needle_up": "Needle up"}
+FRAME_S = 0.05             # (s) a meter's frame (capture/live.py's METER_S)
 
 
 def khz(rate: int | None) -> str:
@@ -139,6 +140,7 @@ class Recorder:
         self.state: str | None = None
         self.drops: list[dict] = []          # each needle drop, and what's played since (live.Take.sides)
         self.locked = False
+        self.splits: list[float] = []        # when each split was set (s, in the take), in order; its rip has them too
         self.messages: list[dict] = []
         self.dropouts = 0
         self.disk_seconds: float | None = None
@@ -161,7 +163,7 @@ class Recorder:
             return {"phase": self.phase, "mode": self.mode, "device": self.device, "rate": self.rate,
                     "channels": self.channels, "file": self.file, "seconds": self.seconds, "state": self.state,
                     "status_line": self._line(), "drops": self.drops, "locked": self.locked,
-                    "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
+                    "splits": self.splits, "messages": self.messages, "dropouts": self.dropouts, "disk_seconds": self.disk_seconds,
                     "free_bytes": free_bytes(self.folder if self.busy else self.recordings.path),
                     "peak_hold": self.peak_hold, "gain_advice": self.gain_advice,
                     "stop_at_end": self.stop_at_end, "stop_after_s": self.stop_after_s, "job": self.job,
@@ -174,9 +176,9 @@ class Recorder:
         return status_line(self.phase, self.state) if self.mode == "record" else None
 
     def _told(self) -> dict:
-        """The advice, and what's happening (schemas.RecordMessages)."""
+        """The advice, what's happening, and the splits set (schemas.RecordMessages)."""
         return {"messages": self.messages, "state": self.state, "status_line": self._line(), "drops": self.drops,
-                "locked": self.locked}
+                "locked": self.locked, "splits": self.splits}
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -368,6 +370,28 @@ class Recorder:
             self.messages = [m for m in self.messages if m["id"] != mid]
             self._command("dismiss", id=mid)
             self._event("messages", self._told())
+
+    def set_split(self) -> dict:
+        """A track starts about now, says the person: a hint for ID tracks (sound/splits.py)."""
+        with self.lock:
+            return self._keep_splits([*self.splits, round(self.wave.frames * FRAME_S, 2)])
+
+    def undo_split(self) -> dict:
+        """The last split is taken back."""
+        with self.lock:
+            return self._keep_splits(self.splits[:-1])
+
+    def _keep_splits(self, splits: list[float]) -> dict:
+        """(Holding the lock.) Kept with the take in its rip before anything else, so they're there whatever stops it."""
+        if self.mode != "record" or self.phase != "recording" or not self.job:
+            raise LeadertapeError("Splits are set while a recording is made.")
+        try:
+            self.jobs.take_split(self.job, splits)
+        except (KeyError, OSError) as e:
+            raise LeadertapeError(f"The split couldn't be saved: {e}") from e
+        self.splits = splits
+        self._event("messages", self._told())
+        return self.status()
 
     def reset_hold(self) -> None:
         with self.lock:

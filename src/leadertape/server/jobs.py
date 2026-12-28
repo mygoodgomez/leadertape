@@ -450,6 +450,12 @@ class JobManager:
             self.save(job)
             return job
 
+    def take_split(self, job_id: str, splits: Sequence[float]) -> Job:
+        """The splits set so far while the take records (s, in it), kept with it."""
+        with self.lock:
+            [take] = self.get(job_id).recordings
+            return self.update(job_id, recordings=[dataclasses.replace(take, splits=[*splits])])
+
     def take_saving(self, job_id: str, problem: str | None = None) -> Job:
         """The take is over, all of it recorded, and is being saved, which can take some seconds: the rip has it once it
         is (`take_done`). Said now, with what went wrong with it if anything did, so that Leadertape quitting before then
@@ -460,10 +466,11 @@ class JobManager:
                   note: str | None = None, drops: Sequence[dict] | None = None) -> Job:
         """The take is in, as the file `take`. Find tracks starts, given a tracklist, unless something went wrong with the
         take (`problem`): the user looks first. `note`: what there is to say of the file. `drops`: what the recorder heard
-        of the needle, if it did."""
+        of the needle, if it did. The splits set while it recorded stay with it, whatever file it's kept as."""
         with self.lock:
             recording = JobRecording(str(take), length=seconds) if seconds else self._recording(take)
             recording.note, recording.drops = note, None if drops is None else [*drops]
+            recording.splits = [t for r in self.get(job_id).recordings for t in r.splits]
             job = self.update(job_id, status="recorded", step=None, recordings=[recording], take_problem=problem)
             self._read_checksum(job_id, take)
             if job.tracklist and not problem:
@@ -1009,8 +1016,9 @@ class JobManager:
         from ..sound.needle import Drop
         opts, again = self.options(job), self.get(job.id).again
         before = self.load_plan(self.folder(job.id) / BEFORE) if again else None
-        drops = job.recordings[0].drops
-        known = Known(None if drops is None else [Drop(**d) for d in drops], *(known_of(before) if before else ()))
+        [take] = job.recordings
+        between, within = known_of(before) if before else ([], [])
+        known = Known(None if take.drops is None else [Drop(**d) for d in take.drops], between, within, take.splits)
         plan = pipeline.analyse(opts, self.services(opts), known)
         if again:
             from ..rip.again import keep

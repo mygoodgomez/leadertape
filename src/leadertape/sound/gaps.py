@@ -12,7 +12,7 @@ Told how many tracks there are, it takes that many less one: the lifts first, th
 `track_edges.find_segments` does for a list without lengths.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -27,6 +27,7 @@ SURE_DB, SURE_S = 26.0, 1.5     # this far under it, for this long, there's no d
 MAYBE_DB, MAYBE_S = 12.0, 0.5   # this near the quietest, for this long, it could be one: not taken, but said
 SETTLED_S = 0.8     # (s) after the needle's dropped, it's in the groove
 RUN_OUT_S = 5.0     # (s) of the run-out, where there is one, are groove noise for sure (it's 20 s before it's told: live.py)
+SHORTEST_S = 10.0   # (s) a split set while recording is nearer the last than a gap found can be, down to this
 SAME_S = 6.0        # (s) a time given by hand is about the gap this near it
 
 
@@ -57,6 +58,7 @@ class Gap:
     depth: float = 0.0          # (dB) how far under the music
     over: float = 0.0           # (dB) and over the quietest the needle's been on that side
     lasts: float = 0.0          # (s) how long it's that quiet
+    marked: bool = False        # a split set while recording says it's one
 
     @property
     def clear(self) -> bool:
@@ -72,34 +74,57 @@ class Gap:
         if self.lift:
             return "" if self.lift.turned else ("the needle was lifted here and put back on the same side, so this may be a "
                                                 "track started again")
+        if self.marked:
+            return ""
         if self.over > NEAR_DB or self.depth < SURE_DB:
             return "it's less quiet here than between two tracks, so it may be a quiet part of one"
         return "" if self.lasts >= SURE_S else f"it's quiet here for only {self.lasts:.1f} s, so it may be a break in one track"
 
 
 def find(db: np.ndarray, stretches: list[Stretch], lifts: list[Lift], count: int | None = None, *,
-         given: list[float] = (), never: list[float] = ()) -> tuple[list[Gap], list[Gap]]:
+         given: list[float] = (), never: list[float] = (), marked: list[float] = ()) -> tuple[list[Gap], list[Gap]]:
     """The gaps between the tracks of a recording whose levels are `db` (track_edges.sound_db), in order; and those that
     could be one too, but weren't taken. `count`: how many tracks there are, if that's known. `given`: times (s, analysed
-    audio) the person says are between two tracks, and `never`: that aren't."""
+    audio) the person says are between two tracks, and `never`: that aren't. `marked`: where the splits they set while
+    recording put a change (splits.py): each is one too, but counts for less than those, and than a clear gap."""
     half = smooth_db(db, FPS // 2)
-    spots = quiet_spots(db, half, stretches, len(given) + 3 * (count or 0))
+    spots = quiet_spots(db, half, stretches, len(given) + len(marked) + 3 * (count or 0))
     turned = [Gap(*_quietest(half, lift), lift=lift) for lift in lifts]
     apart = lambda gap, times: all(abs(gap.at - t) > SAME_S for t in times)               # noqa: E731
     told = [next((g for g in turned + spots if not apart(g, [t])), None) or Gap(t, float(half[_frame(t, half)])) for t in given]
     spots = [g for g in spots if apart(g, never) and apart(g, [x.at for x in told])]
     turned = [g for g in turned if apart(g, never) and apart(g, [x.at for x in told])]
+    split = _marked(marked, spots, stretches, half, [*never, *(x.at for x in told)])
+    sure = [g for g in spots if g.clear and not g.doubt]
+    spots = [g for g in spots if apart(g, [x.at for x in split])]
     if count is None:
-        taken = [*told, *turned, *(g for g in spots if g.clear)]
-        return _in_order(taken), _in_order([g for g in spots if not g.clear and g.nearly])
+        # (Once every gap that's sure has a split, one that isn't sure and has none is no track change: only said.)
+        all_marked = bool(sure) and not any(g in spots for g in sure)
+        taken = [g for g in spots if g.clear and not all_marked]
+        return _in_order([*told, *turned, *split, *taken]), _in_order([g for g in spots if g.nearly and g not in taken])
     clearest = lambda some: sorted(some, key=lambda g: (g.lift is None or not g.lift.turned, g.level))      # noqa: E731
-    ranked = [*clearest(told), *clearest(turned), *clearest(spots)]
+    ranked = [*clearest(told), *clearest(turned),
+              *sorted([*split, *spots], key=lambda g: (not g.clear, not g.marked, g.level))]
     if len(ranked) < count - 1:
         n = len(ranked) + 1
         raise LeadertapeError(f"There aren't {count} tracks to be found: the recording is only quiet enough between "
                               f"{n}. Look for {n}, or leave out how many there are." if n > 1 else
                               f"There aren't {count} tracks to be found: the recording is never quiet between two.")
     return _in_order(ranked[:count - 1]), _in_order([g for g in ranked[count - 1:] if g.clear])
+
+
+def _marked(marked: list[float], spots: list[Gap], stretches: list[Stretch], half: np.ndarray,
+            settled: list[float]) -> list[Gap]:
+    """The changes that the splits set while recording say there are: each the gap found there, or where the split puts it.
+    None where the needle was up (that's a change already), at a side's very start or end, or near a time that's `settled`."""
+    out: list[Gap] = []
+    for t in marked:
+        near = next((g for g in spots if abs(g.at - t) <= SAME_S and g.nearly), None)
+        gap = replace(near, marked=True) if near else Gap(t, float(half[_frame(t, half)]), marked=True)
+        inside = any(s.started + SHORTEST_S <= gap.at <= s.stopped - SHORTEST_S for s in stretches)
+        if inside and all(abs(gap.at - x) > SAME_S for x in settled) and all(abs(gap.at - g.at) > SHORTEST_S for g in out):
+            out.append(gap)
+    return out
 
 
 def quiet_spots(db: np.ndarray, half: np.ndarray, stretches: list[Stretch], wanted: int) -> list[Gap]:

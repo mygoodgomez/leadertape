@@ -76,6 +76,7 @@ class JobRecording:
                                      # that was to be a FLAC is a WAV
     drops: list[dict] | None = None  # each time the needle was dropped, as the recorder heard it (sound/needle.py's Drop):
                                      # what the sides of a record that isn't released go by. None: no recorder heard it
+    splits: list[float] = field(default_factory=list)      # when each split was set (s, in it) while it recorded, in order
 
 
 @dataclass

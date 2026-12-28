@@ -5,7 +5,7 @@
 import { Fragment, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Plan, type PlanCheck, type PlanRelease, type PlanTrack } from "./api";
 import { Cover } from "./Cover";
-import { clock, signed } from "./format";
+import { clock, duration, signed } from "./format";
 import { CheckActions, KINDS, type Destination } from "./ReviewChecks";
 import { cleansTrack } from "./Cleanup";
 import { joining, partNumber, splitsAt, type TrackCommand } from "./arranging";
@@ -13,6 +13,7 @@ import { edgeAt, edgeRange, type Edge, type EdgeRef } from "./edges";
 import { inShort, said } from "./checks";
 import { Key } from "./keys";
 import { player } from "./player";
+import { foundFrom } from "./splits";
 import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { useMenu } from "./Menu";
@@ -286,7 +287,8 @@ function EdgeField({ plan, track, edge, playing, actions }: {
       <div className="flex h-5 items-baseline justify-between gap-2">
         <label htmlFor={id} className="text-xs text-mute">{label}</label>
         <span className="flex items-baseline gap-2 text-xs text-mute">
-          <span>{set ? "Set by hand" : "Auto-detected"}</span>
+          {set || edge === "end" || track.split === null ? <span>{set ? "Set by hand" : "Auto-detected"}</span>
+            : <span {...help(`You set a split at ${duration(track.split)} while recording`, true)}>Auto-detected by your split</span>}
           {set && (
             <button type="button" className={BRACKETED} onClick={() => actions.onTrim(track.index, edge, null)}
               aria-label={`${label}: back to auto-detected`} {...help(`Back to where Leadertape put the ${edge}`)}>
@@ -475,7 +477,7 @@ function ReleaseHeading({ plan, release, first, open, change, counting, jobId, c
 }) {
   const n = plan.releases.indexOf(release);
   const unreleased = release.source === "none", name = named(release);
-  const facts = [unreleased && name && "Not released", unreleased && "Found from the gaps",
+  const facts = [unreleased && name && "Not released", unreleased && foundFrom(plan.tracks.filter((t) => t.release === release.id)),
     labelName(release.label), release.catno, release.year, release.genre].filter(Boolean);
   const track = plan.tracks.find((t) => t.release === release.id);
   const inFacts = (c: PlanCheck) => c.about === "genre" || (c.kind === "art" && c.about !== "line");

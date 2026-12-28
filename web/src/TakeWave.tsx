@@ -1,7 +1,7 @@
 // The last six minutes of the take, as it records.
 
 import { memo, useEffect, useRef, type RefObject } from "react";
-import { CANVAS_FONT, colours, hatch, setup, useWidth } from "./canvas";
+import { CANVAS_FONT, colours, hatch, setup, SPLIT_H, SPLIT_W, splitFlag, useWidth } from "./canvas";
 import { duration } from "./format";
 import { FRAME_S, pos, TARGET, WINDOW_FRAMES, WINDOW_S, type Recent } from "./take";
 import { useTheme } from "./theme";
@@ -13,10 +13,10 @@ const AXIS_H = 22;                    // (px) under the waveform: each minute's 
 /** The last six minutes of the take, drawn as the rip's waveform is: the loudest peak in each pixel's time, solid in
  * proportion to full scale, with the quiet detail (the meters' dB scale) behind it in hairlines. The newest audio is
  * at the Now line ("End" once it's stopped) and slides left; until six minutes have passed, it starts at a dashed
- * "Start". Each minute's time under it. Drawn in an animation frame when there's something new (so not
- * while the tab is hidden), and never because something else on the page changed. */
-export const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: {
-  recent: RefObject<Recent>; ended: boolean; height?: number;
+ * "Start". Each minute's time under it, and a flag at each split set (`splits`, s). Drawn in an animation frame when
+ * there's something new (so not while the tab is hidden), and never because something else on the page changed. */
+export const TakeWave = memo(function TakeWave({ recent, ended, splits, height = 150 }: {
+  recent: RefObject<Recent>; ended: boolean; splits: number[]; height?: number;
 }) {
   const theme = useTheme();     // redrawn in the page's colours when light or dark changes
   const ref = useRef<HTMLCanvasElement>(null);
@@ -99,16 +99,23 @@ export const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: 
         label.style.left = `${pressed}px`;
         label.style.transform = pressed < 120 ? "none" : "translateX(-100%)";
       }
+      for (const t of splits) {                             // along the bottom: "Now" has the top
+        const x = Math.round(xOf(t));
+        if (x < -SPLIT_W) continue;
+        ctx.fillStyle = c.ink;
+        ctx.fillRect(x, 0, 1, height);
+        splitFlag(ctx, x, height - SPLIT_H, c);
+      }
       ctx.fillStyle = c.accent;                             // Now
       ctx.fillRect(now, 0, 1, height);
     };
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [recent, width, height, now, theme]);
+  }, [recent, width, height, now, theme, splits]);
 
   return (
     <div ref={box} className="relative">
-      <canvas ref={ref} className="block" aria-label="The recording's waveform" style={{ height: height + AXIS_H }} />
+      <canvas ref={ref} className="block" aria-label={waveSaid(splits)} style={{ height: height + AXIS_H }} />
       <span ref={pressedLabel} hidden className="absolute bottom-[30px] caps px-2 whitespace-nowrap text-ink-2">
         Start
       </span>
@@ -118,3 +125,6 @@ export const TakeWave = memo(function TakeWave({ recent, ended, height = 150 }: 
     </div>
   );
 });
+
+const waveSaid = (splits: number[]) =>
+  `The recording's waveform${splits.length ? `, split at ${splits.map((t) => duration(t)).join(", ")}` : ""}`;
