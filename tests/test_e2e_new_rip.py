@@ -73,7 +73,7 @@ def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browse
 
     found(page, server)                                              # a rip of the one there already
     page.goto(server + "#/rips")
-    rips = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
+    rips = page.get_by_role("list", name="Rips").get_by_role("listitem")
     expect(rips).to_have_count(2)
     ask = page.get_by_role("dialog", name="Delete rip")
     for n, says in ((0, "The rip goes to the Trash. Your recording stays where it is."),

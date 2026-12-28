@@ -8,8 +8,8 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box, made,
-                 made_seen, resize, serve, shoot, tail_at, until)
+from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box, live_jobs,
+                 made, made_seen, resize, serve, shoot, tail_at, until)
 
 
 @pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "Shell.tsx")
@@ -83,10 +83,10 @@ LABEL = """(c) => { const s = getComputedStyle(c), cell = c.children.length > 1 
 @pytest.mark.looks("ui.tsx", "index.css")
 def test_each_status_label_has_a_shape_of_its_own_in_the_browser(server, page):
     """Each label's shape says what it means, without reading it or seeing orange. Recording has a dot on orange at its
-    left and Failed has hazard tape, so neither can be taken for the other. (On Rips, which has them all: Recent has
-    none for a rip that's done.)"""
+    left and Failed has hazard tape, so neither can be taken for the other. (In Recent, which has them all but the one
+    for what's done: a finished rip has none there, nor on Rips. That one's a made track's, where a make stopped.)"""
     from playwright.sync_api import expect
-    analysed(page, server)
+    plan_url = analysed(page, server)
     statuses = ["review", "recording", "analysing", "done", "cancelled", "failed"]
 
     each = lambda rip: [{**rip, "id": f"{rip['id']}-{s}", "status": s} for s in statuses]
@@ -98,12 +98,18 @@ def test_each_status_label_has_a_shape_of_its_own_in_the_browser(server, page):
     page.route("**/api/jobs", one_of_each)
     page.goto(f"{server}#/rips")
     page.reload()
-    chips = page.get_by_role("main").get_by_role("listitem").locator("[data-look]")
-    expect(chips).to_have_count(len(statuses))
     recent = page.get_by_role("list", name="Recent").locator("[data-look]")
     expect(recent).to_have_count(len(statuses) - 1)
-    assert "done" not in [c.get_attribute("data-look") for c in recent.all()]
-    turn, live, working, done, waiting, failed = [c.evaluate(LABEL) for c in chips.all()]
+    turn, live, working, waiting, failed = [c.evaluate(LABEL) for c in recent.all()]
+    # On Rips, a label only for what the rip's own button doesn't say.
+    on_covers = page.get_by_role("main").get_by_role("listitem").locator("[data-look]")
+    expect(on_covers).to_have_count(4)
+    assert [c.get_attribute("data-look") for c in on_covers.all()] == ["live", "working", "waiting", "failed"]
+    page.unroute_all()
+    job = plan_url.split("/")[-2]
+    live_jobs(server).update(job, status="cancelled", stage="render", track=2)
+    page.goto(f"{server}#/rip/{job}")
+    done = page.get_by_role("main").get_by_role("listitem").locator("[data-look]").evaluate(LABEL)
     assert [x["look"] for x in (turn, live, working, done, waiting, failed)] == [
         "turn", "live", "working", "done", "waiting", "failed"]
     assert turn["fill"] == INK
@@ -423,7 +429,7 @@ def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):
     expect(sidebar.get_by_role("link", name=re.compile(r"^To review"))).to_have_text(re.compile(r"To review\s*0$"))
     sidebar.get_by_role("link", name=re.compile(r"^Rips")).click()
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
-    expect(page.get_by_role("main").get_by_text("Done", exact=True)).to_be_visible()
+    expect(page.get_by_role("main").get_by_text("2 tracks // Today")).to_be_visible()                # and no label there either
     expect(sidebar.get_by_role("link", name=re.compile(r"^Rips"))).to_have_attribute("aria-current", "page")
     shoot(page, "4-rips")
     # To review lists only what waits on you: nothing here.

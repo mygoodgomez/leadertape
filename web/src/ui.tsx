@@ -183,9 +183,10 @@ export function Disc({ className = "size-12", bare = false, turning = false }: {
 
 /** A release's cover, or a drawn record where there's none. `bare`: without its border, as in a grid of them.
  * Shown as a dither of itself (DitheredCover); art that arrives where there was none develops into it.
- * `turning`: the rip is being recorded, so the drawn record turns (a cover stays as it is). */
-export function Cover({ url, className = "size-12", bare = false, turning = false }: {
-  url: string | null; className?: string; bare?: boolean; turning?: boolean;
+ * `turning`: the rip is being recorded, so the drawn record turns (a cover stays as it is). `lazy`: one of many, loaded
+ * as it comes into view. */
+export function Cover({ url, className = "size-12", bare = false, turning = false, lazy = false }: {
+  url: string | null; className?: string; bare?: boolean; turning?: boolean; lazy?: boolean;
 }) {
   const [failed, setFailed] = useState<string | null>(null);
   // Only art that appears while you look develops: not a cover that was there when the page drew it, nor one
@@ -197,7 +198,7 @@ export function Cover({ url, className = "size-12", bare = false, turning = fals
     if (!was && url) setArrived(url);
   }
   if (!url || failed === url) return <Disc className={className} bare={bare} turning={turning} />;
-  return <DitheredCover key={url} url={url} develop={arrived === url} onError={() => setFailed(url)}
+  return <DitheredCover key={url} url={url} lazy={lazy} develop={arrived === url} onError={() => setFailed(url)}
     className={cx(!bare && "border border-ink", className)} />;
 }
 
@@ -220,8 +221,8 @@ const IMAGE = REVEAL.length + 1;                 // the step that's the image it
  * are the same picture at the same size in the same place, and the one shows where the other was. Pointed at, or focused with the keyboard in the link or button around
  * it, it steps up to the image itself (REVEAL), and back down on leaving. The image stays in the page under the
  * canvas, ready for that. */
-function DitheredCover({ url, develop, onError, className }: {
-  url: string; develop: boolean; onError: () => void; className?: string;
+function DitheredCover({ url, develop, lazy, onError, className }: {
+  url: string; develop: boolean; lazy: boolean; onError: () => void; className?: string;
 }) {
   const box = useRef<HTMLSpanElement>(null);
   const img = useRef<HTMLImageElement>(null);
@@ -342,7 +343,7 @@ function DitheredCover({ url, develop, onError, className }: {
   return (
     <span ref={box} data-dither={stage} data-reveal={reveal === IMAGE ? "image" : reveal || undefined}
       className={cx("cover relative block shrink-0 overflow-hidden bg-panel", className)}>
-      <img ref={img} src={url} alt="" onLoad={loaded} onError={onError} style={placed ?? undefined}
+      <img ref={img} loading={lazy ? "lazy" : undefined} src={url} alt="" onLoad={loaded} onError={onError} style={placed ?? undefined}
         className={cx("block object-cover", placed ? "absolute max-w-none" : "size-full")} />
       {stage !== "plain" && placed && <canvas ref={canvas} aria-hidden className="cover-dither absolute" style={placed} />}
       {(stage === "placeholder" || (develop && stage === "loading")) && <Disc bare className="absolute inset-0 size-full" />}

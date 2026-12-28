@@ -72,7 +72,7 @@ function App() {
       <Shell route={route}>
         <div key={reconnects} className="px-5 pt-4 pb-8 [&>:first-child]:mt-0">
           {route.page === "rip" ? <JobPage key={route.id} id={route.id} />
-            : route.page === "rips" ? <RipsPage only={route.only} />
+            : route.page === "rips" ? <RipsPage tab={route.tab} />
             : route.page === "settings" ? <SettingsPage pane={route.pane} /> : <NewRipPage />}
         </div>
       </Shell>

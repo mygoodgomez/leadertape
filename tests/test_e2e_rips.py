@@ -1,15 +1,21 @@
-"""Rips and To review in the browser, and the rips and settings this Leadertape can't read."""
+"""The Rips page in the browser, and the rips and settings this Leadertape can't read."""
 
 import json
 import re
 
 from conftest import make_recording
-from e2e import RECORDING, found, shoot
+from e2e import AWAY, RECORDING, TAB, files_box, found, live_jobs, shoot, until
+
+
+def tiles(page):
+    """The rips in the grid, on the tab shown."""
+    return page.get_by_role("main").get_by_role("list").get_by_role("listitem")
 
 
 def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
-    """Rips before the first one; then every rip, the newest waiting on you at the top; To review, each with its
-    next step; deleting from either, which puts the rip, and a recording copied in, in the Trash."""
+    """Rips before the first one; then every rip, newest first, each once, with what to do next; To review, the same page on
+    another tab, with those waiting on you; listening to one; deleting from either tab, which puts the rip, and a
+    recording copied in, in the Trash."""
     from playwright.sync_api import expect
     trash = tmp_path / "Trash"
     trash.mkdir()
@@ -23,7 +29,7 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     main.get_by_role("button", name="New rip").click()
     expect(page).to_have_url(re.compile(r"#/$"))
 
-    # One rip ready to review, then a recording with no release info: the newer, so it's the one at the top.
+    # One rip ready to review, then a recording with no release info: the newer, so it's the first.
     reviewed, headers = found(page, server)
     other = "TEST 1-Audio 0002 [2026-12-03 124400].aif"
     dropped = make_recording(tmp_path / other, ((20, 0.3, 247), (2, 0.0005, 0)))
@@ -34,70 +40,168 @@ def test_the_rips_pages_in_the_browser(server, page, tmp_path, monkeypatch):
     assert r.ok, r.text()
     unnamed = r.json()["id"]
     page.goto(server + "#/rips")
-    turn = page.locator("section", has=page.get_by_role("heading", name="Your turn", exact=True))
-    expect(turn.get_by_role("heading", name=re.compile(r"^Dec 3(, 2026)?, 12:44 PM$"))).to_be_visible()
-    expect(turn.get_by_text("Needs release info")).to_be_visible()
-    expect(turn.get_by_text(re.compile(r"\d+ (seconds|minutes?) recorded"))).to_be_visible()
-    expect(turn.get_by_role("button", name="Listen")).to_be_hidden()         # nothing ID'd to listen to yet
-    rips = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
-    expect(rips).to_have_count(2)
-    expect(rips.nth(0)).to_contain_text("Needs release info")
-    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST EP")
-    expect(rips.nth(1).get_by_role("link")).to_contain_text("TEST Artist")
-    expect(rips.nth(1).get_by_role("link")).to_contain_text("Ready to review")
-    bar = page.locator("main + div")                                         # the action bar, under the page
-    expect(bar.get_by_text("2 rips", exact=True)).to_be_visible()
+    rips = tiles(page)
+    expect(rips).to_have_count(2)                                             # each once
+    expect(rips.nth(0)).to_have_text(re.compile(r"^Dec 3(, 2026)?, 12:44 PM22 s recorded\s*Delete\s*Add release info →$"))
+    expect(rips.nth(1).get_by_role("link")).to_have_text(re.compile(r"^TEST EPTEST Artist2 tracks // 1 to check$"))
+    expect(rips.nth(1).get_by_role("button", name="Review", exact=False)).to_have_text("Review →")
+    for chip in ("Needs release info", "Ready to review"):                    # (the button says it)
+        expect(main.get_by_text(chip)).to_have_count(0)
     shoot(page, "5.1-rips")
-    # No "Show in Finder" in the bar: a made file is shown in the Finder from its rip's Done.
+    # No "Show in Finder": a made file is shown in the Finder from its rip's Done.
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
-    # To review: both, each with its next step.
+    # To review: both, as they are in All.
     page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review")).click()
     expect(page.get_by_role("heading", name="To review")).to_be_visible()
-    review = page.locator("section", has=page.get_by_role("heading", name="To review", exact=True))
-    rows = review.get_by_role("listitem")
-    expect(rows).to_have_count(2)
-    expect(rows.nth(0).get_by_role("button", name="Add release info")).to_be_visible()
-    expect(rows.nth(1).get_by_role("button", name="Review")).to_be_visible()
-    expect(rows.nth(1)).to_contain_text("2 tracks ID'd")
-    expect(main.get_by_text("Everything else is done, or working by itself.")).to_be_visible()
-    expect(bar.get_by_text("2 of 2 rips need you")).to_be_visible()
+    expect(page.get_by_role("radio", name="To review 2")).to_be_checked()
+    expect(rips).to_have_count(2)
     shoot(page, "5.2-rips-to-review")
 
-    # Deleted from the list, once it's been asked: Cancel keeps it; Delete puts the rip and its recording in the
-    # Trash, and the other is at the top now.
-    rows.nth(0).hover()
-    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM$")).click()
+    # Deleted, once it's been asked: Cancel keeps it; Delete puts the rip and its recording in the Trash.
+    delete = rips.nth(0).get_by_role("button", name=re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM$"))
+    expect(delete).to_be_hidden()
+    rips.nth(0).hover()
+    expect(rips.nth(0).get_by_role("button", name=re.compile("^Listen"))).to_be_hidden()          # nothing ID'd to listen to
+    delete.click()
     ask = page.get_by_role("dialog", name="Delete rip")
     expect(ask.get_by_text(re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM\? The rip and its recording go to the Trash"))).to_be_visible()
     shoot(page, "5.2b-delete-asks")
     ask.get_by_role("button", name="Cancel").click()
     expect(ask).to_be_hidden()
-    expect(rows).to_have_count(2)
+    expect(rips).to_have_count(2)
     assert not any(trash.iterdir())
-    rows.nth(0).hover()
-    rows.nth(0).get_by_role("button", name=re.compile(r"^Delete Dec 3(, 2026)?, 12:44 PM$")).click()
+    rips.nth(0).hover()
+    delete.click()
     ask.get_by_role("button", name="Delete", exact=True).click()
-    expect(rows).to_have_count(1)
+    expect(rips).to_have_count(1)
+    expect(page.get_by_role("radio", name="All 1")).to_be_visible()
     assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other])
-    expect(turn.get_by_role("heading", name="TEST EP")).to_be_visible()
-    expect(turn.get_by_text("TEST Artist", exact=True)).to_be_visible()
-    turn.get_by_role("button", name="Listen").click()
-    expect(turn.get_by_role("button", name="Pause")).to_be_visible()
-    turn.get_by_role("button", name="Pause").click()
-    expect(turn.get_by_role("button", name="Listen")).to_be_visible()
-    turn.get_by_role("button", name="Review").click()
+    # Listening to the one left: its buttons stay while it plays.
+    rips.hover()
+    rips.get_by_role("button", name="Listen to TEST Artist – TEST EP").click()
+    pause = rips.get_by_role("button", name="Pause TEST Artist – TEST EP")
+    page.mouse.move(*AWAY)
+    expect(pause).to_be_visible()
+    pause.click()
+    page.mouse.move(*AWAY)
+    rips.get_by_role("button", name="Review").click()
     expect(page).to_have_url(re.compile(rf"#/rip/{reviewed}$"))
+    # Back goes to the tab it was opened from.
+    page.go_back()
+    expect(page.get_by_role("radio", name="To review 1")).to_be_checked()
 
-    # Deleted from the grid: no rips again.
-    page.goto(server + "#/rips")
-    tile = page.locator("section", has=page.get_by_role("heading", name="Rips", exact=True)).get_by_role("listitem")
-    tile.hover()
-    tile.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
+    # Deleted from All: no rips again.
+    page.get_by_role("radio", name="All 1").click()
+    expect(page).to_have_url(re.compile(r"#/rips$"))
+    rips.hover()
+    rips.get_by_role("button", name="Delete TEST Artist – TEST EP").click()
     page.get_by_role("dialog", name="Delete rip").get_by_role("button", name="Delete", exact=True).click()
     expect(main.get_by_role("heading", name="No rips yet")).to_be_visible()
     assert sorted(p.name for p in trash.iterdir()) == sorted([unnamed, other, reviewed])
     assert (tmp_path / "inbox" / RECORDING).exists()                          # put in the folder by hand: it stays
+
+
+def put_rips(server, tmp_path, *rips) -> list[str]:
+    """Rips as saved, oldest first, each with what's given of it (`status`, "artist", "album"…). Returns their ids."""
+    from leadertape.rip import migrate
+    from test_migrate import fixture, put_rip
+    recording = next((tmp_path / "inbox").iterdir())
+    blank = {**fixture(f"job-v{migrate.JOB_VERSION}.json"), "error": None, "step": None, "track": None}
+    for n, rip in enumerate(rips):
+        title = {"title": f"{rip['artist']} – {rip['album']}"} if rip.get("album") else {"title": None, "artist": None, "album": None}
+        put_rip(tmp_path / "home", f"TEST-{n}", {**blank, "id": f"TEST-{n}", "created": f"2026-12-0{n + 1}T10:00:00.000",
+                                                 "recording": str(recording), "tracks": 4, "to_check": 0, **title, **rip})
+    return [f"TEST-{n}" for n in range(len(rips))]
+
+
+def test_finding_a_rip_in_the_browser(server, page, tmp_path):
+    """Each tab's count is how many it shows, and To review's is the sidebar's. The box finds a rip by its artist or its
+    album, whatever its accents; what's in it stays from tab to tab, and goes with the page. One that failed or was
+    stopped says so on its cover, and what to do; one that's made has no label at all."""
+    from playwright.sync_api import expect
+    put_rips(server, tmp_path, {"status": "done", "artist": "Björk", "album": "Début"},
+             {"status": "done", "artist": "Halden Ross", "album": "Night Shift EP"},
+             {"status": "failed", "stage": "render", "artist": "Pale Circuit", "album": "Chalk Lines"},
+             {"status": "cancelled", "stage": "render", "track": 3, "artist": "Mara Veil", "album": "Low Tide"},
+             {"status": "review", "to_check": 2, "artist": "Tarn", "album": "Dub Plates 1–3"},
+             {"status": "recorded", "tracklist": None})
+    page.goto(server + "#/rips")
+    rips, main = tiles(page), page.get_by_role("main")
+    for tab, n in (("All", 6), ("To review", 2), ("Made", 2)):
+        page.get_by_role("radio", name=f"{tab} {n}", exact=True).click()
+        expect(page.get_by_role("radio", name=f"{tab} {n}", exact=True)).to_be_checked()
+        expect(rips).to_have_count(n)
+    expect(page).to_have_url(re.compile(r"#/rips/made$"))
+    expect(page.get_by_role("navigation", name="Sidebar").get_by_role("link", name=re.compile(r"^To review"))).to_have_text(
+        re.compile(r"To review\s*2$"))
+    page.get_by_role("radio", name="All 6").click()
+    rip = lambda album: rips.filter(has_text=album)                                                # noqa: E731
+    expect(rip("Chalk Lines").get_by_text("Failed", exact=True)).to_be_visible()
+    expect(rip("Chalk Lines").get_by_role("button", name="Try again")).to_be_visible()
+    expect(rip("Low Tide").get_by_text("Stopped", exact=True)).to_be_visible()
+    expect(rip("Low Tide").get_by_role("button", name="Make the rest")).to_be_visible()
+    expect(rip("Dub Plates").get_by_text("2 to check")).to_be_visible()
+    expect(main.get_by_text("Done", exact=True)).to_have_count(0)
+    expect(rip("Night Shift EP").get_by_role("button")).to_have_count(0)                         # (Delete's hidden)
+    shoot(page, "5.4-rips-of-every-kind")
+
+    box = page.get_by_label("Find a rip")
+    box.fill("bjork")
+    expect(rips).to_have_count(1)
+    expect(rips).to_contain_text("Début")
+    box.fill("night shift")
+    expect(rips).to_have_count(1)
+    expect(rips).to_contain_text("Halden Ross")
+    page.get_by_role("radio", name="To review 2").click()                                        # the counts are the tabs' own
+    expect(main.get_by_text("Nothing here called “night shift”.")).to_be_visible()
+    page.get_by_role("radio", name="Made 2").click()
+    expect(rips).to_have_count(1)
+    box.press("Escape")
+    expect(rips).to_have_count(2)
+    box.fill("zzz")
+    page.get_by_role("navigation", name="Sidebar").get_by_role("link", name="New rip").click()
+    page.go_back()
+    expect(page.get_by_label("Find a rip")).to_have_value("")
+    expect(rips).to_have_count(2)
+
+
+def test_listen_and_delete_by_the_keyboard_in_the_browser(server, page, tmp_path):
+    """Tab goes from a rip to its Listen, Delete and next step, each seen while it's there."""
+    from playwright.sync_api import expect
+    put_rips(server, tmp_path, {"status": "review", "artist": "Tarn", "album": "Dub Plates 1–3"})
+    page.goto(server + "#/rips")
+    rip = tiles(page)
+    rip.get_by_role("link").focus()
+    for name in (r"^Listen to Tarn", r"^Delete Tarn", r"^Review"):
+        page.keyboard.press(TAB)
+        button = rip.get_by_role("button", name=re.compile(name))
+        expect(button).to_be_focused()
+        expect(button).to_be_visible()
+    page.get_by_label("Find a rip").focus()
+    expect(rip.get_by_role("button", name=re.compile("^Delete"))).to_be_hidden()
+
+
+def test_going_on_with_a_rip_from_rips_in_the_browser(server, page, tmp_path, monkeypatch):
+    """A rip that failed is tried again from its tile: it opens, and goes on. With files in the way, its own page asks."""
+    from playwright.sync_api import expect
+    from leadertape.rip import encoding
+    encode = encoding.encode_track
+    monkeypatch.setattr(encoding, "encode_track", lambda *a, **k: 1 / 0)
+    job, headers = found(page, server)
+    out = live_jobs(server).would_write(live_jobs(server).plan_to_make(job))[0][1][0]             # (one it won't have got to)
+    assert page.request.post(f"{server}api/jobs/{job}/render", headers=headers).ok
+    until(page, server, job, "failed", timeout=60)
+    monkeypatch.setattr(encoding, "encode_track", encode)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("TEST another file of that name")
+    page.goto(server + "#/rips")
+    tiles(page).get_by_role("button", name="Try again").click()
+    expect(page).to_have_url(re.compile(rf"#/rip/{job}$"))
+    ask = page.get_by_role("dialog", name="Replace file")
+    expect(ask).to_be_visible()
+    ask.get_by_role("button", name="Replace").click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=60_000)
 
 
 def test_what_a_newer_leadertape_saved_in_the_browser(server, tmp_path, page):

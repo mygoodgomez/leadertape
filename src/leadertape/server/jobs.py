@@ -325,7 +325,7 @@ class JobManager:
         self.todo: "queue.Queue[str | None]" = queue.Queue()
         self.running: str | None = None
         self.hold: Callable[[], bool] = lambda: False     # true: nothing starts (a take is recording)
-        self.plans_read: dict[Path, tuple[tuple[int, int, int], bool]] = {}   # (see `_tracks_unreadable`)
+        self.plans_read: dict[Path, tuple[tuple[int, int, int], tuple[bool, str]]] = {}  # (see `_look_at`)
         for job in self.list():                       # the server stopped while these were running
             if job.status in ACTIVE:
                 job.status, job.error = "interrupted", "Leadertape stopped while this was running."
@@ -445,24 +445,33 @@ class JobManager:
         return Scan([j for j, _ in found], newer, older, unreadable, tracks)
 
     def _tracks_unreadable(self, path: Path) -> bool:
-        """Whether there's a plan at `path` that can't be read. (Asked of every rip each time the page asks how things
-        are, so a plan is read again only once it's changed.)"""
+        """Whether there's a plan at `path` that can't be read."""
+        return self._look_at(path)[0]
+
+    def labels(self, job_id: str) -> str:
+        """The labels its releases are on, as its plan has them, for finding it by; "" while none's known."""
+        return self._look_at(self.folder(job_id) / "plan.json")[1]
+
+    def _look_at(self, path: Path) -> tuple[bool, str]:
+        """Whether there's a plan at `path` that can't be read, and its releases' labels. (Asked of every rip each time
+        the page asks how things are, so a plan is read again only once it's changed.)"""
         try:
             st = path.stat()
         except OSError:
-            return False
+            return False, ""
         key = (st.st_ino, st.st_size, st.st_mtime_ns)
         if (seen := self.plans_read.get(path)) and seen[0] == key:
             return seen[1]
+        found = False, ""
         try:
-            self.load_plan(path)
-            bad = False
+            if plan := self.load_plan(path):
+                found = False, ", ".join(dict.fromkeys(r.label for r in plan.releases.values() if r.label))
         except Unreadable:
-            bad = True
+            found = True, ""
         except migrate.OtherVersion:         # (said on the rip's page)
-            bad = False
-        self.plans_read[path] = (key, bad)
-        return bad
+            pass
+        self.plans_read[path] = (key, found)
+        return found
 
     @staticmethod
     def load_plan(path: Path) -> Plan | None:

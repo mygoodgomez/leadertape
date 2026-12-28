@@ -217,6 +217,7 @@ export interface Job {
   title: string | null;
   artist: string | null;
   album: string | null;
+  labels: string;
   art_url: string | null;
   tracks: number;
   to_check: number;
