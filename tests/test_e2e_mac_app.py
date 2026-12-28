@@ -158,13 +158,14 @@ def test_the_pretend_app_in_the_browser(fake_host_server, page):
     assert [c["name"] for c in calls("chooseFolder", "chooseFile")] == ["chooseFolder", "chooseFile"]
 
 
-# Whether the title's font was there as the page told the pretend app it's ready.
+# Whether the title's font was there as the page told the pretend app it's ready: asked of the font itself, the one of
+# plain letters, as WebKit's document.fonts.check() can say yes of one that failed to load.
 WATCH_READY = """(() => {
   let calls;
   Object.defineProperty(window, "leadertapeHostCalls", { get: () => calls, set: (list) => {
     calls = list;
     list.push = (call) => {
-      if (call.name === "ready") window.fontAtReady = document.fonts.check('700 1rem "JetBrains Mono Variable"', "Leadertape");
+      if (call.name === "ready") window.fontAtReady = [...document.fonts].some((f) => /^U\\+0+-0*FF\\b/i.test(f.unicodeRange) && f.status === "loaded");
       return Array.prototype.push.call(list, call);
     };
   } });
@@ -200,6 +201,22 @@ def test_the_page_is_ready_once_its_title_is_in_its_font_in_the_browser(fake_hos
     host_told(page, "ready")
     assert len(host_calls(page, "ready")) == 1
     assert page.evaluate("window.fontAtReady") is (font == "slow")
+
+
+def test_the_page_waits_for_its_stylesheet_before_its_title_s_font_in_the_browser(fake_host_server, page):
+    """It names the font, so before it's there no font seems to be missing. (The page's clock stands still, as above.)"""
+    page.add_init_script(WATCH_READY)
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
+    held = []
+    page.route("**/assets/index-*.css", held.append)
+    page.goto(fake_host_server, wait_until="commit")
+    page.wait_for_selector("[data-window-title]", state="attached")
+    page.wait_for_timeout(300)
+    assert held and host_calls(page, "ready") == []
+    held[0].continue_()
+    host_told(page, "ready")
+    assert page.evaluate("window.fontAtReady")
 
 
 def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
