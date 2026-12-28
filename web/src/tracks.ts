@@ -45,8 +45,9 @@ export function countsText(plan: Pick<Plan, "tracks" | "releases">): string {
     out > 0 && `${out} left out`].filter(Boolean).join(" · ");
 }
 
-/** What the main button makes: "4 MP3s", "1 MP3", and with several formats each of their files, "8 files". */
-export function filesText(tracks: Pick<PlanTrack, "make">[], formats: number, word: string): string {
-  const n = tracks.filter((t) => t.make).length * formats;
+/** What the main button makes: "4 MP3s", "1 MP3", and with several formats each of their files, "8 files". The whole rip as
+ * one file is one more in each (`more`: how many that comes to). */
+export function filesText(tracks: Pick<PlanTrack, "make">[], formats: number, word: string, more = 0): string {
+  const n = tracks.filter((t) => t.make).length * formats + more;
   return `${n} ${n === 1 ? word.replace(/s$/, "") : word}`;        // "MP3s": "MP3"; "ALAC files": "ALAC file"
 }

@@ -13,7 +13,7 @@ from ...rip.plan import Plan
 from .. import schemas
 from ..jobs import FilesThere, cover_url
 from ..shared import Shared
-from ..views import PLAY_ORDER, made_files
+from ..views import PLAY_ORDER, files_of, made_files
 from ..written import would_write
 
 MEDIA_TYPES = {f.ext: f.mime for f in output.FORMATS.values()}
@@ -77,7 +77,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         i, p = made_files(plan).get(name, (None, None))
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
-        track = [f for f in plan.items[i].files.values() if f.exists()]
+        track = files_of(plan, i)
         from ...rip.sound_code import recording_cache, waveform
         peaks = waveform.made_peaks(p, track, plan.cache / f"made-peaks-{job_id}-{i:03d}.npz")
         data, noise = waveform.waveform_for_page(peaks, [])
@@ -104,7 +104,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         i, p = made_files(plan).get(name, (None, None))
         if p is None or not p.exists():
             raise HTTPException(404, "No such file.")
-        return levels_of(job_id, plan, i, p, [f for f in plan.items[i].files.values() if f.exists()])
+        return levels_of(job_id, plan, i, p, files_of(plan, i))
 
     @app.get("/api/jobs/{job_id}/made/{index}")
     def made_now(job_id: str, index: int):

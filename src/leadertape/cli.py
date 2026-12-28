@@ -56,6 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "as in '{album_artist}/{album} [{catno}]'")
     out.add_argument("--archive", action="store_true",
                      help="also write a cue sheet, and the exact splits, beside the recording")
+    out.add_argument("--one-file", action="store_true",
+                     help="also make the whole rip as one file, named after the album, with a cue sheet of its tracks")
     cl = ap.add_argument_group("cleanup (off unless asked for)")
     cl.add_argument("--clean", nargs="?", const="standard", metavar="PRESET",
                     help="light (derumble + gentle declick), standard (the default: derumble + declick) or "
@@ -323,7 +325,7 @@ def cleanup_options(args) -> tuple[CleanSpec | None, LoudSpec | None]:
 def output_options(args, loud: LoudSpec | None) -> output.OutputSpec:
     formats = [f.strip().lower() for f in args.format.split(",") if f.strip()]
     spec = output.OutputSpec(formats=formats, mp3=args.mp3, bits=args.bits, rate=args.rate, level=args.level,
-                             name=args.name, folder=args.folder_name, archive=args.archive)
+                             name=args.name, folder=args.folder_name, archive=args.archive, one_file=args.one_file)
     if args.cdj:
         if args.format != "mp3" or args.bits != 24 or args.rate != "source":
             raise LeadertapeError("--cdj sets the format, bits and rate: leave out --format, --bits and --rate.")

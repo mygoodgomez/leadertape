@@ -218,10 +218,7 @@ def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float
         filters.append(_cut(*samples))
     if gain_db:
         filters.append(f"volume={gain_db:.4f}dB:precision=float")
-    if fade_in > 0.01:
-        filters.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
-    if fade_out > 0.01 and duration:
-        filters.append(f"afade=t=out:st={max(0.0, duration - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
+    filters += _fades(fade_in, fade_out, duration)
     rate = f"osr={sample_rate}:{resampler()}"
     if fmt.lossless:
         sample_fmt = "s16" if bits == 16 else "s32"
@@ -269,6 +266,26 @@ def join(pieces: list[tuple[Path, int, int]], dest: Path, info: dict) -> None:
     chains.append("".join([f"[p{n}]" for n in range(len(whole))]) + f"concat=n={len(whole)}:v=0:a=1[out]")
     run_ffmpeg(["-v", "error", "-y", *args, "-filter_complex", ";".join(chains), "-map", "[out]", *FLOAT_WAV, str(dest)],
                length=sum(b - a for _, a, b in whole) / rate)
+
+
+def end_to_end(sounds: list[tuple[Path, float, float, float]], dest: Path, info: dict) -> None:
+    """Whole files one after another, as a 32-bit float WAV: each its path, its length (s), and how long it fades in and out."""
+    chains = []
+    for n, (_, length, fade_in, fade_out) in enumerate(sounds):
+        chains.append(f"[{n}:a:0]" + ",".join(["aformat=sample_fmts=flt", *_fades(fade_in, fade_out, length)]) + f"[s{n}]")
+    chains.append("".join([f"[s{n}]" for n in range(len(sounds))]) + f"concat=n={len(sounds)}:v=0:a=1[out]")
+    run_ffmpeg(["-v", "error", "-y", *(a for path, *_ in sounds for a in ("-i", str(path))), "-filter_complex",
+                ";".join(chains), "-map", "[out]", *FLOAT_WAV, str(dest)], length=sum(s[1] for s in sounds))
+
+
+def _fades(fade_in: float, fade_out: float, length: float | None) -> list[str]:
+    """The filters that fade a sound `length` s long in and out, along a cubic curve."""
+    fades = []
+    if fade_in > 0.01:
+        fades.append(f"afade=t=in:st=0:d={fade_in:.3f}:curve=cub")
+    if fade_out > 0.01 and length:
+        fades.append(f"afade=t=out:st={max(0.0, length - fade_out):.3f}:d={fade_out:.3f}:curve=cub")
+    return fades
 
 
 def resample(src: Path, dest: Path, sample_rate: int) -> None:

@@ -153,6 +153,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
     - `tagging.py`: the tags, written by one function per kind of file (ID3 in MP3, AIFF and WAV; Vorbis comments in FLAC; MP4 atoms in ALAC).
     - `art.py`: covers: which image a release is tagged with, a catalog's made square, and any other image made into a JPEG or PNG.
     - `archive.py`: `--archive`: the cue sheet and splits beside the recording.
+    - `one_file.py`: `--one-file`: the whole rip as one file, as well as its tracks: what's in it, where each track starts, and its cue sheet.
     - `reporting.py`: the report, gathered once as data (`gather`) and written out as Markdown (`render_report`) for the file and the CLI, or sent as it is to the page, so the two can't say different things.
     - `sound_code.py`: the way in to the modules that work on the sound (`sound/`, `capture/rig.py` and the rip's own) for what's loaded without them (a plan, the server, the command line), which import them from it inside the functions that work on the sound. So a rip is read, shown and converted without loading them, and the server starts without them: `serve` loads them in the background once it has answered.
   - `sound/`: the sound itself. It imports nothing from the other packages, and `tests/test_packages.py` holds it to that.

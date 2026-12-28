@@ -12,9 +12,19 @@ export function losslessRate(rate: OutputSettings["rate"], recorded: number): nu
   return Number(rate);
 }
 
-/** What a rip makes, in the line at the foot of its inspector: with "+ cue sheet" at its end when there's one too. */
+/** What a rip makes, in the line at the foot of its inspector: with "+ cue sheet" and "+ one file" at its end when they're
+ * made too. */
 export function outputText(out: OutputSettings, recorded: number): string {
-  return makesText(out, recorded) + (out.archive ? " + cue sheet" : "");
+  return makesText(out, recorded) + (out.archive ? " + cue sheet" : "") + (out.one_file ? " + one file" : "");
+}
+
+/** That the tracks left out are in the whole rip as one file all the same: “Second” stays in it, … ("" for none). */
+export function stayIn(titles: string[]): string {
+  if (!titles.length) return "";
+  const names = titles.map((t) => `“${t}”`);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return names.length > 1 ? `${list} are left out, but stay in it: they're between tracks that aren't.`
+    : `${list} is left out, but stays in it: it's between two that aren't.`;
 }
 
 /** Whether a rip's output is what new rips get. The volume is the cleanup's, so it doesn't count. */

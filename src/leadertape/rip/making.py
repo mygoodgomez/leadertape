@@ -19,7 +19,7 @@ from ..inputs import format_time
 from ..sound import audio, speed, wow
 from ..sound.cleanup import clean
 from ..sound.sound_types import SIDES, Stage
-from . import archive, arranging, art, encoding, output, tagging
+from . import archive, arranging, art, encoding, one_file, output, tagging
 from .finished import Finished, Kept
 from .plan import ALL_LEFT_OUT, MADE, NO_WOW_TO_FIX, Check, Item, Plan, Report
 from .reporting import render_report
@@ -39,6 +39,14 @@ class Corrected(NamedTuple):
     made: list[tuple[float, np.ndarray]]         # where each starts (s, recording), and its audio
 
 
+class SideMade(NamedTuple):
+    """One side of the whole rip as one file, corrected."""
+    file: Path
+    length: float           # (s)
+    fade_in: float
+    fade_out: float
+
+
 @dataclass
 class Ready:
     """A track that's ready to be made."""
@@ -49,6 +57,9 @@ class Ready:
     fixed: Path | None = None                    # its audio fixed and not cleaned, if there was anything to fix
     counts: dict | None = None                   # what the cleaner counted in it (in all of those that run on, with the first)
     checks: list[Check] = field(default_factory=list)        # what was raised as it was cleaned
+
+
+ONE_FILE = 0.5           # how much of the work the whole rip as one file is, beside its tracks (progress.ts has it too)
 
 
 class Make:
@@ -66,9 +77,13 @@ class Make:
             for name in MADE:
                 f = Item.__dataclass_fields__[name]
                 setattr(it, name, f.default_factory() if callable(f.default_factory) else f.default)
-        self.already = {pos: kept.tracks[it.id] for pos, it in enumerate(plan.items, 1)
-                        if it.make and it.id in kept.tracks} if kept else {}
+        whole = one_file.files(plan)
+        plan.one_file = one_file.item(plan, whole) if whole else None
+        self.already = {pos: kept.tracks[it.id] for pos, it in enumerate([*plan.items, plan.one_file], 1)
+                        if it and it.make and it.id in kept.tracks} if kept else {}
         lengths = [it.segment.cut_end - it.segment.cut_start if it.make else 0.0 for it in plan.items]
+        if whole:
+            lengths.append(ONE_FILE * sum(lengths))
         self.progress = MakeProgress(lengths, set(self.already))
         self.covers: dict[str, Path | None] = {}         # each release's
         self.cleaner: clean.Cleaner | None = None
@@ -88,7 +103,7 @@ class Make:
         if self.opts.fix_wow and not plan.wow_sides():
             log(NO_WOW_TO_FIX)
         for pos, one in self.already.items():        # (said first, so that they show as made from the start)
-            it = plan.items[pos - 1]
+            it = plan.items[pos - 1] if pos <= len(plan.items) else plan.one_file
             one.to(it)
             events.emit("made", f"  {it.file.stem}  (made before, and kept)", track=pos, lufs=it.out_lufs,
                         clicks=one.clicks, check=False)
@@ -104,6 +119,13 @@ class Make:
             if left:
                 events.checkpoint()
                 self._make(left[0]) if len(those) == 1 else self._make_together(those, left)
+        if plan.one_file:
+            pos = len(plan.items) + 1            # (it's after the tracks, wherever they're told apart by their places)
+            if pos in self.already:
+                self._go_on_from(pos, self.already[pos])
+            else:
+                events.checkpoint()
+                self._make_one_file(pos, plan.one_file)
         self._finish()
         return out_dir
 
@@ -184,10 +206,91 @@ class Make:
             if cut:
                 cut.close()
 
+    # --- the whole rip as one file -------------------------------------------------------------------
+
+    def _make_one_file(self, pos: int, it: Item) -> None:
+        """Make the whole rip as one file (one_file.py), once its tracks are made: from the same cleaned audio, and through all
+        that `encode_track` does to a track, once. Each side is corrected as its tracks are, and fades where it's cut from what
+        was before and after it."""
+        plan, raised = self.plan, len(self.report.checks)
+        scratch = plan.cache / "render-whole.wav"
+        log(f"Making “{it.title}”…", step="encode", track=pos)
+        sides, made = one_file.sides(plan), []
+        it.cleaned = any(self._cleaned(i) for side in sides for i in side)
+        whole = scratch.with_name("render-whole-sides.wav")
+        try:
+            with self.progress.part("encode", pos):
+                with events.portion(0.0, 0.5):
+                    parts = events.Parts(len(sides) + (len(sides) > 1))
+                    for n, side in enumerate(sides, 1):
+                        with parts.next():
+                            made.append(self._side(side, scratch.with_name(f"render-whole-side-{n}.wav")))
+                    if len(sides) > 1:
+                        with parts.next():
+                            audio.end_to_end(made, whole, plan.info)
+                source = whole if len(sides) > 1 else made[0].file
+                with events.portion(0.5, 1.0):
+                    encoding.encode_track(it, source, 0.0, sum(s.length for s in made), plan.info, self.opts, scratch,
+                                          self.report, self._whole_tags(), encoding.Corrected(fixed=bool(self.fixer)),
+                                          fading=(made[0].fade_in, made[-1].fade_out))
+                one_file.write_cues(plan, it.files)
+        finally:
+            for f in plan.cache.glob("render-whole-side*.wav"):
+                f.unlink(missing_ok=True)
+        if self.kept and not self.cleanup_failed:
+            self.kept.add(it, pos, Finished.of(it, self.report.checks[raised:], None, None))
+        events.emit("made", f"  {next(iter(it.files.values())).stem}  ({format_time(one_file.starts(plan)[1])[:-4]}, "
+                    f"gain {it.gain:+.2f} dB)", track=pos, lufs=it.out_lufs, check=False)
+
     def _tags(self, it: Item) -> tagging.Tags:
         rel, (number, total) = self.plan.releases[it.release_id], self.plan.number_of(it)
         return tagging.Tags(title=it.out_title, artist=self.plan.artist_of(it), album_artist=rel.artist, album=rel.album,
                             number=number, total=total, year=rel.year, genre=rel.genre, art=self.covers[it.release_id])
+
+    def _side(self, side: range, dest: Path) -> SideMade:
+        """A side of the whole rip, put together at `dest` from the audio its tracks are made from and what's between them, and
+        corrected as they are."""
+        plan, sr = self.plan, self.plan.info["sample_rate"]
+        begins, ends = one_file.span(plan, side)
+        bits = one_file.bits(plan, side, self._cleaned)
+        warp, parts = plan.time_map(side.start), events.Parts(len(bits) + 1)
+        joined = dest.with_name(f"{dest.stem}-joined.wav") if warp else dest
+        pieces = []
+        for bit in bits:
+            with parts.next():
+                source, at = self._bit(bit)
+                pieces.append((source, round(bit.start * sr) - round(at * sr), round(bit.end * sr) - round(at * sr)))
+        with parts.next():
+            audio.join(pieces, joined, plan.info)
+            if warp:
+                wow.render(joined, begins, begins, ends, warp, dest, plan.info)
+                joined.unlink(missing_ok=True)
+        length = warp.length(begins, ends, sr) if warp else round(ends * sr) - round(begins * sr)
+        return SideMade(dest, length / sr, *self._fading(side.start + 1, side[-1] + 1))
+
+    def _cleaned(self, i: int) -> bool:
+        """Whether a track was cleaned, or, for one that gets no file, is to be for the whole rip as one."""
+        it = self.plan.items[i]
+        if it.make:
+            return it.cleaned
+        return bool(self.cleaner) and not self.cleanup_failed and (not self.opts.clean.tracks or i + 1 in self.opts.clean.tracks)
+
+    def _bit(self, bit: one_file.Bit) -> tuple[Path, float]:
+        """The audio of a stretch of the whole rip, and where it starts in the recording (s): what a track was made from, still
+        there from making it, or that of what's between two."""
+        if bit.cleaned:
+            try:
+                return self.cleaner.span_again(*bit.of)
+            except LeadertapeError as e:
+                self.report.warn(f"The cleanup failed ({e}) on some of “{one_file.title(self.plan)}”, so that's uncleaned.",
+                                 "cleanup", about="one file")
+        return self.fixer.span(*bit.of) if self.fixer else (self.plan.recording, 0.0)
+
+    def _whole_tags(self) -> tagging.Tags:
+        first, album = self.plan.making[0], one_file.album(self.plan)
+        rel = self.plan.releases[first.release_id]
+        return tagging.Tags(title=album, artist=rel.artist, album_artist=rel.artist, album=album, year=rel.year,
+                            genre=rel.genre, art=self.covers[first.release_id])
 
     def _how(self, pos: int, ready: Ready) -> encoding.Corrected:
         return encoding.Corrected(self.plan.time_map(pos - 1), bool(ready.fixed),

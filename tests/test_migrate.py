@@ -256,6 +256,7 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
         del page["settings"]["levels"]
         assert page["settings"].pop("fixes") == []
         assert page.pop("kept") == []                  # (no make of it was stopped)
+        assert page.pop("one_file") is None and page["settings"]["output"].pop("one_file") is False
         assert not page["arrangement"]["cuts"] and not page.pop("arrangement")["joined"]
         for k in ("wow", "speed"):
             for new in ("said", "fine"):
@@ -337,7 +338,8 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
     assert new["decided"] == {**was["decided"], "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {},
-                              "options": {**was["decided"]["options"], "fixes": []}}
+                              "options": {**was["decided"]["options"], "fixes": [],
+                                          "output": {**was["decided"]["options"]["output"], "one_file": False}}}
     assert new["derived"].pop("order") == [[first], [second]]                  # (none split, and none joined)
     assert [c.pop("text") for c in new["derived"]["checks"]] == [
         "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
@@ -456,7 +458,8 @@ def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
     file, no splits set while it recorded, and its tracks weren't ID'd again; all else is as it was."""
     d = fixture("job-v8.json")
     new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
-    assert new == {**d, "version": 9, "again": None, "recordings": [{**d["recordings"][0], "samples": None, "note": None,
+    assert new == {**d, "version": 9, "again": None, "settings": {
+        **d["settings"], "output": {**d["settings"]["output"], "one_file": False}}, "recordings": [{**d["recordings"][0], "samples": None, "note": None,
                                                                    "drops": None, "splits": []}]}
     job = Job.from_dict(d)
     assert (job.recordings[0].samples, job.recording_note) == (None, None)

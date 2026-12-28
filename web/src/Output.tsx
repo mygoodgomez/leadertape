@@ -1,14 +1,14 @@
-// What a rip makes: the formats, their bit depth and sample rate, the cue sheet, and what the files and folders
+// What a rip makes: the formats, their bit depth and sample rate, the cue sheet, the whole rip as one file too, and what the files and folders
 // are called (NameFields.tsx): for new rips in Settings (its Files & Output pane), and for each rip in its review's inspector.
 // The level is set with the cleanup, in Settings and in each rip's Cleanup.
 
 import { useEffect, useState } from "react";
-import { api, problem, type Format, type OutputSettings, type Plan } from "./api";
+import { api, problem, type Format, type OutputSettings, type Plan, type PlanOneFile } from "./api";
 import { pathText } from "./format";
-import { FORMAT_NAMES, outputText, sameOutput } from "./makes";
+import { FORMAT_NAMES, outputText, sameOutput, stayIn } from "./makes";
 import { Names } from "./NameFields";
 import { Select } from "./Select";
-import { BRACKETED, Brackets, cx, help, Icon, Row, Segmented, Switch, Tip } from "./ui";
+import { BRACKETED, Brackets, cx, help, Icon, Row, Segmented, Switch, Tip, Warn } from "./ui";
 
 // As output.FORMATS has them, with what the page says about each.
 const FORMATS: { value: Format; label: string; lossless: boolean; hint: string }[] = [
@@ -56,7 +56,7 @@ export function OutputFoot({ plan, onChange, onError }: {
     <div id="output" className="border-t border-ink bg-panel">
       {open && (
         <div id="output-fields" className="max-h-[calc(100vh-180px)] overflow-y-auto border-b border-line px-4 pt-3 pb-3">
-          <OutputLines value={out} onChange={onChange} />
+          <OutputLines value={out} onChange={onChange} whole={plan.one_file} />
           <div className="mt-3 text-sm">
             <button type="button" className={cx(BRACKETED, "-ml-1.5 px-1.5")} aria-expanded={names} onClick={() => setNames(!names)}>
               <Brackets>{names ? "Done" : "Names and folder"}</Brackets>
@@ -86,7 +86,8 @@ export function OutputFoot({ plan, onChange, onError }: {
       <button type="button" aria-expanded={open} aria-controls={open ? "output-fields" : undefined} onClick={() => setOpen(!open)}
         className="flex min-h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-hover">
         <span className="caps mr-auto text-mute">Output</span>
-        <span className="min-w-0 truncate text-sm font-medium" {...help(out.archive || out.formats.length > 1 ? text : undefined)}>{text}</span>
+        {/* (On two lines when there's a cue sheet or one file too, which still fits the bar.) */}
+        <span className="line-clamp-2 min-w-0 text-right text-sm font-medium text-balance" {...help(out.archive || out.one_file || out.formats.length > 1 ? text : undefined)}>{text}</span>
         {changed && <span role="img" aria-label="Changed for this rip" {...help("Changed for this rip", true)} aria-description={undefined}
           className="size-[7px] shrink-0 bg-accent" />}
         <Icon name="chevron" className={cx("size-4 shrink-0", !open && "rotate-180")} />
@@ -116,13 +117,18 @@ const RATES: { value: OutputSettings["rate"]; label: string }[] = [
   { value: "max48", label: "Up to 48 kHz" },
 ];
 const ARCHIVE_TIP = "Also writes a cue sheet of the tracks next to the recording, for players and editors that open one, and a file with exactly where each track starts and ends. The recording itself isn't copied or changed.";
+const ONE_FILE_TIP = "Also makes the whole rip as one file, cleaned and levelled like the tracks, with each track's start marked in a cue sheet beside it. For a mix, or a side that plays through.";
+const ONE_FILE_WHERE = "In the same folder, named after the album, with a cue sheet of the tracks.";
 // A line of the inspector: its name, and a pop-up list as wide as the cleanup's.
 const LINE = "grid grid-cols-[minmax(0,1fr)_128px] items-center gap-x-3";
 
 const lossless = (value: OutputSettings) => FORMATS.some((f) => f.lossless && value.formats.includes(f.value));
 
-/** The format and what goes with it, a name and a pop-up list a line each: for a rip, in its review's inspector. */
-function OutputLines({ value, onChange }: { value: OutputSettings; onChange: (next: OutputSettings) => void }) {
+/** The format and what goes with it, a name and a pop-up list a line each: for a rip, in its review's inspector. `whole`: the
+ * whole rip as one file, when it's made too, for what there is to say of it. */
+function OutputLines({ value, onChange, whole }: {
+  value: OutputSettings; onChange: (next: OutputSettings) => void; whole: PlanOneFile | null;
+}) {
   const set = (change: Partial<OutputSettings>) => onChange({ ...value, ...change });
   return (
     <div className="space-y-1 text-sm">
@@ -153,6 +159,12 @@ function OutputLines({ value, onChange }: { value: OutputSettings; onChange: (ne
         <Tip tip={ARCHIVE_TIP}>Cue sheet</Tip>
         <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
       </label>
+      <label className="flex min-h-control items-center justify-between gap-3">
+        <Tip tip={ONE_FILE_TIP}>Also as one file</Tip>
+        <Switch label="Also make the whole rip as one file" checked={value.one_file} onChange={(v) => set({ one_file: v })} />
+      </label>
+      {value.one_file && <p className="pb-1 text-xs text-mute">{[ONE_FILE_WHERE, stayIn(whole?.left_in ?? [])].filter(Boolean).join(" ")}</p>}
+      {whole?.why_not && <Warn small className="pb-1">{whole.why_not}</Warn>}
     </div>
   );
 }
@@ -186,6 +198,13 @@ export function OutputFields({ value, onChange, labels = "gap-y-4 sm:grid-cols-[
           <Switch label="Cue sheet beside the recording" checked={value.archive} onChange={(v) => set({ archive: v })} />
           Write one beside the recording
         </label>
+      </Row>
+      <Row label="One file" tip={ONE_FILE_TIP}>
+        <label className="flex min-h-control items-center gap-2 text-sm">
+          <Switch label="Also make the whole rip as one file" checked={value.one_file} onChange={(v) => set({ one_file: v })} />
+          Also make the whole rip as one file
+        </label>
+        {value.one_file && <p className="mt-1 max-w-xl text-xs text-mute">{ONE_FILE_WHERE}</p>}
       </Row>
     </div>
   );

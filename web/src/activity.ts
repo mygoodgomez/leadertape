@@ -3,7 +3,7 @@
 // page can be seen: one request for the whole page.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { api, type Activity, type Job } from "./api";
+import { api, type Activity } from "./api";
 
 const EVERY_MS = 2000;
 
@@ -102,13 +102,4 @@ export function useTakeSeconds(activity: Activity | null): number | null {
   }, [recording]);
   if (!activity?.take) return null;
   return activity.take.seconds + (recording ? (performance.now() - at) / 1000 : 0);
-}
-
-/** What a running rip is doing, in a few words: "ID'ing tracks", "Cleaning // 3 of 12", "Making files // 3 of 12"
- * (the track it's on, and how many there are). */
-export function doing(job: Job): string {
-  if (job.status === "analysing") return "ID'ing tracks";
-  if (job.status !== "rendering") return "";
-  const of = job.track && job.tracks ? ` // ${job.track} of ${job.tracks}` : "";
-  return job.step === "clean" ? `Cleaning${of}` : `Making files${of}`;
 }
