@@ -34,7 +34,7 @@ import threading
 import time
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .. import LeadertapeError, events, folders, inputs, paths
@@ -457,12 +457,13 @@ class JobManager:
         return self.update(job_id, step=SAVING, take_problem=problem)
 
     def take_done(self, job_id: str, take: Path, seconds: float | None = None, problem: str | None = None,
-                  note: str | None = None) -> Job:
+                  note: str | None = None, drops: Sequence[dict] | None = None) -> Job:
         """The take is in, as the file `take`. Find tracks starts, given a tracklist, unless something went wrong with the
-        take (`problem`): the user looks first. `note`: what there is to say of the file."""
+        take (`problem`): the user looks first. `note`: what there is to say of the file. `drops`: what the recorder heard
+        of the needle, if it did."""
         with self.lock:
             recording = JobRecording(str(take), length=seconds) if seconds else self._recording(take)
-            recording.note = note
+            recording.note, recording.drops = note, None if drops is None else [*drops]
             job = self.update(job_id, status="recorded", step=None, recordings=[recording], take_problem=problem)
             self._read_checksum(job_id, take)
             if job.tracklist and not problem:
@@ -585,7 +586,7 @@ class JobManager:
                 raise LeadertapeError("Wait for the files to be made, or stop it, before ID'ing the tracks again."
                                       if job.stage == "render" else "ID'ing tracks has started already.")
             if not job.tracklist and not (ided and (self.folder(job_id) / TRACKLIST / NEXT).is_file()):
-                raise LeadertapeError("Add the release info: a link to the release, or its tracklist.")
+                raise LeadertapeError("Add the release info: a link to the release, or its tracklist, or that it's not released.")
             if job.fit and job.fit.state == "misfit":
                 raise LeadertapeError("The release picked doesn't fit the recording: pick one that fits, or keep this one.")
             self.recording_there(job)
@@ -1004,12 +1005,16 @@ class JobManager:
 
     def _id_tracks(self, job: Job) -> None:
         from ..rip.sound_code import pipeline
-        opts = self.options(job)
-        plan = pipeline.analyse(opts, self.services(opts))
-        again = self.get(job.id).again
+        from ..rip.unreleased import Known, known_of
+        from ..sound.needle import Drop
+        opts, again = self.options(job), self.get(job.id).again
+        before = self.load_plan(self.folder(job.id) / BEFORE) if again else None
+        drops = job.recordings[0].drops
+        known = Known(None if drops is None else [Drop(**d) for d in drops], *(known_of(before) if before else ()))
+        plan = pipeline.analyse(opts, self.services(opts), known)
         if again:
             from ..rip.again import keep
-            kept = keep(self.load_plan(self.folder(job.id) / BEFORE), plan)
+            kept = keep(before, plan)
             again = dataclasses.replace(again, state="done", kept_edges=kept.edges, kept_left_out=kept.left_out)
         self.write_plan(plan, self.folder(job.id) / "plan.json")
         of = [dataclasses.replace(r, checksum=known.checksum, samples=known.samples, sample_rate=known.sample_rate)
@@ -1088,12 +1093,12 @@ class JobManager:
     def summary_fields(job_id: str, plan: Plan) -> dict:
         rels = list(plan.releases.values())
         first = rels[0] if rels else None
-        title = (f"{first.artist} – {first.album}" if first and first.album else
-                 first.artist if first else plan.recording.name)
+        # (Neither, for a record that isn't released: the rip's called by when it was recorded.)
+        title = plan.recording.name if first is None else " – ".join(filter(None, (first.artist, first.album))) or None
         album = first.album if first and first.album else None
         if len(rels) > 1:
-            title += f" + {len(rels) - 1} more"
+            title = f"{title or 'A record'} + {len(rels) - 1} more"
             album = album and f"{album} + {len(rels) - 1} more"
-        return {"title": title, "artist": first.artist if first else None, "album": album,
+        return {"title": title, "artist": first.artist or None if first else None, "album": album,
                 "art_url": cover_url(job_id, 0, first) if first else None,
                 "tracks": len(plan.items), "to_check": len(plan.to_check()), "files_word": plan.options.output.words}

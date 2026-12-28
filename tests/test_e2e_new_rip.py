@@ -10,7 +10,7 @@ from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, cursor,
-                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle)
+                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle, until_true)
 
 
 def test_rip_in_the_browser(server, tmp_path, page):
@@ -661,6 +661,117 @@ def test_searching_for_the_release_on_new_rip_in_the_browser(search_server, page
     others.get_by_role("listitem").nth(1).get_by_role("button").click()
     expect(box).to_have_value(f"Halden Ross – Night Shift EP\nLink: {TEST_PRESSING}\nA1  Track 1\nA2  Track 2")
     assert ferric.found == 1
+
+
+def test_none_of_the_releases_found_for_a_typed_list_in_the_browser(search_server, page):
+    """"None of these", after the others found, has the list used as it's typed: nothing of a release with a similar name is
+    borrowed. "Look it up after all" is the way back."""
+    from playwright.sync_api import expect
+    server, ferric, _ = search_server
+    typed = "Halden Ross – Night Shift EP\nA1  Test Cut 0:35\nA2  Test Dub 0:20"
+    page.goto(server)
+    box = page.get_by_label("Release info", exact=True)
+    box.fill(typed)
+    others = page.get_by_role("button", name=re.compile(r"Not this one\?"))
+    others.click()
+    expect(page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")).to_have_count(3)
+    none = page.get_by_role("button", name="None of these")
+    expect(none).to_contain_text("Use the list as typed, and look nothing up.")
+    none.scroll_into_view_if_needed()
+    shoot(page, "new-rip-none-of-these")
+    none.click()
+    expect(page.get_by_text(re.compile("^ID tracks will use // your list as typed$", re.I))).to_be_visible()
+    expect(page.get_by_text("No lookup: the titles, order and lengths are the ones you typed. No cover, year or label is borrowed "
+                            "from a release with a similar name.")).to_be_visible()
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_count(2)
+    expect(page.get_by_text("Ferric Records // FER004 // 2019")).to_have_count(0)
+    as_typed = "Halden Ross – Night Shift EP\nLookup: none\nA1  Test Cut 0:35\nA2  Test Dub 0:20"
+    expect(box).to_have_value(as_typed)
+    shoot(page, "new-rip-as-typed")
+    page.get_by_role("button", name="Look it up after all").click()
+    expect(box).to_have_value(typed)
+    expect(others).to_be_visible()
+
+    looked_up = ferric.found
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING, "tracklist_text": as_typed})
+    job = r.json()["id"]
+    until(page, server, job, "review", timeout=60)
+    plan = page.request.get(f"{server}api/jobs/{job}/plan").json()
+    [rel] = plan["releases"]
+    assert ([rel[k] for k in ("artist", "album", "year", "genre", "label", "art_url")], [t["title"] for t in plan["tracks"]]) == (
+        ["Halden Ross", "Night Shift EP", "", "", None, None], ["Test Cut", "Test Dub"])
+    assert not [c for c in plan["checks"] if c["kind"] in ("release", "art")] and ferric.found == looked_up
+
+
+def test_a_record_that_isnt_released_in_the_browser(white_label_server, page):
+    """From a recording to its tracks without typing a thing: Not released, on New rip or on the rip's page, with how many
+    tracks there are if it's known, and ID tracks. The rip doesn't ask for release info any more, and no catalog is asked
+    for anything (white_label_server)."""
+    from playwright.sync_api import expect
+    server, _ = white_label_server
+    page.set_viewport_size({"width": 1320, "height": 840})
+    page.goto(server)
+    box = page.get_by_label("Release info", exact=True)
+    not_released = page.get_by_role("button", name="Not released", exact=True)
+    expect(page.get_by_text("No release // A white label, a dubplate, a test pressing, your own cut, a mix: nothing to look up or type.")).to_be_visible()
+    shoot(page, "new-rip-no-release")
+    box.fill("test")
+    expect(not_released).to_have_count(0)                       # (only under an empty box)
+    box.fill("")
+    not_released.click()
+    card = page.get_by_role("group", name="Not released")
+    expect(card).to_contain_text("ID tracks finds the tracks from the gaps in the recording, and names each by where it is on the record: "
+                                 "A1, A2, B1… You can title them in the review.")
+    expect(card).to_contain_text("Left empty, ID tracks works out how many tracks there are from the gaps.")
+    expect(box).to_have_count(0)
+    many, more, fewer = (card.get_by_label(f"How many tracks?{x}", exact=True) for x in ("", ": one more", ": one fewer"))
+    expect(many).to_have_value("")
+    expect(fewer).to_be_disabled()
+    more.click()
+    expect(card).to_contain_text("ID tracks looks for 1 track.")
+    more.click()
+    expect(many).to_have_value("2")
+    many.fill("12")
+    expect(card).to_contain_text("ID tracks looks for 12 tracks.")
+    shoot(page, "new-rip-not-released")
+    many.fill("")
+    expect(card).to_contain_text("Left empty,")
+    # The ways back: to the search; and to typing the tracks, which is a list from its first line.
+    card.get_by_role("button", name="Back to the search").click()
+    expect(box).to_have_value("")
+    expect(box).to_be_focused()
+    not_released.click()
+    card.get_by_role("button", name="Type it").click()
+    expect(box).to_be_focused()
+    page.keyboard.type("TEST Artist - TEST Dub")
+    expect(page.get_by_role("list", name="Tracks").get_by_role("listitem")).to_have_text(["TEST Artist – TEST Dub"])
+    box.fill("")
+
+    # A rip with none yet, given it on its own page.
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    r = page.request.post(server + "api/jobs", headers={"x-leadertape-token": token}, data={"recording": RECORDING})
+    job = r.json()["id"]
+    page.goto(f"{server}#/rip/{job}")
+    find = page.get_by_role("button", name="ID tracks", exact=True)
+    needs = page.get_by_text("Pick the release first.", exact=True)
+    expect(needs).to_be_visible()
+    expect(find).to_be_disabled()
+    not_released.click()
+    expect(needs).to_have_count(0)
+    many.fill("4")
+    expect(find).to_be_enabled()
+    until_true(lambda: page.request.get(f"{server}api/jobs/{job}/tracklist").json()["text"] == "Lookup: none\nCount: 4\n")
+    page.reload()                                               # (it's kept, as any release info is)
+    expect(many).to_have_value("4")
+    shoot(page, "rip-not-released")
+    page.goto(server + "#/rips")
+    expect(page.get_by_role("main").get_by_role("button", name=re.compile("^ID tracks: "))).to_be_visible()
+    expect(page.get_by_text(re.compile("^(Needs|Add) release info"))).to_have_count(0)
+    page.goto(f"{server}#/rip/{job}")
+    find.click()
+    expect(in_review(page)).to_be_visible(timeout=60_000)
+    expect(page.get_by_role("button", name=re.compile(r"^Track (A1|A2|B1|B2): \1\b"))).to_have_count(4)
 
 
 def test_a_pick_stays_as_it_is_in_the_box_on_a_rip_in_the_browser(search_server, page):

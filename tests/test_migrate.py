@@ -344,6 +344,9 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
         del c["text"]
     was["measured"]["recordings"][0]["samples"] = None
     was["measured"]["faults"] = []
+    was["measured"]["recorded"] = None                                         # (when it was made is known to the day)
+    for t in was["measured"]["tracks"]:
+        t["change"] = None                                                     # (every record was a release)
     assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
     plan = Plan.from_dict(fixture("plan-v9.json"))
     assert [it.make for it in plan.items] == [True, True]
@@ -445,11 +448,12 @@ def test_version_8_of_a_rip_is_of_a_list_of_recordings():
 
 
 def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
-    """Not known for a rip from before it was kept, with nothing to say of its file, and its tracks weren't ID'd again; all
-    else is as it was."""
+    """Not known for a rip from before it was kept, nor what the recorder heard of the needle; with nothing to say of its
+    file, and its tracks weren't ID'd again; all else is as it was."""
     d = fixture("job-v8.json")
     new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
-    assert new == {**d, "version": 9, "again": None, "recordings": [{**d["recordings"][0], "samples": None, "note": None}]}
+    assert new == {**d, "version": 9, "again": None, "recordings": [{**d["recordings"][0], "samples": None, "note": None,
+                                                                   "drops": None}]}
     job = Job.from_dict(d)
     assert (job.recordings[0].samples, job.recording_note) == (None, None)
     waiting = migrate.upgrade({**d, "recordings": []}, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)

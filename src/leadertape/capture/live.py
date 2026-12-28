@@ -45,9 +45,10 @@ import numpy as np
 from scipy.ndimage import maximum_filter1d, median_filter
 from scipy.signal import butter, sosfilt
 
-from .. import macos
+from .. import events, macos
 from ..inputs import format_length
 from ..sound import audio, levels, track_edges
+from ..sound.needle import Drop
 from . import rig
 from .take import STOP_AFTER_S
 
@@ -129,15 +130,6 @@ class Message:
     at: float               # (s, take time) when it first came
     title: str = ""         # of a RESTART, what's wrong and what to do about it, short enough to read from the turntable
     fix: str = ""
-
-
-@dataclass
-class Drop:
-    """The needle dropped, and what's played since, until it's dropped again (s, take time)."""
-    at: float
-    starts: list[float]     # when the music started: the first, and after each gap (Between tracks) in it
-    until: float | None     # when there was last music
-    ended: bool             # the needle's in the run-out, or was when it was lifted
 
 
 class Take:
@@ -343,7 +335,7 @@ class Take:
                 self.dropped, self.side_music, self.music_ended, self.locked = True, False, None, False
                 self.side_groove = False          # another side (or record) has its own noise
                 self.down_since = t - DOWN_S
-                self.drops.append(Drop(max(self.down_since, 0.0), [], None, False))
+                self.drops.append(Drop(max(self.down_since, 0.0)))
             elif not self.needle_up and self.run * self.dt >= UP_S:
                 self.needle_up, self.run = True, 0
                 self.up_since = t - UP_S
@@ -417,7 +409,7 @@ class Take:
     def _started(self, at: float) -> None:
         """Music has started (or carried on, after a dip too short to be a gap)."""
         if not self.drops:                    # playing before the needle was heard to drop
-            self.drops.append(Drop(at, [], None, False))
+            self.drops.append(Drop(at))
         drop = self.drops[-1]
         if drop.until is None or at - drop.until >= BETWEEN_HOLD_S:
             drop.starts.append(at)
@@ -714,3 +706,13 @@ class Take:
         return {"state": self.state, "seconds": round(self.seconds, 2), "music_seconds": round(self.music_seconds(), 1),
                 "dropouts": len(self.overflows), "peak_hold": None if self.peak_hold is None else round(self.peak_hold, 1),
                 "gain_advice": self.gain_advice() if self.check_only else None}
+
+
+def drops_in(x: np.ndarray, rate: int) -> list[Drop]:
+    """The needle's drops in a recording there was no recorder to hear: what one would have heard, from its mono analysis
+    copy (`x`)."""
+    take = Take(rate, 1)
+    for a in range(0, len(x), 60 * rate):
+        events.checkpoint()
+        take._analysis(x[a:a + 60 * rate, None])
+    return take.drops

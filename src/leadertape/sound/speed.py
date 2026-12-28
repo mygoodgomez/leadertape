@@ -271,10 +271,11 @@ DIP = 0.5                    # (s)
 
 
 def _levels(x: np.ndarray, sr: int) -> np.ndarray:
-    """Each 50 ms's level (dB): the median of its 5 ms powers, so clicks don't count."""
+    """Each 50 ms's level (dB): the median of its 5 ms powers, so clicks don't count. (At 44.1 kHz ten of those are a few
+    samples short of it, which are left out.)"""
     frame, sub = int(0.05 * sr), int(0.005 * sr)
     n = len(x) // frame
-    p = (np.asarray(x[:n * frame], np.float64).reshape(n * 10, sub) ** 2).mean(axis=1).reshape(n, 10)
+    p = (np.asarray(x[:n * frame], np.float64).reshape(n, frame)[:, :10 * sub].reshape(n, 10, sub) ** 2).mean(axis=2)
     return 10 * np.log10(np.median(p, axis=1) + 1e-20)
 
 

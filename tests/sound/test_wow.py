@@ -259,7 +259,7 @@ def test_the_cleanup_is_the_same_with_the_wow_corrected_or_not(job, monkeypatch)
 
 def test_a_recordings_sides_are_its_positions_letters_or_where_the_music_stops():
     item = lambda pos, a, b, rel="r": SimpleNamespace(track=SimpleNamespace(position=pos) if pos is not None else None,
-                                                     release_id=rel, segment=SimpleNamespace(
+                                                     release_id=rel, unlisted=False, segment=SimpleNamespace(
                                                          cut_start=a - 1, cut_end=b + 1, music_start=a, music_end=b))
     by_letter = checking.sides([item("A1", 0, 100), item("A2", 102, 200), item("B1", 203, 300)], 5.0)
     assert [(s.name, s.span, len(its)) for s, its in by_letter] == [("A", (4.0, 206.0), 2), ("B", (207.0, 306.0), 1)]

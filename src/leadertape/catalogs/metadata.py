@@ -49,7 +49,8 @@ class Release:
     total: int
     tracks: list[Track]
     art_url: str | None              # the catalog's cover, or an Art: line's: a link, or a file's path
-    source: str                      # "discogs", "musicbrainz", "bandcamp" or "tracklist" ("apple" in older rips)
+    source: str                      # "discogs", "musicbrainz" or "bandcamp" ("apple" in older rips); "tracklist", for one no
+                                     # catalog has; "typed", for one that wasn't to be looked up; or "none": not released
     source_url: str | None = None
     label: str | None = None
     style_hints: list[str] = field(default_factory=list)
@@ -60,6 +61,22 @@ class Release:
 
     def track(self, title: str) -> Track | None:
         return best_title_match(title, self.tracks)
+
+    @property
+    def not_released(self) -> bool:
+        """There's no release: its tracks are those found from the gaps in the recording, and `tracks` is empty."""
+        return self.source == "none"
+
+    @property
+    def looked_up(self) -> bool:
+        """Whether a catalog was asked about it. If not, there's nothing to ask for that it doesn't have: a link, a genre, a
+        cover."""
+        return self.source not in ("none", "typed")
+
+    @property
+    def key(self) -> str:
+        """What a plan calls it (`find_releases` tells two of a name apart)."""
+        return f"{self.artist} — {self.album}" if self.artist or self.album else "Not released"
 
 
 MAX_DOWNLOAD = 50 * 1024 * 1024     # bytes: far more than a page or a cover

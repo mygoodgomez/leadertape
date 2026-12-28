@@ -84,7 +84,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "index": i, "id": it.id, "release": it.release_id,
             "position": it.position,
             "number": it.track.number if it.track else None, "called": it.called,
-            "title": it.out_title, "artist": it.out_artist,
+            "title": it.out_title, "artist": plan.artist_of(it),
             "starts_at": plan.offset + seg.cut_start, "ends_at": plan.offset + seg.cut_end,
             "starts_at_text": format_time(plan.offset + seg.cut_start),
             "length": plan.made_length(i), "length_text": format_time(plan.made_length(i))[:-4],
@@ -193,11 +193,17 @@ def split_info(plan: Plan, i: int) -> dict | None:
         "index": i,
         "time": plan.offset + at,
         "flagged": doubt is not None,
-        "doubt": doubt and doubt.text,
-        "reasons": seg.flags,
+        "doubt": doubt and plan.text_of(doubt),
+        "reasons": seg.flags or reasons(plan, i, doubt),
         "candidates": sorted({round(plan.offset + c.time, 2) for c in seg.candidates} - {round(plan.offset + at, 2)}),
         "moved": about is None or about in plan.overrides,
     }
+
+
+def reasons(plan: Plan, i: int, doubt) -> list[str]:
+    """Why the change after track i is doubted, on a record that isn't released: what's said of the gap it was found from,
+    which its edges don't say."""
+    return [doubt.text.split(": ", 1)[1].rstrip(".")] if doubt and plan.items[i].unlisted else []
 
 
 def plain_cleanup(plan: Plan) -> list[str]:

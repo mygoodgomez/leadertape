@@ -19,12 +19,13 @@ from .plan import NO_GENRE, Check, Item, Report
 class Group:
     """One release's tracks, as the tracklist gives them, and the release they're from."""
     block: tracklist.Block
-    items: list[Item]
+    items: list[Item]                       # (none of one that isn't released: they're found from the gaps, unreleased.py)
     release: metadata.Release | None = None
     whole: bool = False                     # its items are the whole release; the recording decides which are on it
     warnings: list[tuple[Item, str]] = field(default_factory=list)   # (item, text), raised once it's settled which
     #                                                                  tracks were recorded
     checks: list[Check] = field(default_factory=list)      # those raised about its release's tags and cover
+    count: int | None = None                # how many tracks one that isn't released has, if that's given
 
 
 def find_releases(text: str, report: Report, services: Services
@@ -36,10 +37,13 @@ def find_releases(text: str, report: Report, services: Services
     for line in tracklist.describe(tl) + tl.notes:
         log(f"  {line}")
     report.notes += tl.notes
-    groups = [g for block in tl.blocks for g in groups_of(block, tl.source, report, services)]
+    if tl.not_released:
+        groups = [not_released(tl, report)]
+    else:
+        groups = [g for block in tl.blocks for g in groups_of(block, tl.source, report, services, lookup=tl.lookup)]
     releases: dict[str, metadata.Release] = {}
     for g in groups:
-        key = f"{g.release.artist} — {g.release.album}"
+        key = g.release.key
         while key in releases and releases[key] is not g.release:
             key += " ·"
         releases[key] = g.release
@@ -75,10 +79,20 @@ def name_tracks(items: list[Item], releases: dict[str, metadata.Release]) -> Non
         taken.add(it.id)
 
 
-def groups_of(block: tracklist.Block, source: str, report: Report, services: Services) -> list[Group]:
+def not_released(tl: tracklist.Tracklist, report: Report) -> Group:
+    """A record that isn't released: a release of what the tracklist says of it, and no tracks."""
+    block = tl.blocks[0]
+    g = Group(block=block, items=[], count=tl.count, release=metadata.Release(
+        artist=discogs.clean_artist(block.artist), album=block.album, year="", genre="", total=0, tracks=[], art_url=None,
+        source="none"))
+    finish_release(g, tl.source, report)
+    return g
+
+
+def groups_of(block: tracklist.Block, source: str, report: Report, services: Services, *, lookup: bool = True) -> list[Group]:
     """The tracks of one release in the tracklist, with the release found for them: read from its link,
     or looked up in the catalogs. A block with no release artist (a compilation typed out) is looked up
-    per track artist, as before."""
+    per track artist, as before. Without `lookup`, one that's typed is used as it is."""
     if block.link:
         rel = read_link(block.link, services)
         g = Group(block=block, items=[], release=rel, whole=block.whole)
@@ -119,9 +133,10 @@ def groups_of(block: tracklist.Block, source: str, report: Report, services: Ser
     for part in parts:
         g = Group(block=block, items=[item_of(r, block) for r in part], whole=block.whole)
         artist = discogs.clean_artist(block.artist) or g.items[0].artist
-        g.release = find_release(artist, block.album, block.catno, g.items, source, report, services)
-        for it in g.items:
-            it.track = g.release.track(it.title)
+        g.release = (find_release(artist, block.album, block.catno, g.items, source, report, services) if lookup else
+                     typed_release(g.items, part))
+        for n, it in enumerate(g.items):
+            it.track = g.release.track(it.title) if lookup else g.release.tracks[n]
             if it.track is None:
                 g.warnings.append((it, f"“{it.title}” isn't in the tracklist found for {g.release.album}; "
                                        "it gets no track number."))
@@ -270,7 +285,7 @@ def lookup(text: str, services: Services) -> tuple[metadata.Release | None, str]
         t = tracklist.parse(text)
     except tracklist.Unreadable:
         return None, ""
-    if len(t.blocks) != 1 or t.blocks[0].link or not t.blocks[0].artist or not t.blocks[0].album:
+    if not t.lookup or len(t.blocks) != 1 or t.blocks[0].link or not t.blocks[0].artist or not t.blocks[0].album:
         return None, ""
     block = t.blocks[0]
     members = [item_of(r, block) for r in filter_only(block.rows, block, None)]
@@ -294,7 +309,7 @@ def finish_release(g: Group, source: str, report: Report) -> None:
     """What the tracklist says about the release (Year:, Label:, Art:, Genre:, Style:) beats the catalog's;
     then the genre is chosen from the style tags."""
     rel, block = g.release, g.block
-    key = f"{rel.artist} — {rel.album}"          # (find_releases puts right that of a second release of the name)
+    key = rel.key                                # (find_releases puts right that of a second release of the name)
     rel.year = block.year or rel.year
     rel.label = block.label or rel.label
     name = f"{rel.artist} – {rel.album}"
@@ -319,7 +334,7 @@ def finish_release(g: Group, source: str, report: Report) -> None:
         return
     tags = list(dict.fromkeys(block.styles + ([block.genre] if block.genre else []) + rel.style_hints))
     genre = genres.choose(tags)
-    if not genre:
+    if not genre and rel.looked_up:
         said = ", ".join(tags)
         g.checks.append(report.warn(f"No genre for {name}" + (f" (it's tagged {said})" if said else "")
                                     + ": set one under Edit release info, or add a Genre: line.", "release",
@@ -333,6 +348,15 @@ def keep_album(rel: metadata.Release, album: str, source: str) -> metadata.Relea
     if album and source == "discogs":
         rel.album = album
     rel.album = rel.album or album
+    return rel
+
+
+def typed_release(members: list[Item], rows: list[tracklist.Row]) -> metadata.Release:
+    """The release of a list that isn't looked up: each track as it's typed, its position too."""
+    rel = tracklist_release(members)
+    rel.source = "typed"
+    for t, r in zip(rel.tracks, rows, strict=True):
+        t.position = r.position
     return rel
 
 

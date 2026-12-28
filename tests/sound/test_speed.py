@@ -91,8 +91,9 @@ def test_a_45_played_at_33_reads_as_a_right_33():
     assert r is not None and r.rpm == "33⅓" and abs(r.error) < S.RIGHT and not r.fixable
 
 
-def test_the_needle_lift_ends_the_groove():
-    sr = 48000
+@pytest.mark.parametrize("sr", [44100, 48000, 88200, 96000])
+def test_the_needle_lift_ends_the_groove(sr):
+    """At every rate a recording can be: at 44.1 kHz, 50 ms isn't a whole number of times 5 ms."""
     x = np.concatenate([T.locked_groove(10, 1.8, sr), T.rng(2).normal(0, T.FLOOR, 3 * sr)])
     assert S.groove_end(x, sr) == pytest.approx(10 * sr, abs=0.06 * sr)
     assert S.groove_end(x[:10 * sr], sr) == 10 * sr

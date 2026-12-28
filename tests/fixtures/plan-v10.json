@@ -3,6 +3,7 @@
  "measured": {
   "started": 1796339508.357475,
   "date": "2026-12-03",
+  "recorded": "2026-12-03T10:50:35",
   "recordings": [
    {
     "path": "/TEST/TEST recording.aif",
@@ -62,6 +63,7 @@
     "release_id": "TEST Artist — TEST EP",
     "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6",
     "side": "A",
+    "change": null,
     "release_track": 0
    },
    {
@@ -74,6 +76,7 @@
     "release_id": "TEST Artist — TEST EP",
     "recording": "8209eef11059660ffbd104d6e22b2fc9dc0832f8baf68c5e7338cac2dd1ad1f6",
     "side": "A",
+    "change": null,
     "release_track": 1
    }
   ],

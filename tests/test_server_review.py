@@ -177,6 +177,22 @@ def test_a_rip_in_review_is_changed_as_before_once_the_cache_is_emptied(client, 
     assert client.get(f"/api/jobs/{job_id}/plan").json()["tracks"][0]["starts_at"] == 5.0     # nothing changed
 
 
+def test_the_sides_are_the_ones_the_recorder_heard(client, tmp_path):
+    """A record that isn't released, recorded here: which side each of its tracks is on is what the Recording page said."""
+    jobs, take = client.app.state.jobs, tmp_path / "inbox" / "TEST take.aif"
+    shutil.copy(tmp_path / "inbox" / "TEST recording.aif", take)
+    job = jobs.take_started(take, jobs.get(start(client)).settings)
+    jobs.take_done(job.id, take, 61.0, drops=[{"at": 0.2, "starts": [1.0], "until": 36.0, "ended": True},
+                                              {"at": 37.0, "starts": [39.0], "until": 59.0, "ended": False}])
+    jobs.set_tracklist(job.id, "Lookup: none\nCount: 2")
+    jobs.find(job.id)
+    wait(client, job.id, "review")
+    plan = client.get(f"/api/jobs/{job.id}/plan").json()
+    assert [t["title"] for t in plan["tracks"]] == ["A1", "B1"]
+    summary = client.get(f"/api/jobs/{job.id}").json()
+    assert (summary["title"], summary["artist"], summary["tracks"]) == (None, None, 2)
+
+
 @pytest.mark.cold_cache
 def test_a_take_has_its_waveform_once_its_in(client, tmp_path):
     """While a take is being recorded, or after it was started again, there's no waveform; once it's in, there is."""

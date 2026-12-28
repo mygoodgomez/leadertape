@@ -523,6 +523,7 @@ class TracklistCheck(Out):
     question: TracklistQuestion | None    # when it can't be read, but an answer would settle it
     listed: list[ListedTrack]        # the tracks listed, in order, every release's; with a question, as the
                                      # first answer that reads would have them
+    lookup: bool                     # false (“Lookup: none”): what's typed is used as it is, and no catalog is asked
 
 
 class SearchLine(BaseModel):

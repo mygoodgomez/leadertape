@@ -68,6 +68,7 @@ def test_a_take_goes_into_the_recordings_folder_and_find_tracks_starts(server, t
     (drop,) = status["drops"]
     assert len(drop["starts"]) == 2 and drop["at"] < drop["starts"][0] < drop["starts"][1] < drop["until"]
     assert not status["locked"]
+    assert server.app.state.jobs.get(rip).recordings[0].drops == [drop]  # (kept with it, to tell its sides by)
     # The file: a 24-bit FLAC (a new install's) named with its date, all of the take, nothing left hidden.
     f = server.inbox / result["file"]
     assert f.suffix == ".flac"

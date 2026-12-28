@@ -131,10 +131,10 @@ Decisions that shape the rest:
 - How it looks is in [design-system.md](design-system.md). Use the page's own parts (`web/src/ui.tsx`) and colours. No
   rounded corners, no new font.
 - It's a *recording*, not a take. *Release info* is what you give a rip; "tracklist" is only the list of tracks. *ID
-  tracks*, *ID'ing tracks*. The *interface* and its *inputs*. *Volume* for how loud the files are; "level" only for the
-  input meter. A track's *start* and *end*. *Files*, unless they really are all MP3s. *Split* a track in two, *Join* it
-  with the next, *Separate* one that's joined: things done to a track, named with it ("Split B2 at 24:35"). Never "a
-  split" or "a track change", which are the engine's.
+  tracks*, *ID'ing tracks*. A record with no release is *not released*, never "unknown". The *interface* and its
+  *inputs*. *Volume* for how loud the files are; "level" only for the input meter. A track's *start* and *end*. *Files*,
+  unless they really are all MP3s. *Split* a track in two, *Join* it with the next, *Separate* one that's joined: things
+  done to a track, named with it ("Split B2 at 24:35"). Never "a split" or "a track change", which are the engine's.
 - A button named in a sentence goes in curly quotation marks: At “Stop”, “ID tracks” starts.
 - A folder is written from the home folder down, with " › " between the parts ("Music › Leadertape › Raw
   Recordings"), never as `/Users/…`; the whole path is in its help balloon. `pathText` in `format.ts` does it.
@@ -603,6 +603,10 @@ made. (`server/jobs.py`, `rip/plan.py`)
   same whenever its tracks are ID'd (`release_info.name_tracks`); correcting a title doesn't change it. What's set by
   hand is on the track's id. A check's id is its kind with what it's about: the track, the release, or for a track
   change, when it is. The page sends a track's place, which the server turns into its id, and a check's id.
+- **What the recorder heard of the needle** is kept with its recording in `job.json` (`drops`: each time it was dropped,
+  when the music started after it, when there was last music, and whether it got to the run-out). The sides of a record
+  that isn't released are told by it, so its files agree with the Recording page; a file brought in has none, and is
+  listened to as if it were being recorded.
 - **Times set by hand** are in seconds from where the recording was started from (`options.start`), as the tracks' own
   are, to the last digit: turned into the recording's time and back, a cut could move by a sample.
 

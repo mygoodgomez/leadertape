@@ -1,0 +1,107 @@
+"""Finding tracks from the gaps alone (sound/gaps.py), on made-up levels: what's a gap, what's a breakdown, which come
+first when it's known how many tracks there are, and what's said to be unsure."""
+
+import numpy as np
+import pytest
+
+from leadertape import LeadertapeError
+from leadertape.sound import gaps
+from leadertape.sound.gaps import Lift, Stretch
+from leadertape.sound.track_edges import FPS
+
+UP, GROOVE, MUSIC = -85.0, -60.0, -18.0      # (dB) the needle up, the groove's noise, and music
+
+
+def levels(*parts: tuple[float, float]) -> np.ndarray:
+    """A recording's levels, from (seconds, dB) pieces, each wavering a little as a record's do."""
+    rng = np.random.default_rng(3)
+    return np.concatenate([db + rng.normal(0, 0.8, int(s * FPS)) for s, db in parts])
+
+
+def at(found: list[gaps.Gap]) -> list[float]:
+    return [round(g.at) for g in found]
+
+
+# One side: 3 s up, 4 s of groove, then music at 7–107, 110–210, 213–303 s, and the run-out.
+SIDE = levels((3, UP), (4, GROOVE), (100, MUSIC), (3, GROOVE), (100, MUSIC), (3, GROOVE), (90, MUSIC), (25, GROOVE), (3, UP))
+ONE = [Stretch(3, 7, 303, run_out=True)]
+
+
+def test_how_many_there_are_is_found_from_the_gaps():
+    found, nearly = gaps.find(SIDE, ONE, [])
+    assert at(found) == [pytest.approx(108.5, abs=2), pytest.approx(211.5, abs=2)] and nearly == []
+    assert [g.doubt for g in found] == ["", ""]
+
+
+def test_a_quiet_breakdown_is_no_gap():
+    """However long it's quiet for, it's well over the groove's noise."""
+    db = levels((3, UP), (4, GROOVE), (90, MUSIC), (12, -42), (90, MUSIC), (3, GROOVE), (90, MUSIC), (25, GROOVE))
+    found, nearly = gaps.find(db, [Stretch(3, 7, 292, True)], [])
+    assert at(found) == [pytest.approx(200.5, abs=2)] and nearly == []
+
+
+def test_a_break_as_quiet_as_the_groove_is_told_by_how_long_it_is():
+    """Half a second of nothing isn't taken for a gap, but it's said. One of 1.2 s is, to be checked. And with nothing in
+    the music as quiet as the groove, the run-out says how quiet that is."""
+    short, longer = ((90, MUSIC), (0.7, GROOVE), (90, MUSIC)), ((90, MUSIC), (1.2, GROOVE), (90, MUSIC))
+    for parts, taken, said in ((short, [], [97]), (longer, [98], [])):
+        secs = sum(s for s, _ in parts)
+        found, nearly = gaps.find(levels((3, UP), (4, GROOVE), *parts, (25, GROOVE)), [Stretch(3, 7, 7 + secs, True)], [])
+        assert (at(found), at(nearly)) == (pytest.approx(taken, abs=1), pytest.approx(said, abs=1))
+        assert all("may be a break in one track" in g.doubt for g in found)
+    dropped_in = levels((3, UP), (90, MUSIC), (8, -40), (90, MUSIC), (25, GROOVE))        # (into the music: no lead-in)
+    assert gaps.find(dropped_in, [Stretch(3, 3, 191, True)], []) == ([], [])
+
+
+def test_quieter_than_the_music_but_over_the_groove_is_unsure():
+    db = levels((3, UP), (4, GROOVE), (90, MUSIC), (4, GROOVE + 8), (90, MUSIC), (25, GROOVE))
+    found, nearly = gaps.find(db, [Stretch(3, 7, 191, True)], [])
+    assert found == [] and at(nearly) == [pytest.approx(99, abs=2)]
+    found, nearly = gaps.find(db, [Stretch(3, 7, 191, True)], [], 2)                       # (told there are two, it is one)
+    assert at(found) == [pytest.approx(99, abs=2)] and "it may be a quiet part of one" in found[0].doubt
+
+
+# Two sides of two tracks: a flip at 110–140 s, and gaps at 57–60 and 197–200 s.
+TWO = levels((3, UP), (4, GROOVE), (50, MUSIC), (3, GROOVE), (50, MUSIC), (10, GROOVE), (15, UP), (5, GROOVE), (57, MUSIC),
+             (3, GROOVE + 2), (60, MUSIC), (25, GROOVE))
+STRETCHES = [Stretch(3, 7, 110), Stretch(135, 140, 260, True)]
+
+
+def test_a_lifted_needle_is_a_change_and_comes_first():
+    """It's counted before any gap; and one lifted and put back on the same side is a change to check."""
+    for turned in (True, False):
+        flip = [Lift(110, 140, turned)]
+        found, _ = gaps.find(TWO, STRETCHES, flip)
+        assert at(found) == [pytest.approx(58, abs=2), pytest.approx(127, abs=8), pytest.approx(198, abs=2)]
+        assert [bool(g.doubt) for g in found] == [False, not turned, False]
+        only, left = gaps.find(TWO, STRETCHES, flip, 2)
+        assert at(only) == [pytest.approx(127, abs=8)]
+        assert at(left) == [pytest.approx(58, abs=2), pytest.approx(198, abs=2)]          # (what's left out is said)
+    assert "the needle was lifted here" in only[0].doubt
+
+
+def test_the_clearest_are_taken_first():
+    found, left = gaps.find(TWO, STRETCHES, [Lift(110, 140, True)], 3)
+    assert at(found) == [pytest.approx(58, abs=2), pytest.approx(127, abs=8)] and at(left) == [pytest.approx(198, abs=2)]
+
+
+def test_more_tracks_than_there_are_gaps_is_said():
+    with pytest.raises(LeadertapeError, match="There aren't 9 tracks to be found: the recording is only quiet enough between 3"):
+        gaps.find(SIDE, ONE, [], 9)
+    with pytest.raises(LeadertapeError, match="never quiet between two"):
+        gaps.find(levels((3, UP), (4, GROOVE), (55, MUSIC), (25, GROOVE)), [Stretch(3, 7, 62, True)], [], 2)
+
+
+def test_what_the_person_says_of_a_gap_goes_first():
+    """A change they made in the music is one, whatever it sounds like, and counts among those asked for; and where they
+    joined two tracks there's none."""
+    found, _ = gaps.find(SIDE, ONE, [], given=[60.0])
+    assert at(found) == [60, pytest.approx(108.5, abs=2), pytest.approx(211.5, abs=2)]
+    found, _ = gaps.find(SIDE, ONE, [], 3, given=[60.0])
+    assert len(found) == 2 and at(found)[0] == 60
+    found, _ = gaps.find(SIDE, ONE, [], 2, given=[60.0, 109.0])      # (fewer tracks than those they said: the clearest)
+    assert at(found) == [pytest.approx(108.5, abs=2)]
+    found, _ = gaps.find(SIDE, ONE, [], never=[109.0])
+    assert at(found) == [pytest.approx(211.5, abs=2)]
+    found, _ = gaps.find(SIDE, ONE, [], 3, given=[107.0])            # (it's about the gap that's there)
+    assert at(found) == [pytest.approx(108.5, abs=2), pytest.approx(211.5, abs=2)]

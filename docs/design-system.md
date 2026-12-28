@@ -260,6 +260,12 @@ Somewhere to type. While you’re in it, its edge is a 2px `accent` line, becaus
 - A number has its unit in a cell at the right.
 - What’s typed is kept when you leave the field or press Return.
 
+## Stepper
+
+A small whole number: how many tracks. − and + take it one down or up, and it can be typed.
+
+It can be left empty where the app can work the number out: the field has a dash, − from the least empties it, and the words beside it say what happens then. A change that starts something says what it’ll do first, in a row under it, with the button that does it and Cancel.
+
 ## Select
 
 One choice from a list, folded away until you want it.

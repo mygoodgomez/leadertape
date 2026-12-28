@@ -226,6 +226,63 @@ def test_unreadable(text, problem):
         tracklist.parse(text)
 
 
+# --- a record that isn't released, and a list that isn't looked up ------------------------------------------------
+
+@pytest.mark.parametrize("text, count, says", [
+    ("Lookup: none", None, "Not released: its tracks, found from the gaps in the recording"),
+    ("Lookup: none\nCount: 4", 4, "Not released: 4 tracks, found from the gaps in the recording"),
+    ("count: 1 track\n# a mix\nLook up: No", 1, "Not released: 1 track, found from the gaps in the recording"),
+    ("Artist: TEST Artist\nAlbum: TEST White\nLookup: none\nTrack count: 12", 12,
+     "TEST Artist – TEST White: 12 tracks, found from the gaps in the recording"),
+    ("TEST Artist – TEST White\nLookup: none\nCount: 2", 2, "TEST Artist – TEST White: 2 tracks, found from the gaps in the recording"),
+])
+def test_not_released(text, count, says):
+    t = tracklist.parse(text)
+    assert (t.not_released, t.lookup, t.count, t.tracks(), t.notes) == (True, False, count, 0, [])
+    assert tracklist.describe(t) == [says]
+
+
+def test_a_list_that_isnt_looked_up():
+    """It needs no artist, as nothing's looked up by it."""
+    t = tracklist.parse("TEST Artist – TEST Dubplate\nLookup: none\nA1 One 3:00\nB1 Two")
+    assert (t.lookup, t.not_released, tracklist.describe(t)) == (False, False, ["TEST Artist – TEST Dubplate: 2 tracks"])
+    t = tracklist.parse("Lookup: none\nA1 One 3:00\nB1 Two")
+    assert (t.lookup, t.not_released, [r.title for r in t.blocks[0].rows]) == (False, False, ["One", "Two"])
+    assert tracklist.parse("TEST Artist – TEST EP\nLookup: yes\nA1 One").lookup
+
+
+@pytest.mark.parametrize("text, note", [
+    ("X – Y\nLookup: none\nCount: 4\nA1 One\nA2 Two", "Left out “Count: 4”: the tracks are listed."),
+    ("X – Y\nLookup: maybe\nA1 One\nA2 Two", "Left out “Lookup: maybe”: it says “none”, or nothing."),
+    ("Lookup: none\nCount: lots", "Left out “Count: lots”: it isn't a number of tracks, 1 to 99."),
+    ("Lookup: none\nCount: 0", "Left out “Count: 0”: it isn't a number of tracks, 1 to 99."),
+    ("https://www.discogs.com/release/9\nCount: 4", "Left out “Count: 4”: the release says how many there are."),
+    ("https://www.discogs.com/release/9\nLookup: none", "A link is read, whatever “Lookup:” says."),
+])
+def test_a_lookup_or_a_count_that_says_nothing(text, note):
+    assert tracklist.parse(text).notes == [note]
+
+
+def test_the_words_near_them_mean_what_they_did():
+    """`Released:` is the year, and `Tracks:` which of a release's tracks were recorded; and a track can be called either of
+    theirs."""
+    b = tracklist.parse("X – Y\nReleased: 2019\nA1 One").blocks[0]
+    assert (b.year, [r.title for r in b.rows]) == ("2019", ["One"])
+    t = tracklist.parse("https://www.discogs.com/release/9\nTracks: A1, B2")
+    assert (t.blocks[0].only, t.count, t.lookup) == (["A1", "B2"], None, True)
+    t = tracklist.parse("X – Y\nLookup\t3:00\nCount\t4:10")
+    assert ([(r.title, r.time) for r in t.blocks[0].rows], t.lookup, t.count) == ([("Lookup", "3:00"), ("Count", "4:10")], True, None)
+
+
+@pytest.mark.parametrize("text, problem", [
+    ("Count: 4", "“Count:” is for a record that isn't released: add a “Lookup: none” line"),
+    ("Lookup: none\nTracks: 4", "For how many there are, write “Count: 4”"),
+])
+def test_half_of_not_released(text, problem):
+    with pytest.raises(Unreadable, match=problem):
+        tracklist.parse(text)
+
+
 def test_describe():
     t = tracklist.parse("https://www.discogs.com/release/9\n" + DISCOGS)
     assert tracklist.describe(t) == [

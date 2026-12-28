@@ -140,6 +140,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
       - `recording_cache.py`: what's worked out from a recording once and kept: its checksum and its samples' checksum, its analysis copy (mono, 8 kHz), its waveform's peaks and its level scan. If two ask for the copy at once, it's made once: the locks are here.
       - `checking.py`: the checks of the recording (with `sound/levels.py` and `capture/rig.py`), and each side's wow and speed measured (with `sound/wow.py` and `sound/speed.py`).
       - `encoding.py`: one track's files: the wow and speed corrected, the EQ, the level or the loudness, each format encoded, and tagged.
+    - `unreleased.py`: the tracks of a record that isn't released, from the gaps in it (`sound/gaps.py`), and which side each is on (`sound/needle.py`).
     - `arranging.py`: the track list as it's made: the tracks found, with those the person split in two and those joined with the next, and which of the release's tracks each is.
     - `again.py`: ID tracks run again for another release: what the person did to the tracks, taken from the plan as it was to the new one.
     - `finished.py`: the tracks a make has finished, kept as it goes, so one that stopped can be gone on with. `as_json.py`: dataclasses as JSON and back, as those and a plan are saved.
@@ -158,6 +159,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
     - `audio.py`: what ffmpeg does: reading a recording, measuring a file's peak and loudness, and encoding.
     - `sound_types.py`: what's asked of the cleanup, the EQ and the loudness, and what's found in a recording, as plain types that need neither numpy nor scipy; the modules that work on the sound export them too.
     - `track_edges.py`: where each track starts and ends, from the recording's level.
+    - `gaps.py`: the gaps between a recording's tracks, with no lengths to find them by. `needle.py`: which side of the record each drop of the needle is on, by the rule the Recording page goes by (`web/src/sides.ts`): both are held to `tests/fixtures/sides.json`.
     - `levels.py`: the recording level: clipped tracks, and a recording that's too quiet. Its read of the recording also gathers what `rig.py` needs.
     - `wow.py`: off-centre wow: each side's measured from the music, the time map it's corrected through, and Leadertape's resampler.
     - `speed.py`: the turntable's speed, measured from the locked groove after each side.
@@ -209,7 +211,7 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
   - `JobPage.tsx`: a rip's page: its stage before the tracks are ID'd (`RipStages.tsx`: Record, the recording being made, its release info), its progress (while the files are made, the tracks as a checklist), the files once made (shown once: `made_seen`), then the review (which stays after the files are made, and asks before Make files replaces files of the same names). `ripView.ts` says which of those it shows, `useJob.ts` follows the rip as it runs, and `planEdits.ts` saves each change to its plan, and undoes it.
   - `Home.tsx`: New rip; `WillMake.tsx` and `choices.ts`: its strip of what the rip will make. `Rips.tsx`: every rip; `ripList.ts`: which of them a tab or a search has, and what each says. `nav.ts`: the routes; `activity.ts`: what's running and the rips, for the title bar and the sidebar; `Shell.tsx`: the frame (title bar, sidebar, action bar); `host.ts`: browser or Mac app, and every message between the page and the app (`docs/mac-app.md`, “The bridge”, says what each is for).
   - `fakehost.tsx`: the pretend app of `--fake-host`. A second script in the build (`vite.config.ts`), `fakehost.js` beside the page, which the server serves, and puts before the page's own script, only under that flag.
-  - `Tracklist.tsx`: the release info box, what's read from it, its explainer (**what Leadertape reads**), and keeping a rip's.
+  - `Tracklist.tsx`: the release info box, what's read from it, its explainer (**what Leadertape reads**), and keeping a rip's. `unreleased.ts`: the lines that say there's nothing to look up.
   - `Report.tsx`: **View report**: the report in a modal, from `GET /api/jobs/{id}/report/data`, the plan the files were made with (`plan-made.json`).
   - `Output.tsx`: what's made, in Settings and each rip's Output format box; the volume, set with the cleanup.
   - `Settings.tsx`: Settings. `NameFields.tsx` and `nameBlocks.ts`: the files' and folders' names as blocks, read from the template that's saved and written back to it. `notifications.ts`: which notifications there are, and what each says.
@@ -256,6 +258,7 @@ To run the tests nearest what you changed (the engine's modules are in `src/lead
 | `capture/rig.py` | `sound/test_rig.py` |
 | `capture/live.py` | `sound/test_live.py` |
 | `rip/recorded.py` | `test_recorded.py` |
+| `rip/unreleased.py`, `sound/gaps.py`, `sound/needle.py` | `test_unreleased.py`, `sound/test_gaps.py`, `sound/test_live.py` |
 | `sound/audio.py`, `sound/track_edges.py`, `inputs.py` | `sound/test_audio.py`, `test_misc.py` |
 | `sound/wavfile.py`, `capture/take.py`, `capture/record_worker.py`, `server/recorder.py`, `server/unfinished.py` | `test_record.py`, `test_keeping.py` |
 | `capture/monitor_worker.py`, `server/monitor.py` | `test_monitor.py` |

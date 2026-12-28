@@ -11,6 +11,7 @@ import { RecordBox } from "./Record";
 import { ReleaseInfoField, isSearch, useCheck } from "./Tracklist";
 import { carryPick, usePick } from "./ReleaseSearch";
 import { Button, Callout, help, Icon, Section, Spinner } from "./ui";
+import { notReleased } from "./unreleased";
 import { WillMake } from "./WillMake";
 import { choices, type Chosen, type RipChoices } from "./choices";
 
@@ -131,7 +132,7 @@ export function NewRipPage() {
   }, []);
 
   const given = text.trim() !== "" && !search && !tracklistProblem;
-  const picked = usePick("new", text).pressing !== null;
+  const picked = usePick("new", text).pressing !== null || notReleased(text) !== null;
   return (
     <>
       {dragging && (

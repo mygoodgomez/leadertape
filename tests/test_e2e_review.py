@@ -905,6 +905,83 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     expect(revert).to_be_visible()
 
 
+def test_the_review_of_a_record_that_isnt_released_in_the_browser(white_label_server, page):
+    """Its heading says so, and how the tracks were found; the Release column's empty and nothing's asked for. Another count
+    of tracks changes nothing until ID tracks, which keeps what was set by hand; and a release can be added later."""
+    from playwright.sync_api import expect
+    server, _ = white_label_server
+    page.set_viewport_size({"width": 1320, "height": 840})
+    job = rip_ready(page, server, "Lookup: none", trims={1: {"start": 51.0}})
+    plan = lambda: page.request.get(f"{server}api/jobs/{job}/plan").json()
+    info = lambda: page.request.get(f"{server}api/jobs/{job}/tracklist").json()
+    before = plan()
+    heading, main = page.locator("#release-0"), page.get_by_role("main")
+    rows = page.get_by_role("button", name=re.compile(r"^Track \w+: "))
+    expect(heading.get_by_text("Not released", exact=True)).to_be_visible()
+    expect(heading.get_by_text("Found from the gaps", exact=True)).to_be_visible()
+    for none in ("No genre", "No cover"):
+        expect(main.get_by_text(none, exact=True)).to_have_count(0)
+    # (Its place, its title, and its length, with none of the release's beside it.)
+    expect(rows).to_have_text([re.compile(rf"^{t}{t}\d:\d\d(\D|$)") for t in ("A1", "A2", "B1", "B2")])
+    many, more = heading.get_by_label("Tracks", exact=True), heading.get_by_label("Tracks: one more", exact=True)
+    expect(many).to_have_value("4")
+    shoot(page, "review-not-released")
+
+    # Another count: a row says what a run would do, and Cancel puts it back.
+    more.click()
+    row = heading.get_by_role("group", name="Another count of tracks")
+    expect(row).to_contain_text("ID tracks will look for 5 tracks. It will keep the start/end points you set.")
+    shoot(page, "review-another-count")
+    row.get_by_role("button", name="Cancel").click()
+    expect(row).to_have_count(0)
+    expect(many).to_have_value("4")
+    more.click()
+    heading.get_by_label("Tracks: one fewer", exact=True).click()
+    expect(row).to_have_count(0)                                # (what there is already)
+    many.fill("")
+    expect(row).to_contain_text("ID tracks will work out how many tracks there are from the gaps.")
+    many.fill("9")
+    assert (plan(), info()["waiting"]) == (before, None)
+    row.get_by_role("button", name="ID tracks").click()
+    failed = main.get_by_text(re.compile("There aren't 9 tracks to be found"))
+    expect(failed.first).to_be_visible(timeout=60_000)
+    assert plan() == before
+    page.get_by_role("button", name="Dismiss", exact=True).first.click()
+    expect(many).to_have_value("4")
+    many.fill("3")
+    row.get_by_role("button", name="ID tracks").click()
+    expect(main.get_by_text("Tracks ID'd again.", exact=True)).to_be_visible(timeout=60_000)
+    expect(main.get_by_text("It kept the start/end points you set.", exact=True)).to_be_visible()
+    expect(rows).to_have_count(3)
+    expect(many).to_have_value("3")
+    expect(row).to_have_count(0)
+    assert info()["text"] == "Lookup: none\nCount: 3"
+    shoot(page, "review-counted-again")
+    page.get_by_role("button", name="Revert ID changes").click()
+    expect(rows).to_have_count(4)
+    assert plan() == before
+
+    # What its files are to be tagged with, under Edit release info; then the heading has it.
+    heading.get_by_role("button", name="Edit release info").click()
+    heading.get_by_label("Artist", exact=True).fill("TEST Artist")
+    heading.get_by_label("Album", exact=True).fill("TEST White")
+    page.keyboard.press("Enter")
+    expect(heading.get_by_text("TEST Artist – TEST White", exact=True)).to_be_visible()
+    expect(heading.get_by_text("Not released", exact=True)).to_be_visible()
+    heading.get_by_role("button", name="Done").click()
+    # And a release, for when it turns up: a search for what's known of it.
+    heading.get_by_role("button", name="Add a release…").click()
+    box = page.get_by_label("Release info", exact=True)
+    expect(box).to_have_value("TEST Artist TEST White")
+    box.fill("")
+    expect(page.get_by_role("button", name="Not released", exact=True)).to_have_count(0)      # (it is already)
+    box.fill("TEST Artist – TEST White\nLookup: none\nA1 First 0:40\nA2 Second 0:40\nB1 Third 0:40\nB2 Fourth 0:35")
+    expect(heading).to_contain_text("ID tracks will work the tracks out for this release info. It will keep the start/end points you set.")
+    page.get_by_role("button", name="ID tracks", exact=True).click()
+    expect(page.get_by_role("button", name="Track B1: Third")).to_be_visible(timeout=60_000)
+    expect(heading.get_by_role("button", name="Change release…")).to_be_visible()
+
+
 def test_changing_the_release_is_cancelled_stopped_or_fails_in_the_browser(server, page):
     """Each leaves the release and its tracks as they were. Tracks typed out open as they were typed; one that failed says
     why, and can be tried again."""

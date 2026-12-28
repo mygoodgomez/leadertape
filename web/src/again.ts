@@ -3,12 +3,14 @@
 
 import type { FitCheck, IdAgain, Job, Plan, PlanRelease } from "./api";
 import { misfitHint } from "./fit";
+import { notReleased, tracks } from "./unreleased";
 
-/** What "Change release…" opens with: a search for the release there is now. With release info of several lines (tracks
- * typed out, or several links), that, to change: a search would lose what was typed. */
-export function toChangeFrom(info: string | null, release: Pick<PlanRelease, "artist" | "album">): string {
+/** What "Change release…" (or "Add a release…", to a record that isn't released) opens with: a search for the artist and album
+ * there are now. With release info of several lines (tracks typed out, or several links), that, to change: a search would
+ * lose what was typed. */
+export function toChangeFrom(info: string | null, release: Pick<PlanRelease, "artist" | "album" | "source">): string {
   const given = (info ?? "").trim();
-  return given.includes("\n") ? given : [release.artist, release.album].filter(Boolean).join(" ");
+  return given.includes("\n") && release.source !== "none" ? given : [release.artist, release.album].filter(Boolean).join(" ");
 }
 
 type Kept = Pick<IdAgain, "kept_edges" | "kept_left_out">;
@@ -27,10 +29,13 @@ export function keptWords(kept: Kept): string {
     .filter(Boolean).join(" and ");
 }
 
-/** What the run will do, after "ID tracks": "will work the tracks out for this pressing. It will keep …". */
-export function willDo(kept: Kept, picked: boolean): string {
-  const words = keptWords(kept);
-  return `will work the tracks out for ${picked ? "this pressing" : "this release info"}.${words && ` It will keep ${words}.`}`;
+/** What the run will do with this release info, after "ID tracks": "will work the tracks out for this pressing. It will
+ * keep …". */
+export function willDo(kept: Kept, info: string): string {
+  const words = keptWords(kept), unreleased = notReleased(info);
+  const does = unreleased ? unreleased.count === null ? "work out how many tracks there are from the gaps" : `look for ${tracks(unreleased.count)}`
+    : `work the tracks out for ${/^\S+:\/\/\S+$/.test(info.trim()) ? "this pressing" : "this release info"}`;
+  return `will ${does}.${words && ` It will keep ${words}.`}`;
 }
 
 /** Why ID tracks can't start again, or null when it can; "" while there's nothing to say of it yet: nothing's picked, or

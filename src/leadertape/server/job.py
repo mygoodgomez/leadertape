@@ -74,6 +74,8 @@ class JobRecording:
     at: float = 0.0                  # where it starts in the rip's timeline (s)
     note: str | None = None          # what there is to say of the file it's kept as, for the rip's notes: why a take
                                      # that was to be a FLAC is a WAV
+    drops: list[dict] | None = None  # each time the needle was dropped, as the recorder heard it (sound/needle.py's Drop):
+                                     # what the sides of a record that isn't released go by. None: no recorder heard it
 
 
 @dataclass

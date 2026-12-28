@@ -72,6 +72,8 @@ def settle_in(plan: Plan) -> None:
     takes from those around it: its side and its recording, and its place on the record, which is what it's called by if
     the release doesn't have it."""
     every, last = flat(plan.items), None
+    for it in every:
+        it.unlisted = plan.found[it.release_id].not_released
     for n, it in enumerate(found_tracks(plan.items), 1):
         it.place = ""
         it.called = "" if it.extra else it.position or str(it.track.number if it.track and it.track.number else n)
@@ -82,6 +84,33 @@ def settle_in(plan: Plan) -> None:
             it.place = place_of(it, every[:k], every[k + 1:], plan.found[it.release_id].tracks) if it.extra else ""
             it.called = it.position or str(it.track.number if it.track else "")
         last = it
+    call_by_place([it for it in plan.items if it.unlisted], {side.id: side.name for side in plan.sides})
+
+
+def call_by_place(items: list[Item], sides: dict[str | None, str]) -> None:
+    """Call these tracks of a record that isn't released by their places on it: the letter of its side (`sides`: by its
+    id; none, with only one) and its number there. So one that's split or joined moves those after it on, until their
+    files are made: one whose files are keeps its name, and one between two of those has the first's with a letter (A2b).
+    One joined to another is no track of the record's: it's called by the one it's in."""
+    def number(name: str) -> int:
+        return int(re.search(r"\d+", name)[0])
+
+    last: dict[str, str] = {}                            # the last one's name, on each side
+    for k, it in enumerate(items):
+        side = sides.get(it.side) or ""
+        was = last.get(side, f"{side}0")
+        then = next((number(x.made_as) for x in items[k + 1:] if x.made_as and (sides.get(x.side) or "") == side), None)
+        if it.made_as:
+            it.place = it.made_as
+        elif then is None or number(was) + 1 < then:
+            it.place = f"{side}{number(was) + 1}"
+        else:
+            taken = {x.made_as for x in items} | {x.place for x in items[:k]}
+            stem = f"{side}{number(was)}"
+            it.place = next((f"{stem}{x}" for x in LETTERS if f"{stem}{x}" not in taken), f"{stem}z")
+        last[side] = it.called = it.place
+        for x, p in zip(LETTERS, it.parts):
+            p.place = p.called = f"{re.sub('[a-z]$', '', it.place)}{x}"
 
 
 def place_of(it: Item, before: list[Item], after: list[Item], tracks: list[Track]) -> str:
@@ -110,7 +139,8 @@ def place_tracks(plan: Plan) -> None:
     from .sound_code import track_edges
     sound, upper = plan.sound_db()
     found = found_tracks(plan.items)
-    moved = {i: plan.overrides[it.id] for i, it in enumerate(found) if it.id in plan.overrides}
+    # (Those of a record that isn't released stay where they were found: with no lengths, any other gap could be one.)
+    moved = {i: at for i, it in enumerate(found) if (at := plan.overrides.get(it.id, it.change)) is not None}
     segments = dict(zip((it.id for it in found), track_edges.find_segments(
         sound, [it.length_as_found for it in found], overrides=moved, upper=upper, offset=plan.offset)))
     plan.items = arranged(plan.items, segments)

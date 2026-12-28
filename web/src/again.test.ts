@@ -4,15 +4,19 @@ import type { Plan, PlanTrack } from "./api";
 
 const track = (t: Partial<PlanTrack> = {}) => ({ start_set: false, end_set: false, split_off: false, split_after: null, make: true, ...t }) as PlanTrack;
 const plan = (...tracks: Partial<PlanTrack>[]) => ({ tracks: [track(), ...tracks.map(track)] }) as Plan;
-const release = { artist: "Halden Ross", album: "Night Shift EP" };
+const release = { artist: "Halden Ross", album: "Night Shift EP", source: "discogs" };
 
 describe("what Change release… opens with", () => {
   test("a search for the release, when it came from a link, or isn't known", () => {
     expect(toChangeFrom("https://www.discogs.com/release/1\n", release)).toBe("Halden Ross Night Shift EP");
-    expect(toChangeFrom(null, { artist: "Halden Ross", album: "" })).toBe("Halden Ross");
+    expect(toChangeFrom(null, { ...release, album: "" })).toBe("Halden Ross");
   });
   test("the tracks as they were typed, or the links, when there are several lines", () => {
     expect(toChangeFrom("Halden Ross – Night Shift EP\nA1  Track 1\n", release)).toBe("Halden Ross – Night Shift EP\nA1  Track 1");
+  });
+  test("a search for the artist and album typed since, for a record that wasn't released", () => {
+    expect(toChangeFrom("Lookup: none\nCount: 4\n", { ...release, source: "none" })).toBe("Halden Ross Night Shift EP");
+    expect(toChangeFrom("Lookup: none\nCount: 4\n", { artist: "", album: "", source: "none" })).toBe("");
   });
 });
 
@@ -31,9 +35,12 @@ describe("what's kept", () => {
     expect(wouldKeep(plan({ make: false }))).toEqual({ kept_edges: false, kept_left_out: true });
   });
   test("what the run will do", () => {
-    expect(willDo({ kept_edges: true, kept_left_out: false }, true))
+    expect(willDo({ kept_edges: true, kept_left_out: false }, "https://www.discogs.com/release/1"))
       .toBe("will work the tracks out for this pressing. It will keep the start/end points you set.");
-    expect(willDo({ kept_edges: false, kept_left_out: false }, false)).toBe("will work the tracks out for this release info.");
+    const nothing = { kept_edges: false, kept_left_out: false };
+    expect(willDo(nothing, "Halden Ross – Night Shift EP\nA1  Track 1")).toBe("will work the tracks out for this release info.");
+    expect(willDo({ ...nothing, kept_edges: true }, "Lookup: none\nCount: 5")).toBe("will look for 5 tracks. It will keep the start/end points you set.");
+    expect(willDo(nothing, "Lookup: none")).toBe("will work out how many tracks there are from the gaps.");
   });
 });
 

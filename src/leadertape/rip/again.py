@@ -51,7 +51,9 @@ def keep(old: Plan, new: Plan) -> Kept:
     _keep_which(old, new, now)
     for it in arranging.found_tracks(old.items):
         if to := same.get(it.id):
-            to.make, to.tags = it.make, {k: v for k, v in it.tags.items() if v != getattr(to.track, k, None)}
+            to.make = it.make
+            if to.track is None or not it.unlisted:      # (a title typed for want of one goes, once the release has one)
+                to.tags = {k: v for k, v in it.tags.items() if v != getattr(to.track, k, None)}
     _keep_joins(old, new, now, lost)
     _keep_cleaned(old, new, same)
 
@@ -77,8 +79,10 @@ def _places(plan: Plan, overrides: dict[str, float]) -> Places:
 
 def same_tracks(old: Plan, new: Plan, now: Places) -> dict[str, Item]:
     """The new plan's track for each the old plan found (by its id): the one with its title, or else its position. For one
-    the person said is another of its release's, it's the one that's the same stretch of the recording."""
+    the person said is another of its release's, it's the one that's the same stretch of the recording; and so it is for
+    every track, to or from a record that isn't released, whose tracks are only called by their places."""
     olds, news, out = arranging.found_tracks(old.items), arranging.found_tracks(new.items), {}
+    by_time = {it.id for it in olds if it.as_found or it.unlisted or news[0].unlisted}
 
     def pair(alike) -> None:
         for n, it in enumerate(olds):
@@ -89,14 +93,14 @@ def same_tracks(old: Plan, new: Plan, now: Places) -> dict[str, Item]:
                 out[it.id] = news[best[2]]
 
     def by_title(it: Item, to: Item) -> float:
-        score = 0 if it.as_found else similar(it.title, to.title)
+        score = 0 if it.id in by_time else similar(it.title, to.title)
         return score + (it.position == to.position) if score >= ALIKE else 0           # (of two with one title, its place)
 
     for it in olds:
-        if it.as_found and (to := _same_stretch(now[it.id], news)):
+        if it.id in by_time and (to := _same_stretch(now[it.id], news)) and all(to is not x for x in out.values()):
             out[it.id] = to
     pair(by_title)
-    pair(lambda it, to: not it.as_found and bool(it.called) and it.called.upper() == to.called.upper())
+    pair(lambda it, to: it.id not in by_time and bool(it.called) and it.called.upper() == to.called.upper())
     return out
 
 

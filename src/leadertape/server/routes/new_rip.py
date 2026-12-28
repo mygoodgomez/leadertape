@@ -131,12 +131,13 @@ def add(app: FastAPI, shared: Shared) -> None:
                 if answers:
                     question = {"ask": q.ask, "why": q.why, "answers": answers}
             return {"readable": False, "tracks": 0, "releases": [], "read": [], "notes": [], "problem": str(e),
-                    "question": question, "listed": tracks}
+                    "question": question, "listed": tracks, "lookup": True}
         read = [{"artist": b.artist, "album": b.album, "label": b.label, "catno": b.catno, "year": b.year,
-                 "read": tracklist.what(b) if b.link and not b.rows else f"read as {tracklist.what(b)}"}
+                 "read": tracklist.from_gaps(t) if t.not_released else
+                         tracklist.what(b) if b.link and not b.rows else f"read as {tracklist.what(b)}"}
                 for b in t.blocks]
         return {"readable": True, "tracks": t.tracks(), "releases": tracklist.describe(t), "read": read,
-                "notes": t.notes, "problem": "", "question": None, "listed": tracks_listed(t)}
+                "notes": t.notes, "problem": "", "question": None, "listed": tracks_listed(t), "lookup": t.lookup}
 
     # --- searching the catalogs from the release info box (search.py) -----------------------------
 
