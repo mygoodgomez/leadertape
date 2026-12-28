@@ -214,8 +214,8 @@ def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float
     span = [*(["-ss", f"{start:.6f}"] if start is not None else []), *(["-to", f"{end:.6f}"] if end is not None else [])]
     filters = []
     if samples:
-        span, cut = _span(*samples)
-        filters.append(cut)
+        span = _around(*samples)
+        filters.append(_cut(*samples))
     if gain_db:
         filters.append(f"volume={gain_db:.4f}dB:precision=float")
     if fade_in > 0.01:
@@ -237,12 +237,17 @@ def encode(src: Path, dest: Path, fmt: Format, *, sample_rate: int, start: float
         plain_wav_header(dest)
 
 
-def _span(first: int, end: int, rate: int) -> tuple[list[str], str]:
-    """Reading a file from one sample up to another: from a whole second, which ffmpeg starts on exactly, and a filter that
-    cuts it from there."""
+def _around(first: int, end: int, rate: int) -> list[str]:
+    """Reading a file from one sample up to another: from a whole second, which ffmpeg starts on exactly, for `_cut` to cut
+    it from there."""
     s = first // rate
-    return (["-ss", str(s), "-t", str(-(-end // rate) - s + 1)],
-            f"atrim=start_sample={first - s * rate}:end_sample={end - s * rate},asetpts=N/SR/TB")
+    return ["-ss", str(s), "-t", str(-(-end // rate) - s + 1)]
+
+
+def _cut(first: int, end: int, rate: int) -> str:
+    """The filter that cuts what `_around` reads to the samples asked for."""
+    s = first // rate
+    return f"atrim=start_sample={first - s * rate}:end_sample={end - s * rate},asetpts=N/SR/TB"
 
 
 def join(pieces: list[tuple[Path, int, int]], dest: Path, info: dict) -> None:
@@ -258,10 +263,10 @@ def join(pieces: list[tuple[Path, int, int]], dest: Path, info: dict) -> None:
             whole.append((path, a, b))
     args, chains = [], []
     for n, (path, a, b) in enumerate(whole):
-        span, cut = _span(a, b, rate)
-        args += [*span, "-i", str(path)]
-        chains.append(f"[{n}:a:0]{cut},aformat=sample_fmts=flt" + (f":channel_layouts={layout}" if layout else "") + f"[p{n}]")
-    chains.append("".join(f"[p{n}]" for n in range(len(whole))) + f"concat=n={len(whole)}:v=0:a=1[out]")
+        args += [*_around(a, b, rate), "-i", str(path)]
+        chains.append(f"[{n}:a:0]" + _cut(a, b, rate) + ",aformat=sample_fmts=flt" + (f":channel_layouts={layout}" if layout else "")
+                      + f"[p{n}]")
+    chains.append("".join([f"[p{n}]" for n in range(len(whole))]) + f"concat=n={len(whole)}:v=0:a=1[out]")
     run_ffmpeg(["-v", "error", "-y", *args, "-filter_complex", ";".join(chains), "-map", "[out]", *FLOAT_WAV, str(dest)],
                length=sum(b - a for _, a, b in whole) / rate)
 
