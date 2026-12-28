@@ -48,6 +48,16 @@ def refused(e: BaseException) -> bool:
     return isinstance(e, OSError) and e.errno in (errno.EPERM, errno.EACCES)
 
 
+def filled_up(e: BaseException | None) -> bool:
+    """Whether `e`, or what caused it, is a disk with no room left: as Leadertape wrote to it, or as ffmpeg did, which says
+    so in its message."""
+    while e is not None:
+        if (isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT)) or os.strerror(errno.ENOSPC) in str(e):
+            return True
+        e = e.__cause__
+    return False
+
+
 class NotAllowed(LeadertapeError):
     """Leadertape isn't allowed to use `folder`, as a sentence: with, in the Mac app (`app`), where macOS lets it (in
     System Settings' words for this Mac's macOS: macos.py; none on a computer that isn't a Mac), and where another can

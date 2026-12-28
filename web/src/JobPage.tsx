@@ -14,7 +14,7 @@ import { host } from "./host";
 import { makesText } from "./makes";
 import { filesText } from "./tracks";
 import { ripName } from "./names";
-import { goOnLabel, rowsOf, stopLabel } from "./progress";
+import { goOnLabel, rowsOf, stopLabel, unexpected } from "./progress";
 import { go, toTryAgain } from "./nav";
 import { BeforeTracks, RipBar, beforeTracks } from "./RipStages";
 import { IDing, KeepsGoing, Log, StepList, Waiting } from "./Running";
@@ -243,13 +243,13 @@ export function JobPage({ id }: { id: string }) {
 
       {rendering && plan && rows && !reviewing && (
         <>
-          {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} /></div>}
+          {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} kept={plan.kept.length} /></div>}
           {job.status === "queued" && <div className="mt-6"><Waiting job={job} /></div>}
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReveal={reveal} onShow={showFiles} onReview={() => setView("review")} />
             : <MakingBox job={job} plan={plan} events={events} />}
           {active && <p className="mt-4 text-xs text-mute"><KeepsGoing kind="made" /></p>}
-          {job.status !== "done" && <Log events={events} startOpen={job.status === "failed"} />}
+          {job.status !== "done" && <Log events={events} failed={job.status === "failed"} startOpen={unexpected(job)} />}
         </>
       )}
       {job.status === "done" && <ReportModal jobId={id} open={report} onClose={() => setReport(false)} />}
@@ -258,7 +258,7 @@ export function JobPage({ id }: { id: string }) {
       {before && <BeforeTracks job={job} onChanged={reconnect} onJob={setJob} notice={stopped && (
         <div>
           <StoppedNote job={job} />
-          <Log events={events} startOpen={job.status === "failed"} />
+          <Log events={events} failed={job.status === "failed"} startOpen={unexpected(job)} />
         </div>
       )} />}
 

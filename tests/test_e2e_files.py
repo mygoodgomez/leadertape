@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from e2e import (ASKED, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
+from e2e import (ASKED, AWAY, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
                  in_review, live_jobs, made, made_seen, notice_look, resize, shoot, shown_in_finder, until,
                  until_idle)
 
@@ -215,6 +215,70 @@ def second_held(monkeypatch):
     return go_on
 
 
+def failing_at_the_second(monkeypatch, error: Exception):
+    """Making the second track fails with `error`. Returns what puts it right."""
+    from leadertape.rip import encoding
+    encode = encoding.encode_track
+
+    def broken(it, *a, **k):
+        if it.out_title.startswith("Second"):
+            raise error
+        return encode(it, *a, **k)
+
+    monkeypatch.setattr(encoding, "encode_track", broken)
+    return lambda: monkeypatch.setattr(encoding, "encode_track", encode)
+
+
+def test_a_make_that_fills_the_disk_in_the_browser(server, page, monkeypatch):
+    """What failed and why, what's there, and what to press, all in view; the log, with what the Mac said, is folded. The
+    sidebar's label has hazard tape, not a recording's dot. “Try again” makes the track that's left."""
+    from playwright.sync_api import expect
+    put_right = failing_at_the_second(monkeypatch, OSError(28, "No space left on device", "Second.mp3"))
+    page.set_viewport_size({"width": 1100, "height": 700})
+    analysed(page, server)
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    title = page.get_by_text("Making the files failed: the disk filled up", exact=True)
+    expect(title).to_be_in_viewport(ratio=1, timeout=60_000)
+    look = notice_look(title)
+    assert (look["kind"], look["tape"], look["sign"]) == ("failed", True, "look")
+    expect(page.get_by_text("1 of 2 were finished. “Try again” makes the other one.")).to_be_in_viewport(ratio=1)
+    rows = page.locator("section", has=page.get_by_role("heading", name="Making files")).get_by_role("listitem")
+    expect(rows.nth(0)).to_contain_text("Made")
+    expect(rows.nth(1)).to_contain_text("not made")
+    for name in ("Delete rip", "Back to review", "Try again"):
+        expect(page.get_by_role("button", name=name)).to_be_in_viewport(ratio=1)
+    failed = page.get_by_role("list", name="Recent").locator("[data-look]")
+    expect(failed).to_have_attribute("data-look", "failed")
+    said = page.get_by_text("No space left on device")
+    expect(said).to_have_count(0)
+    page.mouse.move(*AWAY)
+    shoot(page, "3f-disk-full")
+    page.get_by_role("button", name="Show the log").click()
+    expect(said).to_be_in_viewport()
+    shoot(page, "3f-disk-full-log")
+    put_right()
+    page.get_by_role("button", name="Try again").click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=60_000)
+
+
+def test_a_make_that_fails_unexpectedly_in_the_browser(server, page, monkeypatch):
+    """A failure nobody foresaw is said as one, and its log is open, at its end: there's nothing better to say. What failed
+    and what to press are in view all the same, as it fails with the page open and once it's opened again."""
+    from playwright.sync_api import expect
+    failing_at_the_second(monkeypatch, ZeroDivisionError("TEST division by zero"))
+    page.set_viewport_size({"width": 1100, "height": 700})
+    analysed(page, server)
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    title = page.get_by_text("Making the files failed unexpectedly: TEST division by zero", exact=True)
+    for _ in range(2):
+        expect(title).to_be_in_viewport(ratio=1, timeout=60_000)
+        expect(page.get_by_role("button", name="Try again")).to_be_in_viewport(ratio=1)
+        expect(page.get_by_role("button", name="Hide the log")).to_be_visible()
+        expect(page.get_by_text("ZeroDivisionError: TEST division by zero")).to_be_visible()
+        page.reload()
+    shoot(page, "3f-unexpected")
+
+
 def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
     """“Make the other one” makes only that: the first track shows as made, with its figures and to play, from the start.
     With the review changed since, the button says it makes them all again, and it does."""
@@ -314,7 +378,8 @@ def test_stopping_the_make_half_way_in_the_browser(server, page, monkeypatch):
     expect(failed).to_be_visible()
     look = notice_look(failed)                                                       # hazard tape over a sign
     assert (look["kind"], look["tape"], look["sign"]) == ("failed", True, "look")
-    expect(page.get_by_role("button", name="Hide details")).to_be_visible()          # the log, open
+    page.get_by_role("button", name="Show the log").click()                          # the log, a press away
+    expect(page.get_by_role("button", name="Hide the log")).to_be_visible()
     box = page.locator("section", has=page.get_by_role("heading", name="Making files"))
     expect(box.get_by_text("stopped at 1 of 2")).to_be_visible()
     shoot(page, "3f-failed")

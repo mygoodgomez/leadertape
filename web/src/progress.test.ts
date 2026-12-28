@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanTrack, ProgressEvent } from "./api";
-import { doneBefore, foundTracks, goOnLabel, idingLine, keepsGoing, landed, plainDetail, queueWords, rowsOf, steps, stopLabel, stoppedWords, timeLeft } from "./progress";
+import { doneBefore, failedWords, foundTracks, goOnLabel, idingLine, keepsGoing, landed, plainDetail, queueWords, rowsOf, steps, stopLabel, stoppedWords, timeLeft, unexpected } from "./progress";
 
 const event = (kind: string, text = "", more: Partial<ProgressEvent> = {}) =>
   ({ kind, text, step: null, fraction: null, at: 1, track: null, overall: null, lufs: null, clicks: null, tracks: null, ...more }) as ProgressEvent;
@@ -131,5 +131,28 @@ describe("a make", () => {
     expect(goOnLabel(2, 1, 4, "4 MP3s")).toBe("Make the other 3");
     expect(goOnLabel(1, 0, 1, "1 MP3")).toBe("Make it again");
     expect(goOnLabel(0, 0, 4, "4 MP3s")).toBe("Make 4 MP3s");
+  });
+});
+
+describe("a rip that failed", () => {
+  const making = (error: string | null) => ({ stage: "render" as const, error });
+  const quicker = "“Try again” uses whatever was already worked out, so it's quicker.";
+  it("says what failed and why, and what trying again makes", () => {
+    expect(failedWords(making("the disk filled up"), 5, 5, 8)).toEqual(
+      ["Making the files failed: the disk filled up", "5 of 8 were finished. “Try again” makes the other 3."]);
+    expect(failedWords(making("the disk filled up"), 7, 7, 8)[1]).toBe("7 of 8 were finished. “Try again” makes the other one.");
+    expect(failedWords(making("the disk filled up"), 5, 0, 8)[1]).toBe(`5 of 8 were finished. ${quicker}`);    // (the review's changed since)
+    expect(failedWords(making("the disk filled up"), 8, 8, 8)[1]).toBe(`8 of 8 were finished. ${quicker}`);
+    expect(failedWords(making(null), 0, 0, 8)).toEqual(["Making the files failed: something went wrong", `No files were made. ${quicker}`]);
+    expect(failedWords({ stage: "analyse", error: "Discogs didn't answer." }, 0, 0, 0)).toEqual(
+      ["ID'ing tracks failed: Discogs didn't answer.", `The recording and its release info are kept. ${quicker}`]);
+  });
+  it("says one nobody foresaw so, and keeps a long reason to its first line", () => {
+    expect(failedWords(making("Unexpected error: division by zero"), 0, 0, 2)[0]).toBe("Making the files failed unexpectedly: division by zero");
+    expect(failedWords(making("ffmpeg failed: no such filter\nError opening output"), 0, 0, 2)[0]).toBe("Making the files failed: ffmpeg failed: no such filter");
+    expect(failedWords(making("x".repeat(500)), 0, 0, 2)[0]).toHaveLength("Making the files failed: ".length + 221);
+    expect(unexpected({ status: "failed", error: "Unexpected error: division by zero" })).toBe(true);
+    expect(unexpected({ status: "failed", error: "the disk filled up" })).toBe(false);
+    expect(unexpected({ status: "failed", error: null })).toBe(false);
   });
 });

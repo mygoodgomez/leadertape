@@ -146,28 +146,36 @@ function logged(events: ProgressEvent[]): { kind: string; text: string }[] {
     : LOGGED.includes(e.kind) ? [{ kind: e.kind, text: e.text }] : []);
 }
 
-export function Log({ events, startOpen = false }: { events: ProgressEvent[]; startOpen?: boolean }) {
+/** What was said along the way, folded. `failed`: it's what there is to look into what went wrong with; `startOpen`: and
+ * there's nothing better to say of it, so it's open. Its end shows, as that's the latest; the page itself scrolls to it only
+ * when it's opened by hand, so a notice above it stays in view. */
+export function Log({ events, failed = false, startOpen = false }: { events: ProgressEvent[]; failed?: boolean; startOpen?: boolean }) {
   const [open, setOpen] = useState(startOpen);
-  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (startOpen) setOpen(true); }, [startOpen]);
+  const box = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
   useEffect(() => {
-    if (open) end.current?.scrollIntoView({ block: "nearest" });
+    if (!open) return;
+    box.current?.scrollTo({ top: box.current.scrollHeight });
+    if (pressed.current) box.current?.scrollIntoView({ block: "nearest" });
+    pressed.current = false;
   }, [open, events.length]);
+  const what = failed ? "the log" : "details";
   const lines = logged(events);
   if (!lines.length) return null;
   return (
     <div className="mt-4">
-      <Button variant="quiet" small className="-ml-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "Hide details" : "Show details"}
+      <Button variant="quiet" small className="-ml-1.5" aria-expanded={open} onClick={() => { pressed.current = !open; setOpen(!open); }}>
+        {open ? `Hide ${what}` : `Show ${what}`}
       </Button>
       {open && (
-        <div className="mt-2 max-h-80 overflow-auto border border-line bg-paper p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
+        <div ref={box} className="mt-2 max-h-80 scroll-mb-20 overflow-auto border border-line bg-paper p-3 font-mono text-xs leading-5 whitespace-pre-wrap">
           {lines.map((e, i) => (
             <div key={i} className={cx(e.kind === "warning" && "font-medium", e.kind === "error" && "bg-hover font-bold")}>
               <span aria-hidden className="mr-2 text-mute select-none">{String(i + 1).padStart(3, "0")}</span>
               {linkify(e.kind === "warning" ? `! ${e.text}` : e.text)}
             </div>
           ))}
-          <div ref={end} />
         </div>
       )}
     </div>

@@ -184,6 +184,29 @@ export function stoppedWords(made: string[], total: number): [string, string] {
   return [`Stopped. ${made.length} of ${total} ${made.length === 1 ? "is" : "are"} made and kept.`, `${list}. ${rest}`];
 }
 
+const UNEXPECTED = "Unexpected error: ";
+const LONGEST_REASON = 220;
+
+/** Whether it failed for a reason nobody foresaw, so all there is to say is in the log: the server marks one. */
+export function unexpected(job: Pick<Job, "status" | "error">): boolean {
+  return job.status === "failed" && !!job.error?.startsWith(UNEXPECTED);
+}
+
+/** What went wrong with one that failed: what failed and why, on a line or two (the rest of a long reason is in the log), and
+ * what's there now and what “Try again” does. `kept`: how many of the `made` tracks it needn't make again. */
+export function failedWords({ stage, error }: Pick<Job, "stage" | "error">, made: number, kept: number, total: number): [string, string] {
+  const making = stage === "render", what = making ? "Making the files" : "ID'ing tracks";
+  const odd = !!error?.startsWith(UNEXPECTED);
+  const why = (odd ? error!.slice(UNEXPECTED.length) : error ?? "something went wrong").trim().split("\n")[0];
+  const title = `${what} failed${odd ? " unexpectedly" : ""}: ${why.length > LONGEST_REASON ? `${why.slice(0, LONGEST_REASON).trimEnd()}…` : why}`;
+  const quicker = "“Try again” uses whatever was already worked out, so it's quicker.";
+  if (!making) return [title, `The recording and its release info are kept. ${quicker}`];
+  if (!made) return [title, `No files were made. ${quicker}`];
+  const left = total - kept;
+  return [title, `${made} of ${total} ${total === 1 ? "was" : "were"} finished. ${!kept || !left ? quicker
+    : `“Try again” makes the other ${left === 1 ? "one" : left}.`}`];
+}
+
 /** What going on with a make that was stopped makes: the tracks not made; or all of them, when the review or a file has
  * changed since (`kept`: how many it needn't make again). `all`: what they come to, "4 MP3s". */
 export function goOnLabel(made: number, kept: number, total: number, all: string): string {
