@@ -2,11 +2,13 @@
 
 import type { Report } from "./api";
 
-/** What the report's about: the record, by its artist and album, and with several releases, how many more. */
+/** What the report's about: the record, by its artist and album, and with several releases, how many more; with neither, as
+ * one that isn't released may have, its recording. */
 export function reportTitle(r: Pick<Report, "releases" | "recording">): string {
   const [first, ...more] = r.releases;
-  if (!first) return r.recording;
-  return `${first.artist} – ${first.album}${more.length ? ` and ${more.length} more` : ""}`;
+  const name = first && [first.artist, first.album].filter(Boolean).join(" – ");
+  if (!name) return r.recording;
+  return `${name}${more.length ? ` and ${more.length} more` : ""}`;
 }
 
 /** What it was made from, and as what: "From “Side A.aif” // MP3 · 320 kbps". */

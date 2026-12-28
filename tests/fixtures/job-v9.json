@@ -9,7 +9,26 @@
       "sample_rate": 48000,
       "at": 0.0,
       "samples": "00000000000000000000000000000000",
-      "note": "Kept as a WAV: there wasn't room on the disk to make a FLAC beside it."
+      "note": "Kept as a WAV: there wasn't room on the disk to make a FLAC beside it.",
+      "drops": [
+        {
+          "at": 3.1,
+          "starts": [
+            7.4,
+            312.0
+          ],
+          "until": 604.2,
+          "ended": true
+        },
+        {
+          "at": 640.0,
+          "starts": [
+            645.5
+          ],
+          "until": 1201.7,
+          "ended": false
+        }
+      ]
     }
   ],
   "unread": null,

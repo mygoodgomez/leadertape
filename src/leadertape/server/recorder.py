@@ -598,7 +598,8 @@ class Recorder:
         else:
             problem = self._problem(msg)
             self.file = msg["file"]
-            self._to_rip(lambda: self.jobs.take_done(self.job, self.folder / msg["file"], seconds, problem, msg.get("note")))
+            self._to_rip(lambda: self.jobs.take_done(self.job, self.folder / msg["file"], seconds, problem, msg.get("note"),
+                                                     self.drops))
             self.result = {"file": msg["file"], "job": self.job, "seconds": seconds, "reason": msg.get("reason"),
                            "problem": problem}
         self.seconds = msg.get("seconds", self.seconds)

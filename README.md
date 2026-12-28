@@ -31,7 +31,7 @@ You need macOS 14 or later, on a Mac with Apple silicon.
 ## How it works
 
 1. **Record** a side, or drop in a recording you already have (WAV, AIFF, FLAC or MP3).
-2. **Say what it is.** Search Discogs and MusicBrainz, paste a link from either or from Bandcamp, or type the tracklist.
+2. **Say what it is.** Search Discogs and MusicBrainz, paste a link from either or from Bandcamp, or type the tracklist. For a white label or a dubplate, say it isn't released: its tracks are found from the gaps.
 3. **Leadertape IDs the tracks:** which ones you recorded, and where each starts and ends.
 4. **Review.** Listen, move a start or end, fix a tag, and choose how much to clean.
 5. **Make files:** MP3, AIFF, WAV, FLAC or ALAC. Your original recording is never changed.

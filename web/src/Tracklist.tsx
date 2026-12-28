@@ -7,8 +7,9 @@ import { everyWhileShown } from "./activity";
 import { Cover } from "./Cover";
 import { useDiscogs } from "./discogs";
 import { Modal, Part } from "./Modal";
-import { FitAnswer, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useReleases, useSearch } from "./ReleaseSearch";
-import { Button, cx, help, Icon, Spinner, Warn } from "./ui";
+import { AsTyped, FitAnswer, LookupCard, PickedCard, SearchResults, isSearch, useLookup, usePick, useReleases, useSearch } from "./ReleaseSearch";
+import { Button, cx, help, Icon, Spinner, Stepper, Warn } from "./ui";
+import { MOST_TRACKS, NOT_RELEASED, asTyped, countSaid, lookedUp, notReleased, withCount } from "./unreleased";
 
 /** "How to type them": the release info's forms, in a modal, for anyone who'd rather read than guess. */
 function FormatHelp() {
@@ -32,6 +33,8 @@ const OPTIONAL_LINES: [string, string][] = [
   ["Genre:", "The genre, which wins over the one worked out from the styles."],
   ["Style:", "Styles, from which the genre is worked out."],
   ["Art:", "A link to a cover image, or an image file's whole path."],
+  ["Lookup: none", "Nothing is looked up. With no tracks typed, the record isn't released: they're found from the gaps."],
+  ["Count: 4", "Under that, how many tracks to find."],
   ["# …", "A line starting with # is ignored."],
 ];
 
@@ -120,7 +123,8 @@ type SearchProps = { memo?: string; fit?: FitCheck | null; onKeep?: () => Promis
  * way back to the results (`backLabel`). A question (is this line the artist or the album?): a button for each answer
  * beside it, and the tracks as read so far under it. Read: each release at the left (`cover`, if there's one yet, and
  * what was read) and the tracks at the right (with no tracks listed, as for a link on its own, the releases across the
- * whole width). Otherwise, what's missing. Under the release, on a rip whose recording is in, whether it fits.
+ * whole width). Otherwise, what's missing. Under the release, on a rip whose recording is in, whether it fits. For a record
+ * that isn't released: its card, where the field was (`none`: whether the empty field offers that).
  * `disabled`: not yet loaded, or no longer to be changed. */
 const BOX_LINES = 6;      // the release info box grows to this many lines, at most, then scrolls
 
@@ -175,9 +179,9 @@ function InfoBox({ text, onText, disabled, box }: {
 }
 
 export function ReleaseInfoField({ text, onText, check, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep,
-  backLabel = "Back to the results", focused = false }: {
+  backLabel = "Back to the results", focused = false, none = true }: {
   text: string; onText: (t: string) => void; check: Checked | null; empty?: ReactNode; cover?: string | null;
-  disabled?: boolean; backLabel?: string; focused?: boolean;       // focused: it's typed in from the start
+  disabled?: boolean; backLabel?: string; none?: boolean; focused?: boolean;       // focused: it's typed in from the start
 } & SearchProps) {
   const discogs = useDiscogs();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -192,7 +196,8 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
   // The pick (from this box's search), and how it fits the recording, when it's still what's in the box.
   const pick = usePick(memo, text);
   const fitNow = fit && fit.link === text.trim() ? fit : null;
-  const lookup = useLookup(text, !!read && read.listed.length > 0 && !/\S+:\/\//.test(text));
+  const typed = !!read && read.listed.length > 0 && !/\S+:\/\//.test(text);
+  const lookup = useLookup(text, typed && read.lookup);
   // The release its link is of: the pressing picked, or, for one that wasn't picked from what was found (pasted, or the
   // page opened again since), as its catalog has it, once it's read.
   const [linkRead] = useReleases(!pick.pressing && (pick.picked || fitNow) ? [text.trim()] : []);
@@ -224,6 +229,12 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
     const lines = text.split("\n").filter((l) => !/^\s*link\s*:/i.test(l));
     onText([lines[0], `Link: ${url}`, ...lines.slice(1)].join("\n"));
   }
+  const unreleased = notReleased(text);
+  if (unreleased) {
+    const leave = (then: string) => { typeAt.current = 0; onText(then); };
+    return <NotReleased count={unreleased.count} disabled={disabled} onCount={(n) => onText(withCount(text, n))}
+      onBack={() => leave("")} onType={() => leave("\n")} />;             // (two lines: what's typed is a list from the start)
+  }
   if (pick.picked && linkRead !== "unread" && !problem) {
     return (
       <div className="@container text-xs" aria-live="polite">
@@ -238,10 +249,18 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
       <InfoBox text={text} onText={onText} disabled={disabled} box={box} />
       <div className="mt-3 text-xs" aria-live="polite">
         {!text.trim() ? (empty ?? (
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-            <p className="text-mute">Or paste a {discogs ? "Discogs, MusicBrainz or Bandcamp" : "MusicBrainz or Bandcamp"} link, or type the tracks, one a line.</p>
-            <FormatHelp />
-          </div>
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <p className="text-mute">Or paste a {discogs ? "Discogs, MusicBrainz or Bandcamp" : "MusicBrainz or Bandcamp"} link, or type the tracks, one a line.</p>
+              <FormatHelp />
+            </div>
+            {none && (
+              <div className="mt-3 flex items-center justify-between gap-4 border-t border-line pt-3">
+                <p className="min-w-0 text-mute"><b className="text-ink">No release</b> // A white label, a dubplate, a test pressing, your own cut, a mix: nothing to look up or type.</p>
+                <Button small disabled={disabled} onClick={() => onText(NOT_RELEASED)}>Not released</Button>
+              </div>
+            )}
+          </>
         )) : searching ? (
           <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
         ) : question ? (
@@ -260,7 +279,8 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
             {/* The tracks at the right; with none listed (a link on its own), what was read takes the whole width. */}
             <div className={cx("grid gap-6", read.listed.length > 0 && "grid-cols-[minmax(0,2fr)_minmax(0,3fr)]")}>
               <div className="space-y-4">
-                {lookup ? <LookupCard found={lookup.found} line={lookup.line} onLink={linked} />
+                {typed && !read.lookup ? <AsTyped onLookup={() => onText(lookedUp(text))} />
+                  : lookup ? <LookupCard found={lookup.found} line={lookup.line} onLink={linked} onNone={() => onText(asTyped(text))} />
                   : fitNow && release ? <PickedCard pressing={release} onBack={null} backLabel={backLabel} />
                   : read.read.map((r, i) => <Release key={i} release={r} cover={i === 0 ? cover : null} />)}
                 {read.notes.map((n) => <p key={n} className="text-mute">{n}</p>)}
@@ -271,6 +291,38 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
           </>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** The record isn't released: what ID tracks does instead of looking it up, how many tracks to find, if it's to be said, and
+ * the ways back: to the search, and to typing the tracks. */
+function NotReleased({ count, disabled, onCount, onBack, onType }: {
+  count: number | null; disabled: boolean; onCount: (n: number | null) => void; onBack: () => void; onType: () => void;
+}) {
+  return (
+    <div role="group" aria-label="Not released" className="text-sm">
+      <div className="flex items-start gap-4">
+        <Cover url={null} className="size-[58px]" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-4">
+            <p className="font-bold">Not released</p>
+            <Button variant="quiet" className="-my-1.5 -mr-1.5 shrink-0" disabled={disabled} onClick={onBack}>Back to the search</Button>
+          </div>
+          <p className="mt-0.5 leading-relaxed text-mute">ID tracks finds the tracks from the gaps in the recording, and names each by where it is on
+            the record: A1, A2, B1… You can title them in the review.</p>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
+        <p>How many tracks? <span className="text-mute">// optional</span></p>
+        <Stepper label="How many tracks?" value={count} max={MOST_TRACKS} disabled={disabled} onChange={onCount} />
+        <p className="min-w-0 flex-[1_1_16rem] text-xs text-mute" aria-live="polite">{countSaid(count)}</p>
+      </div>
+      <p className="mt-4 text-xs text-mute">
+        Does it have a tracklist after all? <button type="button" disabled={disabled} onClick={onType}
+          className="text-ink underline decoration-faint underline-offset-[3px] hover:decoration-ink disabled:text-mute">Type it</button>: a typed list
+        doesn't have to be in any catalogue.
+      </p>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import shared from "../../tests/fixtures/sides.json";
 import { into, played, said, sideNow, sideOf, sidesOf, type Heard, type Side } from "./sides";
 
 const track = (position: string, title: string, time = "") => ({ position, title, time });
@@ -125,12 +126,27 @@ describe("what it says", () => {
     expect(words(heard("playing", 100, on), sidesOf([track("A1", "One"), track("B1", "Two")])!)).toEqual(
       ["Playing", "The release info doesn't say how long this side's tracks are."]);
     expect(words(heard("run_out", 130, [drop(3, [8], 100, true)]), "none")).toEqual(
-      ["Side A has ended", "Flip the record, or press “Stop” if that's all of it."]);
+      ["The side has ended", "Flip the record, or press “Stop” if that's all of it."]);
     expect(words(heard("needle_up", 130, [drop(3, [8], 100, true)]), "none")).toEqual(
       ["Needle's up", "Drop it on the next side, or press “Stop” if that's all of it."]);
     expect(said(heard("run_out", 130, [drop(3, [8], 100, true)]), "none")).toMatchObject({ turned: true, over: true, strip: null });
+    expect(words(heard("playing", 100, on), "unreleased")).toEqual(["Playing", "ID tracks finds the tracks from the gaps, once it's recorded."]);
     // A third side, of a release with two.
     expect(words(heard("playing", 1600, [...overB, drop(1580, [1590], 1600)]))).toEqual(["Playing", "The release info has no side C."]);
+  });
+});
+
+describe("with no release info", () => {
+  test("a side has no letter until there's a second, as one alone could be either", () => {
+    const one = heard("playing", 100, [drop(3, [8], 100)]), two = heard("run_out", 1500, [drop(3, [8], 740, true), drop(790, [795], 1475, true)]);
+    for (const none of ["none", "unsaid", "unreleased"] as const) {
+      expect([said(one, none).name, said(two, none).name, said(two, none).words]).toEqual(["", "B", "Side B has ended"]);
+    }
+  });
+  // The engine reads the same cases for the files' names (tests/test_unreleased.py), so the two never differ.
+  const cases = shared.cases as unknown as { name: string; drops: [number, number[], number | null, boolean][]; side: number }[];
+  test.each(cases)("$name", ({ drops, side }) => {
+    expect(sideNow(drops.map((d) => drop(...d)), null).side).toBe(side);
   });
 });
 

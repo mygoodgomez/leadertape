@@ -121,6 +121,7 @@ function useSides(text: string, check: Checked | null): Sides {
       return each.includes(null) ? "unsaid" : each.flatMap((s) => s!);
     }
     if (!check) return "reading";
+    if (check.readable && !check.lookup && !check.listed.length) return "unreleased";
     return check.readable ? sidesOf(check.listed) ?? "unsaid" : "none";
   }, [text, check, ...releases]); // eslint-disable-line react-hooks/exhaustive-deps
 }
@@ -196,7 +197,7 @@ const AGAIN_TIP = "The recording goes to the Trash (Put Back in Finder brings it
 /** What means starting the side again, at the top of the Recording box, big enough to read from the turntable: what's
  * wrong, what to do about it, the button that does it, and Carry on, which puts it away. More than one at a time is a
  * list in the same warning. `side`: the side to start again, while the take has no other (it can't keep one side and
- * lose the next yet); after that, the button says it's the whole recording that goes. */
+ * lose the next yet), "" when nothing says its letter; after that, the button says it's the whole recording that goes. */
 function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
   status: RecordStatus; side: string | null; busy: boolean; onStartAgain: () => void; onCarryOn: (ids: string[]) => void;
 }) {
@@ -212,8 +213,8 @@ function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
         </ul>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="sure" busy={busy} onClick={onStartAgain}
-            {...help(side ? AGAIN_TIP : "The whole recording goes to the Trash, the sides before this one too (Put Back in Finder brings it back); the rip stays, to record again")}>
-            {side ? `Start side ${side} again` : "Start again"}
+            {...help(side !== null ? AGAIN_TIP : "The whole recording goes to the Trash, the sides before this one too (Put Back in Finder brings it back); the rip stays, to record again")}>
+            {side ? `Start side ${side} again` : side === "" ? "Start the side again" : "Start again"}
           </Button>
           <Button variant="quiet" onClick={() => onCarryOn(restart.map((m) => m.id))}>Carry on</Button>
         </div>

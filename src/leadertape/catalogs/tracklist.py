@@ -21,6 +21,10 @@ page for the release), `Year:`, `Genre:`, `Label:`, `Style:` (style tags, which 
 `Art:` (a cover image URL) and `Tracks:` (which of the release's tracks were recorded, by position:
 `Tracks: A1, B2`). Header names may be misspelt a little ("Albm:").
 
+`Lookup: none` says there's no release to look up. Over a list, it's used as it's typed, and no catalog is asked. With no
+tracks listed, the record is one that isn't released (a white label, a dubplate): its tracks are found from the gaps in
+the recording, as many as `Count: 4` says, or, without it, as many as there are.
+
 Leniency, for text that isn't in that form:
 - A link on its own is a release: its whole tracklist, and the recording decides which tracks are on it.
 - A tracklist copied from a Discogs release page: the title line ("Artist – Album"), the Label, Released
@@ -122,6 +126,13 @@ class Tracklist:
     blocks: list[Block]
     source: str = "other"         # where the text came from: Leadertape (its format), discogs, bandcamp, other
     notes: list[str] = field(default_factory=list)
+    lookup: bool = True           # false (`Lookup: none`): no catalog is asked about what's typed
+    count: int | None = None      # `Count:`: how many tracks to find, for a record that isn't released
+
+    @property
+    def not_released(self) -> bool:
+        """Nothing to look up and nothing listed: its tracks are found from the gaps in the recording."""
+        return not self.lookup and not any(b.has_release_info() for b in self.blocks)
 
     def tracks(self) -> int:
         return sum(len(b.rows) for b in self.blocks)
@@ -162,10 +173,14 @@ HEADER_KEYS = {
     "link": "link", "url": "link", "source": "link", "discogs": "link", "bandcamp": "link", "musicbrainz": "link",
     "art": "art", "artwork": "art", "cover": "art",
     "tracks": "only", "recorded": "only", "recorded tracks": "only",
+    "lookup": "lookup", "look up": "lookup",
+    "count": "count", "track count": "count", "number of tracks": "count",
     # On Discogs pages, and nothing to Leadertape
     "format": "ignore", "country": "ignore", "series": "ignore", "notes": "ignore", "speed": "ignore",
     "rpm": "ignore", "barcode": "ignore", "comment": "ignore", "comments": "ignore",
 }
+# What two of them can say. (Beside a tab, anything else is a track with that title: "Lookup", then its length.)
+SAYS = {"lookup": re.compile(r"(none|no|off)|yes|on", re.I), "count": re.compile(r"([1-9]\d?)(?:\s*tracks?)?", re.I)}
 DISCOGS_KEYS = {"label", "format", "country", "released", "genre", "style"}   # as a Discogs page has them
 HEADER = re.compile(r"^([A-Za-z][A-Za-z .#]{0,22}?)\s*(?::|\t)\s*(.*)$")
 
@@ -306,6 +321,8 @@ class _Parser:
         self.bandcamp = False
         self.typed_header = False            # an Artist: or Album: line
         self.stopped = False                 # past the tracklist on a Discogs page
+        self.lookup = True
+        self.count: int | None = None
 
     @property
     def block(self) -> Block:
@@ -341,6 +358,8 @@ class _Parser:
             if m := HEADER.match(stripped):
                 key, fuzzy = header_key(m.group(1))
                 value = m.group(2).strip()
+                if key in SAYS and value and not SAYS[key].fullmatch(value) and "\t" in stripped:
+                    key = None
                 if key:
                     if fuzzy:
                         self.notes.append(f"Read “{fuzzy}” as {key_name(key)}.")
@@ -431,6 +450,15 @@ class _Parser:
                 self.notes.append(f"Left out “{value}”: it isn't a link.")
         elif key == "art":
             self.block.art = value.strip("<>")
+        elif key in SAYS:
+            said = SAYS[key].fullmatch(value)
+            if not said:
+                self.notes.append(f"Left out “{key_name(key)}: {value}”: it says “none”, or nothing." if key == "lookup" else
+                                  f"Left out “{key_name(key)}: {value}”: it isn't a number of tracks, 1 to 99.")
+            elif key == "lookup":
+                self.lookup = not said[1]
+            else:
+                self.count = int(said[1])
         elif key == "only":
             self.block.only += [t.strip().rstrip(".") for t in re.split(r",|\s+(?=[A-Z]{0,2}\d)", value) if t.strip()]
 
@@ -460,12 +488,20 @@ class _Parser:
         page = self.page or discogs
         for block, entries in zip(self.blocks, self.entries):
             self.make_rows(block, [e for e in entries if isinstance(e, _Line)], page)
+        rows = [r for b in self.blocks for r in b.rows]
+        if self.count and not self.lookup and len(rows) == 1 and rows[0].artist and not (rows[0].position or rows[0].time):
+            self.blocks = [Block(artist=rows[0].artist, album=rows[0].title)]      # (its first line, over no tracks)
         blocks = [b for b in self.blocks if b.has_release_info()]
+        if not blocks and not self.lookup:
+            return self.not_released()
         for b in self.blocks:
             if not b.has_release_info() and (b.artist or b.album) and b is not self.blocks[-1]:
                 self.notes.append(f"Left out {b.artist or b.album}: no tracks under it.")
         if not blocks:
             last = self.blocks[-1]
+            if self.count:
+                raise Unreadable("“Count:” is for a record that isn't released: add a “Lookup: none” line, or type the "
+                                 "tracks, one a line.")
             if last.artist or last.album:
                 raise Unreadable("The tracklist has no tracks under its Artist: and Album: lines.")
             raise Unreadable(nothing())
@@ -480,17 +516,31 @@ class _Parser:
                 b.whole = not b.only
             elif page and not b.only:
                 b.whole = True
-            if not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
+            if self.lookup and not (b.artist or b.album or b.link) and not any(r.artist or r.position or r.time for r in b.rows):
                 raise Unreadable(nothing())
-            for r in b.rows:
+            for r in b.rows if self.lookup else ():      # (who it's by is needed to look it up, not to use it as it is)
                 if not (r.artist or b.artist or b.link) and self.artist_blank:
                     raise Unreadable("Type the artist after “Artist:”.")
                 if not (r.artist or b.artist or b.link):
                     raise Unreadable(f"Line {r.line} has no artist: add an Artist: line, or write the first line "
                                      "as “Artist – Album”, or the track as “Artist – Title”.")
+        if self.count:
+            self.notes.append(f"Left out “Count: {self.count}”: the tracks are listed." if any(b.rows for b in blocks) else
+                              f"Left out “Count: {self.count}”: the release says how many there are.")
+        if not self.lookup and any(b.link for b in blocks):
+            self.notes.append("A link is read, whatever “Lookup:” says.")
         source = ("discogs" if discogs else "bandcamp" if self.bandcamp else
                   "leadertape" if self.typed_header and not page else "other")
-        return Tracklist(blocks=blocks, source=source, notes=list(dict.fromkeys(self.notes)))
+        return Tracklist(blocks=blocks, source=source, notes=list(dict.fromkeys(self.notes)), lookup=self.lookup)
+
+    def not_released(self) -> Tracklist:
+        """A record there's nothing to look up or type of, but for what its files are to be tagged with."""
+        block = next((b for b in reversed(self.blocks) if b.artist or b.album), self.blocks[-1])
+        if block.only:
+            raise Unreadable(f"“Tracks: {', '.join(block.only)}” is which of a release's tracks were recorded. For how many "
+                             "there are, write “Count: 4”.")
+        return Tracklist(blocks=[block], source="leadertape", notes=list(dict.fromkeys(self.notes)), lookup=False,
+                         count=self.count)
 
     def make_rows(self, block: Block, lines: list[_Line], page: bool) -> None:
         if not lines:
@@ -649,11 +699,18 @@ def piped(lines: list[tuple[int, str]]) -> Tracklist:
 
 def describe(t: Tracklist) -> list[str]:
     """One line per release: what Leadertape will do with it."""
+    if t.not_released:
+        return [f"{' – '.join(x for x in (t.blocks[0].artist, t.blocks[0].album) if x) or 'Not released'}: {from_gaps(t)}"]
     out = []
     for b in t.blocks:
         name = " – ".join(x for x in (b.artist, b.album) if x) or "A release"
         out.append(what(b) if b.link and not b.rows else f"{name}: {what(b)}")
     return out
+
+
+def from_gaps(t: Tracklist) -> str:
+    """What Leadertape will do for a record that isn't released."""
+    return (f"{t.count} track{'s' if t.count != 1 else ''}" if t.count else "its tracks") + ", found from the gaps in the recording"
 
 
 def what(b: Block) -> str:

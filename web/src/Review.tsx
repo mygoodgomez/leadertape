@@ -8,7 +8,7 @@ import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck
 import { clock, duration, fileName } from "./format";
 import type { PlanEditor } from "./planEdits";
 import { RecordingChecks, destination } from "./ReviewChecks";
-import { ChangeRelease, IddAgain, type AgainActions } from "./ChangeRelease";
+import { ChangeRelease, CountAgain, IddAgain, type AgainActions } from "./ChangeRelease";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
 import { asItWas, cleanupNow, differs, fixing } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
@@ -59,6 +59,7 @@ export function Review({ job, plan, editor, bar, again }: {
   const [editing, setEditing] = useState<number | null>(null);         // the track that's open
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose info is open under its heading
   const [changing, setChanging] = useState<string | null>(null);       // the release another is being picked for
+  const [count, setCount] = useState<number | null>();                 // another count of tracks to ID (undefined: the one there is)
   const [heard, setHeard] = useState<EdgeRef | null>(null);            // the start or end last asked to be heard
   const [closeUps, setCloseUps] = useCloseUpsOpen();
   const nudge = useRef<number | null>(null);
@@ -401,7 +402,8 @@ export function Review({ job, plan, editor, bar, again }: {
     },
     onDismiss: dismiss, to,
     onEditRelease: (id) => { setEditingRelease(id); if (id && changing) cancelChange(); },
-    onChangeRelease: (id) => { if (id) { setChanging(id); setEditingRelease(null); } else cancelChange(); },
+    onChangeRelease: (id) => { if (id) { setChanging(id); setEditingRelease(null); setCount(undefined); } else cancelChange(); },
+    onCount: (n) => { setCount(n === plan.tracks.length ? undefined : n); if (changing) cancelChange(); },
   };
   const changed = plan.releases.find((r) => r.id === changing);
   const opened = editing === null ? null : plan.tracks[editing];
@@ -513,6 +515,9 @@ export function Review({ job, plan, editor, bar, again }: {
         } />
         <TrackList plan={plan} checks={placed.tracks} releaseChecks={placed.releases} open={editing} editingRelease={editingRelease}
           changing={changed ? { release: changed.id, box: <ChangeRelease job={job} plan={plan} release={changed} actions={again} /> } : null}
+          counting={count === undefined ? null : {
+            count, box: <CountAgain job={job} plan={plan} count={count} onCancel={() => setCount(undefined)} actions={again} />,
+          }}
           jobId={job.id} playing={heard && { edge: heard, loading: playerState.loading }} actions={actions} />
         <Notes notes={job.recording_note ? [job.recording_note, ...plan.notes] : plan.notes} />
       </section>

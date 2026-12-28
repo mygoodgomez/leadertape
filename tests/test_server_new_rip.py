@@ -55,13 +55,17 @@ def test_tracklist_check(client):
                            "read": "read as 2 tracks"}],
                  "problem": "", "question": None,
                  "listed": [{"position": "A1", "title": "First", "artist": "", "time": "0:35"},
-                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}]}
+                            {"position": "A2", "title": "Second", "artist": "", "time": "0:20"}], "lookup": True}
     r = client.post("/api/tracklist/check", json={"text": "https://www.discogs.com/release/123-TEST"}).json()
     assert r["readable"] and r["tracks"] == 0 and r["releases"][0].startswith("Discogs release 123: the whole release")
     assert r["read"][0]["read"] == r["releases"][0] and not r["read"][0]["artist"]    # a link on its own: no name yet
     assert r["listed"] == []                                       # a link's tracks aren't known until it's looked up
     r = client.post("/api/tracklist/check", json={"text": "Artsit: TEST Artist\nAlbum: X\nA1 Y"}).json()
     assert r["notes"] == ["Read “Artsit” as Artist."]
+    r = client.post("/api/tracklist/check", json={"text": "Lookup: none\nCount: 4"}).json()
+    assert (r["readable"], r["lookup"], r["tracks"], r["listed"]) == (True, False, 0, [])
+    assert r["read"][0]["read"] == "4 tracks, found from the gaps in the recording"
+    assert client.post("/api/tracklist/lookup", json={"text": f"Lookup: none\n{TRACKLIST}"}).json()["found"] is None
     r = client.post("/api/tracklist/check", json={"text": "1. First 1:00"}).json()
     assert not r["readable"] and "no artist" in r["problem"] and r["question"] is None
 

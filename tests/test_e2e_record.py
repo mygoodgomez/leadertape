@@ -137,9 +137,9 @@ def test_record_in_the_browser(record_server, page):
     assert (look["kind"], look["sign"]) == ("look", "look")
     warning = again.locator("xpath=ancestor::*[@data-notice][1]")
     expect(warning.get_by_role("listitem")).to_have_text(re.compile(r"times\.\s*Turn the gain down about \d+ dB, then start this side again\.$"))
-    expect(warning.get_by_role("button")).to_have_text(["Start side A again", "[Carry on]"])
+    expect(warning.get_by_role("button")).to_have_text(["Start the side again", "[Carry on]"])
     expect(warning.locator(".tape")).to_have_count(1)                      # only the button's, which throws the side away
-    expect(warning.get_by_role("button", name="Start side A again").locator(".tape")).to_have_count(1)
+    expect(warning.get_by_role("button", name="Start the side again").locator(".tape")).to_have_count(1)
     expect(warning.get_by_role("listitem")).to_have_attribute("aria-description", re.compile(r"^Clipped [\d,]+ times, first at 0:1"))
     # The sign runs down the whole side of the notice, and only it is orange: the words beside it are ink.
     sign = again.locator("xpath=ancestor::*[@data-notice][1]/*[@data-sign]")

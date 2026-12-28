@@ -9,15 +9,16 @@ import { Cover } from "./Cover";
 import { MISFIT_TIP, fitSaid } from "./fit";
 import { duration } from "./format";
 import { Brackets, Button, cx, help, Label, Sign, Spinner, Warn } from "./ui";
+import { notReleased } from "./unreleased";
 
 export const SEARCH_FROM = 4;              // characters: a shorter line isn't searched
 const WAIT = 1000;                         // (ms) after the last key
 const SHOWN = 5;                           // pressings an album shows before "N more pressings"
 
-/** Whether the text is a search: one line (Return starts a typed list), not a link. */
+/** Whether the text is a search: one line (Return starts a typed list), not a link, nor saying it isn't released. */
 export function isSearch(text: string): boolean {
   const line = text.trimStart();
-  return line.trim() !== "" && !line.includes("\n") && !/^\S+:\/\//.test(line.trim());
+  return line.trim() !== "" && !line.includes("\n") && !/^\S+:\/\//.test(line.trim()) && !notReleased(line);
 }
 
 /** The words searched for: the line, its spaces tidied (as the server tidies them). */
@@ -281,11 +282,18 @@ function PressingRow({ pressing: p, label, shared, onPick }: {
           <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
           <span className="truncate text-ink-2 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
         </span>
-        <span className="mr-2.5 inline-flex h-control items-center border border-ink bg-panel px-2.5 transition-colors group-hover/row:bg-ink group-hover/row:text-paper group-focus-visible/row:bg-ink group-focus-visible/row:text-paper">
-          Select
-        </span>
+        <RowButton>Select</RowButton>
       </button>
     </li>
+  );
+}
+
+/** What pressing a row does, at its end: it turns over with the row. */
+function RowButton({ children }: { children: string }) {
+  return (
+    <span className="mr-2.5 inline-flex h-control items-center border border-ink bg-panel px-2.5 transition-colors group-hover/row:bg-ink group-hover/row:text-paper group-focus-visible/row:bg-ink group-focus-visible/row:text-paper">
+      {children}
+    </span>
   );
 }
 
@@ -442,8 +450,11 @@ export function useLookup(text: string, listed: boolean): { found: Pressing; lin
 }
 
 /** "ID tracks will use": the release the lookup found for a typed list, and "Not this one?", which opens the others
- * found for its artist and album. Picking another adds its link to the list, under the first line. */
-export function LookupCard({ found, line, onLink }: { found: Pressing; line: string; onLink: (link: string) => void }) {
+ * found for its artist and album. Picking another adds its link to the list, under the first line; "None of these"
+ * has the list used as it is (`onNone`). */
+export function LookupCard({ found, line, onLink, onNone }: {
+  found: Pressing; line: string; onLink: (link: string) => void; onNone: () => void;
+}) {
   const [others, setOthers] = useState(false);
   const searching = useSearch(others ? line : "");
   const answer = answers.get(words(line));
@@ -465,9 +476,31 @@ export function LookupCard({ found, line, onLink }: { found: Pressing; line: str
         <button type="button" onClick={() => setOthers(true)} className="group/b">
           <Brackets> Not this one?{more ? ` ${more} more` : ""} </Brackets>
         </button>
-      ) : searching && (
-        <SearchResults searching={searching} onPick={(p) => onLink(p.link)} />
+      ) : (
+        <>
+          {searching && <SearchResults searching={searching} onPick={(p) => onLink(p.link)} />}
+          <button type="button" onClick={onNone}
+            className="group/row flex w-full items-center gap-3 border-y border-line py-1.5 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-accent">
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold">None of these</span>
+              <span className="block text-xs text-mute">Use the list as typed, and look nothing up.</span>
+            </span>
+            <RowButton>Select</RowButton>
+          </button>
+        </>
       )}
+    </div>
+  );
+}
+
+/** For a typed list that isn't to be looked up: what's done with it, and the way back to looking it up (`onLookup`). */
+export function AsTyped({ onLookup }: { onLookup: () => void }) {
+  return (
+    <div className="space-y-3">
+      <Label><span className="font-bold text-ink">ID tracks will use</span> // your list as typed</Label>
+      <p className="text-ink-2">No lookup: the titles, order and lengths are the ones you typed. No cover, year or label is borrowed
+        from a release with a similar name.</p>
+      <button type="button" onClick={onLookup} className="group/b"><Brackets> Look it up after all </Brackets></button>
     </div>
   );
 }

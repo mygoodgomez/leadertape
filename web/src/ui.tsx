@@ -428,6 +428,29 @@ export function NumberField({ label, value, step, min, max, onCommit }: {
   );
 }
 
+/** A small whole number, one up or down at a time, or typed. Empty (null) is a choice of its own, a step under the least,
+ * for one that needn't be said. */
+export function Stepper({ label, value, min = 1, max, onChange, disabled = false }: {
+  label: string; value: number | null; min?: number; max: number; onChange: (v: number | null) => void; disabled?: boolean;
+}) {
+  const step = "w-7 enabled:hover:bg-ink enabled:hover:text-paper disabled:cursor-not-allowed disabled:text-faint";
+  return (
+    <div className={cx("flex h-control shrink-0 items-stretch border bg-panel text-sm", disabled ? "border-dashed border-faint" : "border-ink")}>
+      <button type="button" aria-label={`${label}: one fewer`} className={step} disabled={disabled || value === null}
+        onClick={() => onChange(value! > min ? value! - 1 : null)}>−</button>
+      <input type="number" aria-label={label} value={value ?? ""} min={min} max={max} disabled={disabled} placeholder="–"
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (!e.target.value) onChange(null);
+          else if (Number.isInteger(v) && v >= min && v <= max) onChange(v);
+        }}
+        className="tabular w-10 border-x border-ink bg-panel text-center placeholder:text-mute focus:bg-paper focus:outline-none disabled:border-faint disabled:text-mute" />
+      <button type="button" aria-label={`${label}: one more`} className={step} disabled={disabled || value === max}
+        onClick={() => onChange(value === null ? min : value + 1)}>+</button>
+    </div>
+  );
+}
+
 /** On or off: a square that slides along a hairline box, the box filled in ink when on. One that stands for several others
  * has a third way to be, "some": its square halfway, in ink. Pressed there, it's on. */
 export function Switch({ checked, onChange, label, disabled }: {

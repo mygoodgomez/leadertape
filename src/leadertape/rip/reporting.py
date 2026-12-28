@@ -96,7 +96,7 @@ def gather(plan: Plan, *, dry_run: bool, report: Report | None = None) -> Report
         seg = it.segment
         folder = plan.folder_of(it)
         tracks.append(ReportTrack(
-            artist=it.out_artist, title=it.out_title,
+            artist=plan.artist_of(it), title=it.out_title,
             files=[f.name for f in files.values()], formats=[output.FORMATS[f].name for f in files],
             folder=relative(folder, plan.folder) if files and folder != plan.folder else None,
             release=release_of[it.release_id],
@@ -175,7 +175,7 @@ def file_column(t: ReportTrack) -> str:
     """A track's files: 'Artist - Title.mp3', or 'Artist - Title (AIFF, MP3)' for several formats, after its
     folder if that isn't the rip's; 'Artist - Title' when there are none."""
     if not t.files:
-        return f"{t.artist} - {t.title}"
+        return f"{t.artist} - {t.title}" if t.artist else t.title
     shown = t.files[0] if len(t.files) == 1 else f"{Path(t.files[0]).stem} ({', '.join(t.formats)})"
     return f"{t.folder}/{shown}" if t.folder else shown
 

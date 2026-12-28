@@ -31,7 +31,7 @@ from leadertape.server.app import STATIC, create_app
 from leadertape.server.recorder import READY_S, STOP_S
 from leadertape.server.shell import KEEP_ALIVE_S
 
-from conftest import offline, stop_jobs
+from conftest import TWO_SIDES, make_recording, offline, stop_jobs
 
 try:
     from playwright import sync_api as playwright
@@ -336,6 +336,38 @@ def search_server(offline_rip, tmp_path):
                      services=lambda opts: offline(catalogs=[ferric, brainz]), fake_input={"file": None})
     for url in serve(app):
         yield url, ferric, brainz
+
+
+class NotAsked:
+    """A catalog that fails the test if it's asked for anything."""
+    name, label, searchable = "musicbrainz", "MusicBrainz", True
+
+    def __init__(self):
+        self.asked = []
+
+    def _ask(self, *a):
+        self.asked.append(a)
+
+    find = read = same_pressing = _ask
+
+    def search(self, line, turn):
+        self._ask(line)
+        return []
+
+
+@pytest.fixture
+def white_label_server(tmp_path):
+    """A server with a recording of both sides of a record that isn't released (conftest.TWO_SIDES) in its Recordings folder,
+    and a catalog that keeps what it's asked, which is to be nothing."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    make_recording(inbox / RECORDING, TWO_SIDES)
+    catalog = NotAsked()
+    app = create_app(inbox, tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(catalogs=[catalog]), fake_input={"file": None})
+    for url in serve(app):
+        yield url, catalog
+    assert catalog.asked == []
 
 
 served = {}        # each server's app, by its address, for a test that puts a rip where no button can

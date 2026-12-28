@@ -23,10 +23,12 @@ load it, so they import it themselves.
 """
 
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 import math
 import os
+import re
 import time
 import typing
 from collections.abc import Callable
@@ -57,10 +59,11 @@ PLACED_BY_EDGES = ("cut_off", "not_found")
 
 NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
 # What a track (`Item`) has from ID'ing it (with its release's own track), and from the last make of its files.
-MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side")
+MEASURED = ("id", "title", "artist", "album", "listed", "catno", "release_id", "recording", "side", "change")
 MADE = ("files", "gain", "out_peak", "out_lufs", "cleaned", "clean_stats", "lufs_before", "limiter", "limiting_db",
-        "cap_hit")
+        "cap_hit", "made_as")
 MADE_REPORT = ("checks", "notes", "chain", "cleanup_notes")
+PLACE = re.compile(r"“[A-Z]?\d+[a-z]?”")              # a track called by its place, in what a check says
 MIN_TRACK = 1.0          # the shortest a track can be trimmed to (s)
 MARK_SEARCH = 2.0        # the longest stretch a marked click is looked for in (s)
 GAP_NEAR = 6.0           # a gap this near (s) to where the release has a track end is where it could end
@@ -114,6 +117,8 @@ class Item:
     track: Track | None = None
     recording: str = ""             # the recording it's a stretch of: its checksum
     side: str | None = None         # the side it's on: its id
+    change: float | None = None     # on a record that isn't released: where the change after it was found (s, analysed
+    #                                 audio), which it's kept at (unreleased.py). None: it's found again from the lengths
     segment: Segment | None = None
     tags: dict[str, str] = field(default_factory=dict)   # title / artist corrected by hand
     files: dict[str, Path] = field(default_factory=dict)    # format → its file, in the order the formats were chosen
@@ -126,6 +131,7 @@ class Item:
     limiter: str = ""               # which limiter ran, if one did
     limiting_db: float = 0.0        # roughly how much it took off the peaks
     cap_hit: bool = False
+    made_as: str = ""               # what its place on the record was called then
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
     make: bool = True               # whether it gets a file: False, the person left it out
@@ -133,7 +139,8 @@ class Item:
     cut: float | None = None        # where it was split off the track before it (s, analysed audio); None: ID tracks found it
     joined: bool = False            # it's one file with the track before it, whose `parts` it's in
     parts: list["Item"] = field(default_factory=list)      # the tracks joined to it, in order: they aren't in the list
-    place: str = ""                 # for one split off that the release doesn't have: where on the record it is ("B3")
+    place: str = ""                 # for one the release doesn't have, or with no release: where on the record it is ("B3")
+    unlisted: bool = False          # its record isn't released, so there's no list for it to be on
     called: str = ""                # its position, or its number, or with neither, its place among the tracks found
     as_found: dict | None = None    # once the person said which of the release's tracks it is: what ID tracks had it as
     #                                 (its title, artist, listed and track)
@@ -173,7 +180,12 @@ class Item:
     @property
     def extra(self) -> bool:
         """Whether the release doesn't have it, by the person's own doing: it was split off, or they said so."""
-        return self.track is None and (self.cut is not None or self.as_found is not None)
+        return self.track is None and not self.unlisted and (self.cut is not None or self.as_found is not None)
+
+    @property
+    def named(self) -> str:
+        """What it's called as ID tracks finds it."""
+        return self.title or self.place
 
     @property
     def out_title(self) -> str:
@@ -337,6 +349,7 @@ class Plan:
     # What's wrong with the turntable or what recorded it that can be fixed in the files (rig.py): none for a rip whose
     # tracks were ID'd before it could be.
     faults: list[Fault] = field(default_factory=list)
+    recorded: str | None = None     # when it was recorded (inputs.recording_time). None: a rip from before it was kept
     started: float = field(default_factory=time.time)
     releases: dict[str, Release] = field(init=False)      # those found, with what was changed of them
     levels: "tuple[np.ndarray, np.ndarray] | None" = field(default=None, init=False, repr=False)      # (see sound_db)
@@ -433,12 +446,22 @@ class Plan:
         return [it for it in self.items if it.make]
 
     @property
+    def rip_name(self) -> str:
+        """What a rip of a record with no artist or title is called in its files' names: "Rip of Dec 8, 18.40"."""
+        d = dt.datetime.fromisoformat(self.recorded or self.date)
+        return f"Rip of {d:%b} {d.day}" + (f", {d:%H.%M}" if self.recorded else "")
+
+    def artist_of(self, it: Item) -> str:
+        """Who a track is by: whoever its record is, for one that nothing says it of."""
+        return it.out_artist or self.releases[it.release_id].artist
+
+    @property
     def base_name(self) -> str:
         """The release's name (the first, when there are several), for the report, so rips recorded
         on the same day, which share a folder, each keep theirs."""
         from .tagging import safe_filename
         rel = self.releases[(self.making or self.items)[0].release_id] if self.items else None
-        name = f"{rel.artist} - {rel.album}" if rel else self.recording.stem
+        name = " - ".join(filter(None, (rel.artist, rel.album))) or self.rip_name if rel else self.recording.stem
         if len(self.releases) > 1:
             name += f" + {len(self.releases) - 1} more"
         return safe_filename(name)
@@ -456,14 +479,26 @@ class Plan:
     # --- what's made, and where --------------------------------------------------------------------
 
     def values(self, it: Item) -> dict[str, str]:
-        """The template fields for a track (see output.FIELDS)."""
+        """The template fields for a track (see output.FIELDS). One with no artist or album (from a record that wasn't
+        looked up) has the rip's name for what's missing, so its files don't lie loose, or are only called A1."""
         rel = self.releases[it.release_id]
         label, catno = output.label_and_catno(rel.label, it.catno)
-        number = it.track.number if it.track else 0
-        return {"artist": it.out_artist, "title": it.out_title, "album": rel.album, "album_artist": rel.artist,
+        number, total = self.number_of(it)
+        artist, album = self.artist_of(it), rel.album
+        if not rel.looked_up:
+            album = album or ("" if rel.artist else self.rip_name)
+            artist = artist or album
+        return {"artist": artist, "title": it.out_title, "album": album, "album_artist": rel.artist,
                 "label": label, "catno": catno, "year": rel.year, "genre": rel.genre,
                 "position": it.position, "number": f"{number:02d}" if number else it.place,
-                "total": str(rel.total) if rel.total else "", "date": self.date}
+                "total": str(total) if total else "", "date": self.date}
+
+    def number_of(self, it: Item) -> tuple[int, int]:
+        """A track's number and how many there are, for its tags (0: not known): its release's, or, on a record that isn't
+        released, its place in the list."""
+        if it.unlisted:
+            return next(n for n, x in enumerate(self.items, 1) if x is it), len(self.items)
+        return it.track.number if it.track else 0, self.releases[it.release_id].total
 
     def folder_of(self, it: Item) -> Path:
         """The folder a track's files go in (in a subfolder per format, with more than one)."""
@@ -486,8 +521,10 @@ class Plan:
         used: set[tuple[str, str]] = set()
         out = []
         for it in self.items:
-            folder = self.folder_of(it)
-            base = output.file_name(spec.name, self.values(it))
+            folder, values = self.folder_of(it), self.values(it)
+            if it.unlisted and values["title"] == values["position"] and "{title}" in spec.name:
+                values["position"] = ""                  # (its place is its title: once will do)
+            base = output.file_name(spec.name, values)
             name, n = base, 2
             while (str(folder).lower(), name.lower()) in used:
                 name, n = f"{base} ({n})", n + 1
@@ -729,13 +766,23 @@ class Plan:
                 or (c.kind == "speed" and c.about != WRONG and self.options.fix_speed)
                 or self.fix_for(c) in self.options.fixes}
 
+    def text_of(self, c: Check) -> str:
+        """What a check says, with its tracks called what they are now: on a record that isn't released, their places move
+        as one's split or joined."""
+        i = self.place_of(c)
+        if i is None or not self.items[i].unlisted:
+            return c.text
+        names = [it.out_title for it in self.items[i:i + (2 if c.kind == "split" else 1)]]
+        return PLACE.sub(lambda m: f"“{names.pop(0)}”", c.text, count=len(names))
+
     def to_check(self) -> list[Check]:
         """The uncertain splits and warnings as they stand (less what a correction turned on deals with), then those
         from making the MP3s. Not those about a track that's left out: they're there again once it isn't."""
         done = self.corrected()
         found = [c for c in self.report.open() if c.id not in done and c.kind not in FYI and self._matters(c)]
         made = [c for c in self.result.open() if c.made and c.kind not in FYI and self._matters(c)] if self.result else []
-        return sorted(found, key=lambda c: c.kind != "split") + made            # (sorted keeps their order)
+        return [dataclasses.replace(c, text=self.text_of(c))
+                for c in (*sorted(found, key=lambda c: c.kind != "split"), *made)]             # (sorted keeps their order)
 
     def _matters(self, c: Check) -> bool:
         """Whether a check is about something that's made: a track that isn't left out, or for a track change, either of
@@ -1049,7 +1096,7 @@ class Plan:
         return as_json.dump({
             "version": migrate.PLAN_VERSION,
             "measured": {
-                "started": self.started, "date": self.date, "recordings": self.recordings,
+                "started": self.started, "date": self.date, "recorded": self.recorded, "recordings": self.recordings,
                 "releases": self.found,
                 "tracks": [{name: (it.as_found or {}).get(name, getattr(it, name)) for name in MEASURED}
                            | {"release_track": self.release_track(it, found=True)}
@@ -1133,7 +1180,7 @@ class Plan:
                    overrides=as_json.load(dict[str, float], decided["splits"]),
                    release_edits={key: e for key, e in decided["releases"].items() if key in found}, result=result,
                    noise=as_json.load(NoiseMap, derived["noise"]), marks=as_json.load(list[Mark], decided["marks"]),
-                   started=measured["started"])
+                   recorded=measured["recorded"], started=measured["started"])
 
     def save(self, path: Path) -> None:
         tmp = path.with_suffix(".tmp")

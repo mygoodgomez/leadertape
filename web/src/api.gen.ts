@@ -973,6 +973,7 @@ export interface TracklistCheck {
   problem: string;
   question: TracklistQuestion | null;
   listed: ListedTrack[];
+  lookup: boolean;
 }
 
 export interface TracklistEdit {

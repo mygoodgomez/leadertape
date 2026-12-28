@@ -13,8 +13,9 @@ export interface SideTrack { position: string; title: string; seconds: number | 
 /** A side of the release. `seconds`: how long its tracks are together, null when it doesn't say one's. */
 export interface Side { name: string; tracks: SideTrack[]; seconds: number | null }
 
-/** The release's sides, or why there are none: no release info, still being read, or none that says its sides. */
-export type Sides = Side[] | "none" | "reading" | "unsaid";
+/** The release's sides, or why there are none: no release info, still being read, none that says its sides, or a record that
+ * isn't released. */
+export type Sides = Side[] | "none" | "reading" | "unsaid" | "unreleased";
 
 /** What the recorder has heard. */
 export interface Heard { state: LiveState | null; seconds: number; drops: RecordDrop[]; locked: boolean }
@@ -98,7 +99,7 @@ export interface Said {
   sign: "live" | "flip" | "done" | null;
   turned: boolean;                   // the side's over: the panel's turned over, to be seen from across the room
   over: boolean;                     // and with it the record, as far as can be told
-  name: string;                      // the side's letter
+  name: string;                      // the side's letter; "" while nothing says which it is: the first, with no release info
   last: boolean;                     // the release has no side after it
   strip: { next: boolean; side: Side; at: number | null; state: "ahead" | "playing" | "over" } | null;    // the side's tracks (the next side's, between sides)
 }
@@ -111,7 +112,8 @@ export function said({ state, seconds: now, drops, locked }: Heard, known: Sides
   const sides = typeof known === "string" ? null : known;
   const { side: n, on, heard } = sideNow(drops, sides);
   const side = sides?.[n], next = sides?.[n + 1];
-  const name = side?.name ?? letter(n);
+  const name = side?.name ?? (sides || n ? letter(n) : "");          // (one side alone could be any: its files aren't called A1 either)
+  const ending = `${name ? `Side ${name}` : "The side"} has ended`;
   const last = !!sides && n >= sides.length - 1;
   const music = on.at(-1)?.starts.length ? on.at(-1)!.until! : null;       // when there was last music, since the needle was dropped
   const quiet = state !== "playing" && music !== null;
@@ -129,6 +131,7 @@ export function said({ state, seconds: now, drops, locked }: Heard, known: Sides
   const unsaid = known === "none" ? "Release info would say which track, and how long is left."
     : known === "reading" ? "Reading the release info."
     : known === "unsaid" ? "The release info doesn't say which side each track is on."
+    : known === "unreleased" ? "ID tracks finds the tracks from the gaps, once it's recorded."
     : !side ? `The release info has no side ${name}.`
     : "The release info doesn't say how long this side's tracks are.";
   const flip = !sides ? "Flip the record, or press “Stop” if that's all of it."
@@ -136,7 +139,7 @@ export function said({ state, seconds: now, drops, locked }: Heard, known: Sides
 
   if (state === "needle_up" || (state === "waiting" && drops.length)) {
     if (!drops.some((d) => d.starts.length)) return say("Drop the needle", "On the smooth edge, before the music starts.");
-    if (heard && last) return say(`Side ${name} has ended`, "That's the whole record. Press “Stop”.", { ...ended, sign: "done" });
+    if (heard && last) return say(ending, "That's the whole record. Press “Stop”.", { ...ended, sign: "done" });
     if (heard) return say("Needle's up", next ? `Drop it on side ${next.name}.` : "Drop it on the next side, or press “Stop” if that's all of it.",
       { ...ended, sign: "flip" });
     return say("Needle's up", on.some((d) => d.starts.length) ? "Drop it again to carry on." : `Drop it on side ${name}.`);
@@ -148,8 +151,8 @@ export function said({ state, seconds: now, drops, locked }: Heard, known: Sides
   // Only the groove's noise for a while: the side's over. (A quiet passage can sound the same, so when the release says
   // there's a minute of the side or more to come, it takes a minute of nothing, or the needle going round.)
   if (state === "run_out" && (locked || at === null || side!.seconds! - at < 60 || now - music! >= 60)) {
-    return last ? say(`Side ${name} has ended`, "That's the whole record. Press “Stop”.", { ...ended, sign: "done" })
-      : say(`Side ${name} has ended`, flip, { ...ended, sign: "flip" });
+    return last ? say(ending, "That's the whole record. Press “Stop”.", { ...ended, sign: "done" })
+      : say(ending, flip, { ...ended, sign: "flip" });
   }
   if (state === "playing") {
     if (at === null) return say("Playing", unsaid, { sign: "live" });

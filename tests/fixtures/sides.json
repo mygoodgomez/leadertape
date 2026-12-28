@@ -1,0 +1,17 @@
+{
+ "what": "Which side of a record each needle drop is on, with no release info to go by. Read by the engine's test (tests/test_unreleased.py) and the page's (web/src/sides.test.ts), so that the files and the Recording page never differ. `drops`: when the needle was dropped, when the music started after it, when there was last music, and whether it got to the run-out. `side`: the one playing after the last drop (0 for A). `sides`: the drops with music on each.",
+ "cases": [
+  {"name": "nothing yet", "drops": [], "side": 0, "sides": []},
+  {"name": "one side", "drops": [[3, [8, 240], 737, false]], "side": 0, "sides": [[0]]},
+  {"name": "two sides", "drops": [[3, [8], 737, true], [760, [765], 1400, true]], "side": 1, "sides": [[0], [1]]},
+  {"name": "a needle lifted a minute in and put back", "drops": [[3, [8], 68, false], [75, [80], 700, true]], "side": 0, "sides": [[0, 1]]},
+  {"name": "a needle lifted twice, five minutes in all", "drops": [[3, [8], 158, false], [165, [170], 320, false], [330, [335], 600, false]], "side": 1, "sides": [[0, 1], [2]]},
+  {"name": "a short side that got to its run-out", "drops": [[3, [8], 210, true], [240, [245], 400, false]], "side": 1, "sides": [[0], [1]]},
+  {"name": "a short side turned over before its run-out", "drops": [[3, [8], 210, false], [240, [245], 400, false]], "side": 0, "sides": [[0, 1]]},
+  {"name": "a needle put back on the same side after more than five minutes", "drops": [[3, [8], 320, false], [340, [345], 700, true]], "side": 1, "sides": [[0], [1]]},
+  {"name": "five minutes of music, to the second", "drops": [[3, [8], 308, false], [340, [], null, false]], "side": 1, "sides": [[0]]},
+  {"name": "a second short of it", "drops": [[3, [8], 307, false], [340, [], null, false]], "side": 0, "sides": [[0]]},
+  {"name": "drops with no music", "drops": [[3, [], null, false], [20, [], null, false], [40, [45], 800, false], [810, [], null, false], [820, [825], 1200, false]], "side": 1, "sides": [[2], [4]]},
+  {"name": "three sides", "drops": [[3, [8], 737, true], [760, [765], 1400, true], [1430, [1436], 2000, false]], "side": 2, "sides": [[0], [1], [2]]}
+ ]
+}

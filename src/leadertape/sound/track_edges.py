@@ -268,7 +268,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
     where the needle was up (see `_needle_up_in_gap`). With any length
     unknown (vinyl-only releases often have none), the splits are the clearest gaps in the recording, with
     music between each two: a side change's run-out groove, needle lift and lead-in groove are one gap,
-    however long, not several (see `_music_between`).
+    however long, not several (see `_music_between`). Without lengths and with every split given, there's nothing to
+    look for (a record that isn't released: sound/gaps.py found them).
     `overrides` maps a split index to a split time in seconds, chosen by the review step. `upper` is the
     level above FADE_HZ (`sound_db` with that cutoff), for where fade-outs end (see `fade_end`).
     """
@@ -308,6 +309,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
             start = track_start(db, c, split_threshold(chosen.level, noise_ceiling(db, c)), quiet=chosen.level)
+    elif all(i in overrides for i in range(count - 1)):
+        splits = [(at, [at], []) for i in range(count - 1) if (at := _override(overrides, i, half))]
     elif count > 1:
         last = last_track_end(db, first, n, floor)
         lo, hi = first + 45 * FPS, last - 45 * FPS

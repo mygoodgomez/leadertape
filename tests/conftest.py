@@ -48,6 +48,11 @@ AVIF = base64.b64decode(
 # track. (Measured 10 December 2026 on 4 cores: the tests add up to about 120 s less than with 1:00 and 0:45.)
 TRACKS = ((1, 0.0005, 0), (35, 0.3, 220), (3, 0.0005, 0), (20, 0.3, 330), (2, 0.0005, 0))
 # The same with tracks of 1:00 and 0:45, as it was, for the few tests that need longer tracks (each says why).
+# Two sides of a record with nothing to look up, two tracks on each: music at 7–47, 50–90 | 126–166, 169–204 s. The needle's
+# up before each side, and the first got to its run-out.
+UP, GROOVE = (0.00005, 0), (0.001, 0)
+TWO_SIDES = ((3, *UP), (4, *GROOVE), (40, 0.3, 220), (3, *GROOVE), (40, 0.3, 330), (23, *GROOVE), (8, *UP), (5, *GROOVE),
+             (40, 0.3, 440), (3, *GROOVE), (35, 0.3, 550), (22, *GROOVE), (2, *UP))
 LONGER = ((1, 0.0005, 0), (60, 0.3, 220), (3, 0.0005, 0), (45, 0.3, 330), (2, 0.0005, 0))
 
 

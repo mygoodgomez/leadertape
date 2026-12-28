@@ -54,8 +54,8 @@ def art_type(path: Path) -> str:
 
 
 def id3_frames(t: Tags) -> list:
-    frames = [TIT2(encoding=3, text=t.title), TPE1(encoding=3, text=t.artist), TPE2(encoding=3, text=t.album_artist),
-              TALB(encoding=3, text=t.album)]
+    frames = [kind(encoding=3, text=text) for kind, text in ((TIT2, t.title), (TPE1, t.artist), (TPE2, t.album_artist),
+                                                             (TALB, t.album)) if text]
     if t.number:
         frames.append(TRCK(encoding=3, text=t.track))
     if t.year:
@@ -97,7 +97,9 @@ def write_flac(path: Path, t: Tags) -> None:
         f.add_tags()
     f.tags.clear()          # ffmpeg's encoder tag
     f.clear_pictures()
-    f["TITLE"], f["ARTIST"], f["ALBUMARTIST"], f["ALBUM"] = t.title, t.artist, t.album_artist, t.album
+    for name, text in (("TITLE", t.title), ("ARTIST", t.artist), ("ALBUMARTIST", t.album_artist), ("ALBUM", t.album)):
+        if text:
+            f[name] = text
     if t.number:
         f["TRACKNUMBER"] = str(t.number)
         if t.total:
@@ -120,7 +122,9 @@ def write_mp4(path: Path, t: Tags) -> None:
     if f.tags is None:
         f.add_tags()
     f.tags.clear()
-    f["\xa9nam"], f["\xa9ART"], f["aART"], f["\xa9alb"] = [t.title], [t.artist], [t.album_artist], [t.album]
+    for name, text in (("\xa9nam", t.title), ("\xa9ART", t.artist), ("aART", t.album_artist), ("\xa9alb", t.album)):
+        if text:
+            f[name] = [text]
     if t.number:
         f["trkn"] = [(t.number, t.total or 0)]
     if t.year:

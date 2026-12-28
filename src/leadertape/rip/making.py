@@ -7,6 +7,7 @@ import copy
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -47,7 +48,7 @@ class Make:
         self.plan, self.opts, self.kept = plan, plan.options, kept
         corrects = plan.corrected()              # (corrected as they're made: not to check in what's made)
         self.report = copy.deepcopy(plan.report)     # so a second make doesn't repeat the first one's warnings
-        self.report.checks = [c for c in self.report.open() if c.id not in corrects]
+        self.report.checks = [replace(c, text=plan.text_of(c)) for c in self.report.open() if c.id not in corrects]
         self.report.settled = plan.report.settled
         for it in plan.items:
             for name in MADE:
@@ -84,7 +85,7 @@ class Make:
                 self._go_on_from(pos, self.already[pos])
             elif it.make:
                 events.checkpoint()
-                it.files = files
+                it.files, it.made_as = files, it.place
                 self._make(pos, it)
         self._finish()
         return out_dir
@@ -94,7 +95,7 @@ class Make:
             self.covers[key] = None
             try:
                 self.covers[key] = art.cover(rel, self.plan.cache)
-                missing = None if self.covers[key] else f"No cover found for {rel.album}"
+                missing = None if self.covers[key] or not rel.looked_up else f"No cover found for {rel.album}"
             except LeadertapeError as e:
                 missing = f"Couldn't get the cover for {rel.album} ({e})"
             if missing:
@@ -133,9 +134,9 @@ class Make:
         fixed = self._fix(pos, it, start, end)
         cleaned, counts = self._clean(pos, it, start, end, fixed)
         source, at = cleaned or fixed or (plan.recording, 0.0)
-        tags = tagging.Tags(title=it.out_title, artist=it.out_artist, album_artist=rel.artist, album=rel.album,
-                            number=it.track.number if it.track else 0, total=rel.total, year=rel.year,
-                            genre=rel.genre, art=self.covers[it.release_id])
+        number, total = plan.number_of(it)
+        tags = tagging.Tags(title=it.out_title, artist=plan.artist_of(it), album_artist=rel.artist, album=rel.album,
+                            number=number, total=total, year=rel.year, genre=rel.genre, art=self.covers[it.release_id])
         log(f"Making “{it.out_title}”…", step="encode", track=pos)
         warp = plan.time_map(pos - 1)
         with self.progress.part("encode", pos, cleaned=it.cleaned):

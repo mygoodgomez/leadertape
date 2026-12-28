@@ -35,11 +35,11 @@ def recording_checks(src: Path, lv: levels.Levels, info: dict, analysis: Path, i
     clipped = 0
     for it in items:
         seg = it.segment
-        found = levels.clip_warning(lv, it.title, off + seg.cut_start, off + seg.cut_end)
+        found = levels.clip_warning(lv, it.named, off + seg.cut_start, off + seg.cut_end)
         if found:
             report.warn(found[0], "clipping", it.id, at=found[1])
             clipped += 1
-        dropped = rig.dropout_warning(lv, it.title, off + seg.music_start, off + seg.music_end)
+        dropped = rig.dropout_warning(lv, it.named, off + seg.music_start, off + seg.music_end)
         if dropped:
             report.warn(dropped[0], "dropout", it.id, at=dropped[1])
     quiet = levels.quiet_warning(lv, spans, info.get("bits"))
@@ -84,11 +84,13 @@ SIDE_GAP = 8.0       # (s) with no sides given, a gap this long between tracks' 
 
 def sides(items: list[Item], offset: float) -> list[tuple[wow.Side, list[Item]]]:
     """The recording's sides, as the wow is measured, with their tracks: by the tracks' positions (A1, A2 | B1)
-    where every track has one, else split where the music stops for SIDE_GAP or more. Each side has its stretch and
-    its tracks' music (s, recording)."""
-    names = [position_side(it.track.position if it.track else "") for it in items]
+    where every track has one, else split where the music stops for SIDE_GAP or more. On a record that isn't released,
+    they're the ones its tracks were found on (unreleased.py). Each side has its stretch and its tracks' music (s,
+    recording)."""
+    placed = bool(items) and all(it.unlisted for it in items)
+    names = [(it.side or "") if placed else position_side(it.track.position if it.track else "") for it in items]
     groups: list[tuple[str, list[Item]]] = []
-    if items and all(names):
+    if placed or items and all(names):
         for name, it in zip(names, items):
             if groups and groups[-1][0] == name and groups[-1][1][-1].release_id == it.release_id:
                 groups[-1][1].append(it)

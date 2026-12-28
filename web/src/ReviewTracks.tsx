@@ -17,8 +17,9 @@ import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
 import { useMenu } from "./Menu";
 import { artistsDiffer, trackNumber, whichItems } from "./tracks";
-import { BRACKETED, Brackets, Button, Checkbox, cx, help, Icon, RemoveButton, Spinner, Switch, Tip } from "./ui";
+import { BRACKETED, Brackets, Button, Checkbox, cx, help, Icon, RemoveButton, Spinner, Stepper, Switch, Tip } from "./ui";
 import { clickCount, stretches } from "./clicks";
+import { MOST_TRACKS } from "./unreleased";
 
 /** What a change sends back: whether the rip took it (false: refused, and the page says why), or nothing. */
 type Saved = Promise<boolean> | void;
@@ -41,6 +42,7 @@ export interface TrackActions {
   onSplitAtGap: (i: number, t: number) => void;               // split it where the page found a gap
   onEditRelease: (id: string | null) => void;
   onChangeRelease: (id: string | null) => void;               // null: "Cancel"
+  onCount: (n: number | null) => void;                        // of a record that isn't released: another count of tracks to ID
   to: (c: PlanCheck) => Destination | null;                   // where a check takes you
 }
 
@@ -75,10 +77,14 @@ function columns(artists: boolean): Column[] {
   ];
 }
 
-export function TrackList({ plan, checks, releaseChecks, open, editingRelease, changing, jobId, playing, actions }: {
+/** Another count of tracks, picked for a record that isn't released, and what ID tracks will do with it. */
+interface Counting { count: number | null; box: ReactNode }
+
+export function TrackList({ plan, checks, releaseChecks, open, editingRelease, changing, counting, jobId, playing, actions }: {
   plan: Plan; checks: Record<number, PlanCheck[]>; releaseChecks: Record<string, PlanCheck[]>;
   open: number | null; editingRelease: string | null; jobId: string;
   changing: { release: string; box: ReactNode } | null;       // the release another is being picked for, and picking it
+  counting: Counting | null;
   playing: { edge: EdgeRef; loading: boolean } | null;        // the start or end last asked to be heard
   actions: TrackActions;
 }) {
@@ -116,7 +122,7 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, c
               {heading && (
                 <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id} jobId={jobId}
                   change={changing?.release === rel.id && plan.tracks.findIndex((x) => x.release === rel.id) === i ? changing.box : null}
-                  checks={releaseChecks[rel.id] ?? []} actions={actions} />
+                  counting={counting} checks={releaseChecks[rel.id] ?? []} actions={actions} />
               )}
               <li id={`track-${t.index}`} className={cx("scroll-mt-4 scroll-mb-4", !heading && "border-t border-line")}>
                 <div className={cx("flex text-sm", isOpen ? "bg-ink text-paper" : "hover:bg-hover", !isOpen && !t.make && "text-mute")}>
@@ -139,8 +145,8 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, c
                     {artists && <span className="truncate">{t.artist}</span>}
                     <span className="tabular text-right">{t.length_text}</span>
                     <span className={cx("tabular text-right", WIDE, isOpen ? "text-mute-on-ink" : "text-mute")}
-                      {...help(t.vs_release === null ? "The release doesn't say how long it is" : undefined, true)}>
-                      {t.vs_release === null ? "–" : clock(t.length - t.vs_release)}
+                      {...help(t.vs_release === null && rel?.source !== "none" ? "The release doesn't say how long it is" : undefined, true)}>
+                      {t.vs_release !== null ? clock(t.length - t.vs_release) : rel?.source !== "none" && "–"}
                     </span>
                     <Problem checks={mine} text={problem} short={artists} onInk={isOpen} />
                     <Icon name="chevron" className={cx("size-4", isOpen && "rotate-180")} />
@@ -456,31 +462,33 @@ function EditCover({ label, onClick, className, children }: {
   );
 }
 
-function releaseName(r: PlanRelease) {
-  return [r.artist, r.album].filter(Boolean).join(" – ") || "this release";
-}
+const named = (r: PlanRelease) => [r.artist, r.album].filter(Boolean).join(" – ");
 
 /** A release's heading over its tracks: its cover and what it is (label, catalogue number, year, genre), and what
  * there is to check about it: no genre, with some to choose from, or no cover. "Edit release info" (or the cover)
  * opens its cover, artist, album, year and genre under it, the only place they're edited. "Change release…" opens `change`:
- * picking another, to ID the tracks again with. */
-function ReleaseHeading({ plan, release, first, open, change, jobId, checks, actions }: {
-  plan: Plan; release: PlanRelease; first: boolean; open: boolean; change: ReactNode; jobId: string; checks: PlanCheck[]; actions: TrackActions;
+ * picking another, to ID the tracks again with. A record that isn't released says so, and how its tracks were found, with
+ * how many there are, which can be put right; and "Add a release…", for when it turns up. */
+function ReleaseHeading({ plan, release, first, open, change, counting, jobId, checks, actions }: {
+  plan: Plan; release: PlanRelease; first: boolean; open: boolean; change: ReactNode; counting: Counting | null; jobId: string;
+  checks: PlanCheck[]; actions: TrackActions;
 }) {
   const n = plan.releases.indexOf(release);
-  const facts = [labelName(release.label), release.catno, release.year, release.genre].filter(Boolean);
+  const unreleased = release.source === "none", name = named(release);
+  const facts = [unreleased && name && "Not released", unreleased && "Found from the gaps",
+    labelName(release.label), release.catno, release.year, release.genre].filter(Boolean);
   const track = plan.tracks.find((t) => t.release === release.id);
   const inFacts = (c: PlanCheck) => c.about === "genre" || (c.kind === "art" && c.about !== "line");
   return (
     <li id={`release-${n}`} className={cx("scroll-mt-4 scroll-mb-4 border-b border-line", !first && "border-t border-t-ink")}>
       {/* (Short of room, its buttons go under what it is, so its name isn't cut short for them.) */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 @2xl:flex-nowrap">
-        <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => actions.onEditRelease(release.id)} className="size-9">
+        <EditCover label={`Edit the cover of ${named(release) || "this release"}`} onClick={() => actions.onEditRelease(release.id)} className="size-9">
           <Cover url={release.art_url} className="size-full" />
         </EditCover>
         <div className="min-w-0 flex-[1_1_70%] @2xl:flex-1">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 text-sm">
-            <span className="min-w-0 truncate font-bold">{release.artist} – {release.album}</span>
+            <span className="min-w-0 truncate font-bold">{unreleased ? name || "Not released" : `${release.artist} – ${release.album}`}</span>
             {/* As Discogs' API terms ask, by what came from it: a link to the release there. */}
             {release.source === "discogs" && release.source_url && (
               <a href={release.source_url} target="_blank" rel="noreferrer noopener"
@@ -507,11 +515,18 @@ function ReleaseHeading({ plan, release, first, open, change, jobId, checks, act
             ))}
           </div>
         </div>
+        {unreleased && (
+          <div className="ml-12 flex shrink-0 items-center gap-2 text-sm @2xl:ml-0">
+            <span aria-hidden className="text-mute">Tracks</span>
+            <Stepper label="Tracks" value={counting ? counting.count : plan.tracks.length} max={MOST_TRACKS} onChange={actions.onCount} />
+          </div>
+        )}
         <div className="ml-10.5 flex shrink-0 items-center gap-2 @2xl:-mr-1.5 @2xl:ml-0">
           <button type="button" className={cx(BRACKETED, "px-1.5 text-sm")}
-            {...help(change ? undefined : "Another pressing, or another release: its tracks are ID'd again, keeping what you set by hand")}
+            {...help(change ? undefined : unreleased ? "Its tracks are ID'd again for the release, keeping what you set by hand"
+              : "Another pressing, or another release: its tracks are ID'd again, keeping what you set by hand")}
             onClick={() => actions.onChangeRelease(change ? null : release.id)}>
-            <Brackets>{change ? "Cancel" : "Change release…"}</Brackets>
+            <Brackets>{change ? "Cancel" : unreleased ? "Add a release…" : "Change release…"}</Brackets>
           </button>
           <button type="button" className={cx(BRACKETED, "px-1.5 text-sm")} aria-expanded={open}
             onClick={() => actions.onEditRelease(open ? null : release.id)}>
@@ -520,6 +535,7 @@ function ReleaseHeading({ plan, release, first, open, change, jobId, checks, act
         </div>
       </div>
       {change}
+      {unreleased && counting?.box}
       {checks.filter((c) => !inFacts(c)).map((c) => (
         <div key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-sm">
           <span className="flex min-w-0 flex-[1_1_18rem] items-start gap-2">

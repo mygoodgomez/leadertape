@@ -16,7 +16,7 @@ from ..events import log
 from ..inputs import format_length, format_time
 from ..sound import audio, speed, track_edges, wow
 from ..sound.cleanup import clean
-from . import checking, recorded, recording_cache, release_info
+from . import checking, recorded, recording_cache, release_info, unreleased
 from .making import render
 from .plan import NO_WOW_TO_FIX, Item, Options, Plan, Recording, Report, Side, cut_off
 from .reporting import render_report
@@ -42,9 +42,10 @@ def run(opts: Options, services: Services | None = None) -> Path | None:
     return render(plan)
 
 
-def analyse(opts: Options, services: Services | None = None) -> Plan:
+def analyse(opts: Options, services: Services | None = None, known: unreleased.Known | None = None) -> Plan:
     """Read the tracklist, find the release, locate the tracks and decide the splits. Nothing is written
-    except to the cache. `services` is who to ask (the catalogs); by default, the real ones."""
+    except to the cache. `services` is who to ask (the catalogs); by default, the real ones. `known`: what there is to go
+    by, besides the sound, on a record that isn't released."""
     services = services or Services.default(opts)
     report = Report()
     src = opts.audio
@@ -75,28 +76,33 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         x, env_path, _ = recording_cache.analysis_copy(src, cache, opts.start, opts.refresh, turned=True)
     sound = track_edges.sound_db(x)      # for where tracks and the groove's noise are: without rumble, clicks and pops
     upper = track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)    # and above the groove's rumble, for where fades end
-    del x
 
     # 3. Which tracks were recorded
-    items = recorded_tracks(items, groups, sound, report)
+    if groups[0].release.not_released:
+        [key] = releases
+        items = unreleased.find_tracks(groups[0], key, x, sound, upper, opts.start, known or unreleased.Known(), report)
+    else:
+        items = recorded_tracks(items, groups, sound, report)
+    del x
     for it, text in (w for g in groups for w in g.warnings):
         if it in items:
             report.warn(text, "tracklist", it.id, about="release")
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start)
+    segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start,
+                                         overrides={i: it.change for i, it in enumerate(items) if it.change is not None})
     for f in collect_flags(items, segments, sound):
-        line = (f"Check the change from “{items[f['index']].title}” to “{items[f['index'] + 1].title}” at "
+        line = (f"Check the change from “{items[f['index']].named}” to “{items[f['index'] + 1].named}” at "
                 f"{format_length(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]) + ".")
         report.doubt(items[f["index"]].id, opts.start + f["proposed"], line)
     for it, seg in zip(items, segments):
         it.segment = seg
         if warning := track_edges.cut_off_warning(seg):
-            check = report.add(cut_off(it, it.title, warning))
+            check = report.add(cut_off(it, it.named, warning))
             events.emit("warning", check.text)
     # Where they all are, for the page to show while the recording is checked: as the plan will have them.
     events.emit("found", "", tracks=[
-        {"position": it.track.position if it.track else "", "title": it.title,
+        {"position": it.position, "title": it.named,
          "start": opts.start + seg.cut_start, "end": opts.start + seg.cut_end} for it, seg in zip(items, segments)])
     log("Checking the recording…", step="level")
     faults = checking.recording_checks(src, scanning.result(), info, env_path, items, opts, report, turned)
@@ -120,7 +126,7 @@ def analyse(opts: Options, services: Services | None = None) -> Plan:
         it.recording = checksum
     plan = Plan(recordings=[Recording.of(src, checksum, info, samples.result())], date=date, options=opts, items=items,
                 found=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
-                sides=plan_sides(sides, wows, speeds, checksum), faults=faults)
+                sides=plan_sides(sides, wows, speeds, checksum), faults=faults, recorded=inputs.recording_time(src))
     if opts.fix_speed or opts.speed:
         plan.check_lengths()             # (they're said as the files come out)
     if opts.fix_wow and not plan.wow_sides():

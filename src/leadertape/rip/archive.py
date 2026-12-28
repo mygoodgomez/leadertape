@@ -100,10 +100,10 @@ def _quote(text: str) -> str:
 def cue_sheet(plan: Plan) -> str:
     rel = plan.releases[plan.items[0].release_id]
     lines = [f"REM GENRE {_quote(rel.genre)}" if rel.genre else "", f"REM DATE {rel.year}" if rel.year else "",
-             f'REM COMMENT "Leadertape {leadertape_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album)}",
+             f'REM COMMENT "Leadertape {leadertape_version()}"', f"PERFORMER {_quote(rel.artist)}", f"TITLE {_quote(rel.album or plan.rip_name)}",
              f"FILE {_quote(plan.recording.name)} {CUE_TYPES.get(plan.recording.suffix.lower(), 'WAVE')}"]
     for n, it in enumerate(plan.items, 1):
-        lines += [f"  TRACK {n:02d} AUDIO", f"    TITLE {_quote(it.out_title)}", f"    PERFORMER {_quote(it.out_artist)}",
+        lines += [f"  TRACK {n:02d} AUDIO", f"    TITLE {_quote(it.out_title)}", f"    PERFORMER {_quote(plan.artist_of(it))}",
                   f"    INDEX 01 {cue_time(plan.offset + it.segment.cut_start)}"]
     return "\n".join(line for line in lines if line) + "\n"
 
@@ -118,7 +118,7 @@ def splits_doc(plan: Plan) -> dict:
         rel = plan.releases[it.release_id]
         tracks.append({
             "track": n, "position": it.position, "title": it.out_title,
-            "artist": it.out_artist, "album": rel.album,
+            "artist": plan.artist_of(it), "album": rel.album,
             "in": round(plan.offset + seg.cut_start, 6), "out": round(plan.offset + seg.cut_end, 6),
             "music_start": round(plan.offset + seg.music_start, 6), "music_end": round(plan.offset + seg.music_end, 6),
             "files": [relative(p, plan.folder) for p in it.files.values()],
