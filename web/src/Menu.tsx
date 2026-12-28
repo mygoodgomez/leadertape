@@ -2,10 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Icon, type IconName } from "./ui";
+import { cx, Icon, type IconName } from "./ui";
 
-/** A command in a `Menu`: its words, and a small icon before them. */
-export type MenuItem = { label: string; icon: IconName; run: () => void };
+/** A command in a `Menu`: its words, and a small icon before them. Or, in a menu that says which of several something is,
+ * one of those: `now` is whether it's that one, which has a tick. `apart`: a line over it. */
+export type MenuItem = { label: string; run: () => void; apart?: boolean } & ({ icon: IconName } | { now: boolean });
 
 /** A menu of commands, as a Mac's: opened by a "More" button (⋯) or by a right-click, over everything else.
  * `useMenu(label, items)` gives the button's props (`button`, for a `<button>` that says what it's for with an
@@ -57,7 +58,8 @@ function MenuList({ label, items, at, onClose }: {
     left = Math.max(margin, Math.min(left, window.innerWidth - margin - width));
     el.style.left = `${Math.round(left)}px`;
     el.style.top = `${Math.round(Math.max(margin, top))}px`;
-    el.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const first = el.querySelector<HTMLElement>('[aria-checked="true"]') ?? el.querySelector<HTMLElement>('[role^="menuitem"]');
+    first?.focus();
   }, [at]);
   useEffect(() => {
     const outside = (e: Event) => {
@@ -68,19 +70,20 @@ function MenuList({ label, items, at, onClose }: {
       shut.current(false);
     };
     const gone = () => shut.current(false);
+    const scrolled = (e: Event) => { if (!ref.current?.contains(e.target as Node)) gone(); };      // (a long one scrolls itself)
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("scroll", gone, true);
+    document.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", gone);
     window.addEventListener("blur", gone);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("scroll", gone, true);
+      document.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", gone);
       window.removeEventListener("blur", gone);
     };
   }, [at]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const all = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const all = [...ref.current!.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
     const i = all.indexOf(document.activeElement as HTMLElement);
     const to = e.key === "ArrowDown" ? (i + 1) % all.length : e.key === "ArrowUp" ? (i - 1 + all.length) % all.length
       : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
@@ -103,13 +106,17 @@ function MenuList({ label, items, at, onClose }: {
   };
   return (
     <div ref={ref} role="menu" aria-label={label} popover="manual" onKeyDown={onKeyDown}
-      className="fixed inset-auto m-0 min-w-44 border border-ink bg-panel p-0 py-1 text-sm text-ink shadow-[2px_2px_0_var(--ink)]">
-      {items.map((item) => (
-        <button key={item.label} type="button" role="menuitem" tabIndex={-1}
-          className="flex w-full items-center gap-2 px-3 py-1.5 text-left whitespace-nowrap outline-none hover:bg-ink hover:text-paper focus:bg-ink focus:text-paper"
-          onClick={() => { onClose(true); item.run(); }}>
-          <Icon name={item.icon} className="size-3.5 shrink-0" />{item.label}
-        </button>
+      className="fixed inset-auto m-0 max-h-80 max-w-md min-w-44 overflow-y-auto border border-ink bg-panel p-0 py-1 text-sm text-ink shadow-[2px_2px_0_var(--ink)]">
+      {items.map((item, i) => (
+        <div key={i} role="none" className={cx(item.apart && "mt-1 border-t border-line pt-1")}>
+          <button type="button" tabIndex={-1} {...("now" in item ? { role: "menuitemradio", "aria-checked": item.now } : { role: "menuitem" })}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left whitespace-nowrap outline-none hover:bg-ink hover:text-paper focus:bg-ink focus:text-paper"
+            onClick={() => { onClose(true); item.run(); }}>
+            {"icon" in item ? <Icon name={item.icon} className="size-3.5 shrink-0" />
+              : item.now ? <Icon name="check" className="size-3.5 shrink-0" /> : <span aria-hidden className="size-3.5 shrink-0" />}
+            <span className="min-w-0 truncate">{item.label}</span>
+          </button>
+        </div>
       ))}
     </div>
   );

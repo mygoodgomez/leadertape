@@ -1,7 +1,7 @@
 // A rip as its page follows it: the rip, what it says as it runs, and its plan.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, problem, setOnline, STOPPED, type Job, type Plan, type ProgressEvent } from "./api";
+import { ACTIVE, api, ApiError, problem, setOnline, STOPPED, type Job, type Plan, type ProgressEvent } from "./api";
 
 /** The job, its progress events (replayed, then live) and, once there is one, its plan. */
 export function useJob(id: string) {
@@ -41,6 +41,8 @@ export function useJob(id: string) {
         backlog = null;
       }
       const now: Job = JSON.parse((e as MessageEvent).data);
+      // Its tracks are being ID'd, again if there's a plan: that one is out of date once they are.
+      if (now.stage === "analyse" && ACTIVE.includes(now.status)) setPlan(null);
       // A make that stopped: with which of its tracks are kept, as the page says what's left to make.
       if (now.stage === "render" && STOPPED.includes(now.status)) loadPlan().then(() => { if (!closed) setJob(now); });
       else setJob(now);

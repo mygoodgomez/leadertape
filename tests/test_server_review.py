@@ -1,14 +1,17 @@
 """The web app's API for the review: a rip's plan changed, its waveform, what's listened to, clicks marked by hand."""
 
+import json
 import shutil
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from leadertape import paths
+from leadertape import events, paths
 
 from api_client import TRACKLIST, start, wait
 
@@ -314,3 +317,217 @@ def test_a_track_is_split_joined_and_put_back(client):
         r = client.patch(url, json=refused)
         assert r.status_code == 400 and r.json()["detail"], refused
     assert client.get(url).json() == before
+
+
+# --- the release changed, and the tracks ID'd again -----------------------------------------------------------------
+
+REPRESS = "Artist: TEST Artist\nAlbum: TEST EP (Repress)\n\nA1  First (Repress)   0:35\nA2  Second (Repress)  0:20\n"
+UNREAD = "https://musicbrainz.org/release/00000000-0000-4000-8000-000000000001"        # (no catalog of the tests' has it)
+
+
+@pytest.fixture
+def reviewed(client):
+    """A rip in review with a start set, a track left out and a click marked: its id, and its plan as the page has it."""
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    r = client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {0: {"start": 1.5}}, "make": {1: False},
+                                                       "eq": {"low_shelf_db": 2}})
+    assert r.status_code == 200, r.text
+    return job_id, r.json()
+
+
+def pick(client, job_id, text):
+    r = client.put(f"/api/jobs/{job_id}/tracklist", json={"text": text})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def again(client, job_id, until=("review", "done", "cancelled")) -> dict:
+    """ID the rip's tracks again, and wait for that to end."""
+    r = client.post(f"/api/jobs/{job_id}/find")
+    assert r.status_code == 200 and r.json()["again"]["state"] == "running", r.text
+    return wait(client, job_id, until)
+
+
+def info(client, job_id) -> str:
+    return client.get(f"/api/jobs/{job_id}/tracklist").json()["text"]
+
+
+def test_the_tracks_are_idd_again_for_another_release(client, reviewed):
+    """Picking one changes nothing. ID tracks works its tracks out, keeping what was set by hand, and says what of that
+    there was. Revert ID changes goes back to the release and the tracks as they were."""
+    job_id, before = reviewed
+    plan = f"/api/jobs/{job_id}/plan"
+    was, text = client.get(f"/api/jobs/{job_id}").json(), info(client, job_id)
+    assert pick(client, job_id, REPRESS)["status"] == "review"
+    assert client.get(plan).json() == before and info(client, job_id) == text
+    job = again(client, job_id)
+    assert job["status"] == "review" and job["title"] == "TEST Artist – TEST EP (Repress)"
+    assert job["again"] == {"state": "done", "why": "", "kept_edges": True, "kept_left_out": True}
+    now = client.get(plan).json()
+    assert [t["title"] for t in now["tracks"]] == ["First (Repress)", "Second (Repress)"]
+    assert now["tracks"][0]["starts_at"] == 1.5 and now["tracks"][0]["start_set"]
+    assert [t["make"] for t in now["tracks"]] == [True, False] and now["settings"]["eq"]["low_shelf_db"] == 2
+    assert info(client, job_id) == REPRESS
+
+    job = client.post(f"/api/jobs/{job_id}/find/revert").json()
+    assert client.get(plan).json() == before and info(client, job_id) == text
+    assert {**job, "updated": ""} == {**was, "updated": ""}
+    r = client.post(f"/api/jobs/{job_id}/find/revert")
+    assert r.status_code == 400 and "nothing to go back to" in r.json()["detail"]
+
+
+def test_the_notice_has_only_what_there_was_to_keep(client):
+    job_id = start(client)
+    wait(client, job_id, ("review", "failed"))
+    pick(client, job_id, REPRESS)
+    assert again(client, job_id)["again"] == {"state": "done", "why": "", "kept_edges": False, "kept_left_out": False}
+
+
+def test_the_same_release_info_can_be_used_again(client, reviewed):
+    job_id, before = reviewed
+    text = info(client, job_id)
+    assert again(client, job_id)["again"]["state"] == "done" and info(client, job_id) == text
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["tracks"] == before["tracks"]
+    assert client.post(f"/api/jobs/{job_id}/find/revert").status_code == 200 and info(client, job_id) == text
+
+
+def test_theres_no_going_back_once_the_rip_is_changed_or_made(client, reviewed, tmp_path):
+    """Nor is anything of it kept in the rip's folder."""
+    job_id, _ = reviewed
+    folder = client.app.state.jobs.folder(job_id)
+    pick(client, job_id, REPRESS)
+    again(client, job_id)
+    assert (folder / "plan-before.json").is_file() and (folder / "tracklist" / "before.txt").is_file()
+    assert client.patch(f"/api/jobs/{job_id}/plan", json={"make": {1: True}}).status_code == 200
+    assert client.get(f"/api/jobs/{job_id}").json()["again"] is None
+    assert client.post(f"/api/jobs/{job_id}/find/revert").status_code == 400
+    assert not (folder / "plan-before.json").exists() and [p.name for p in (folder / "tracklist").iterdir()] == ["tracklist.txt"]
+
+    again(client, job_id)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["again"] is None
+    assert client.post(f"/api/jobs/{job_id}/find/revert").status_code == 400
+
+
+def test_a_made_rip_is_idd_again_and_put_back_as_it_was_made(client, reviewed):
+    job_id, _ = reviewed
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    made = wait(client, job_id, ("done", "failed"))
+    made = client.post(f"/api/jobs/{job_id}/seen").json()
+    plan = client.get(f"/api/jobs/{job_id}/plan").json()
+    pick(client, job_id, REPRESS)
+    assert again(client, job_id, ("review", "failed"))["status"] == "review"
+    assert not client.get(f"/api/jobs/{job_id}/plan").json()["made"]
+    back = client.post(f"/api/jobs/{job_id}/find/revert").json()
+    assert {**back, "updated": ""} == {**made, "updated": ""} and back["status"] == "done"
+    assert client.get(f"/api/jobs/{job_id}/plan").json() == plan and plan["made"]
+
+
+def test_idd_again_and_failed_the_rip_is_as_it_was_and_says_why(client, reviewed):
+    """The release info tried waits, so it can be tried again; taken back, nothing's said of it any more."""
+    job_id, before = reviewed
+    was, text = client.get(f"/api/jobs/{job_id}").json(), info(client, job_id)
+    client.app.state.jobs.update(job_id, fit=None)
+    pick(client, job_id, UNREAD)
+    wait_checked(client, job_id)
+    job = again(client, job_id)
+    assert job["status"] == "review" and job["error"] is None and job["again"]["state"] == "failed"
+    assert UNREAD in job["again"]["why"]
+    assert client.get(f"/api/jobs/{job_id}/plan").json() == before and info(client, job_id) == text
+    assert again(client, job_id)["again"]["state"] == "failed"                 # (with the same again)
+    assert client.post(f"/api/jobs/{job_id}/find/revert").status_code == 400
+    job = pick(client, job_id, None)
+    assert {**job, "updated": ""} == {**was, "updated": ""}
+
+
+def wait_checked(client, job_id, timeout=30):
+    """Until the release picked has been checked against the recording."""
+    t0 = time.time()
+    while (fit := client.get(f"/api/jobs/{job_id}").json()["fit"]) and fit["state"] == "checking":
+        assert time.time() - t0 < timeout
+        time.sleep(0.05)
+    return fit
+
+
+def test_idd_again_and_stopped_the_rip_is_as_it_was(client, reviewed, monkeypatch):
+    """Stopped as it runs, while it waits its turn, and by Leadertape quitting."""
+    from leadertape.server.jobs import JobManager
+    job_id, before = reviewed
+    jobs, text = client.app.state.jobs, info(client, job_id)
+
+    def as_it_was(of=jobs) -> dict:
+        job = of.get(job_id)
+        assert job.status == "review" and json.loads(json.dumps(of.plan(job_id).to_dict())) == plan
+        assert info(client, job_id) == text and (of.folder(job_id) / "tracklist" / "next.txt").read_text() == REPRESS
+        return job.again
+
+    plan = json.loads(json.dumps(jobs.plan(job_id).to_dict()))
+    pick(client, job_id, REPRESS)
+    jobs.hold = lambda: True
+    assert client.post(f"/api/jobs/{job_id}/find").json()["status"] == "queued"
+    for refused in (client.put(f"/api/jobs/{job_id}/tracklist", json={"text": REPRESS}), client.post(f"/api/jobs/{job_id}/find"),
+                    client.patch(f"/api/jobs/{job_id}/plan", json={"make": {1: True}})):
+        assert refused.status_code == 400
+    assert client.post(f"/api/jobs/{job_id}/cancel").json()["status"] == "review"
+    assert as_it_was().state == "stopped"
+
+    held = threading.Event()
+    monkeypatch.setattr("leadertape.rip.pipeline.tracklist_text", lambda opts: held.set() or [
+        (time.sleep(0.02), events.emit("log", "TEST")) for _ in range(2000)])
+    jobs.hold = lambda: False
+    assert client.post(f"/api/jobs/{job_id}/find").status_code == 200
+    assert held.wait(30)
+    client.post(f"/api/jobs/{job_id}/cancel")
+    wait(client, job_id, ("review", "failed", "recorded"))
+    assert as_it_was().state == "stopped"
+
+    jobs.hold = lambda: True
+    assert client.post(f"/api/jobs/{job_id}/find").status_code == 200
+    other = JobManager(jobs.root, jobs.files)                      # (as Leadertape started again finds it)
+    other.stop()
+    assert as_it_was(other).state == "failed" and as_it_was(other).why == "Leadertape stopped while this was running."
+    jobs.hold = lambda: False
+
+
+def test_tracks_arent_idd_again_without_the_recording_or_while_the_rip_runs(client, reviewed):
+    job_id, before = reviewed
+    jobs = client.app.state.jobs
+    pick(client, job_id, REPRESS)
+    recording = Path(jobs.get(job_id).recording)
+    recording.rename(recording.with_name("gone.aif"))
+    r = client.post(f"/api/jobs/{job_id}/find")
+    assert r.status_code == 400 and r.json()["detail"] == "Can't find “TEST recording.aif”."
+    recording.with_name("gone.aif").rename(recording)
+    jobs.hold = lambda: True
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    for r in (client.post(f"/api/jobs/{job_id}/find"), client.put(f"/api/jobs/{job_id}/tracklist", json={"text": REPRESS})):
+        assert r.status_code == 400 and r.json()["detail"].startswith("Wait for the files to be made, or stop it")
+    client.post(f"/api/jobs/{job_id}/cancel")
+    # A make that was stopped: its tracks can be ID'd again, and put back there's still a make to go on with.
+    jobs.hold = lambda: False
+    assert again(client, job_id, ("review",))["again"]["state"] == "done"
+    back = client.post(f"/api/jobs/{job_id}/find/revert").json()
+    assert (back["status"], back["stage"]) == ("cancelled", "render")
+    assert client.get(f"/api/jobs/{job_id}/plan").json()["tracks"] == before["tracks"]
+
+
+def test_which_of_the_releases_tracks_a_track_is(client):
+    job_id = start(client)
+    wait(client, job_id, ("review", "failed"))
+    url = f"/api/jobs/{job_id}/plan"
+    before = client.get(url).json()
+    assert [t["release_track"] for t in before["tracks"]] == [0, 1]
+    assert [t["title"] for t in before["releases"][0]["tracks"]] == ["First", "Second"]
+    client.patch(url, json={"tags": {0: {"title": "Typed"}}})
+    now = client.patch(url, json={"which": {0: 1}}).json()
+    first = now["tracks"][0]
+    assert (first["title"], first["release_track"], first["edited"]) == ("Second", 1, [])
+    assert (first["starts_at"], first["ends_at"]) == (before["tracks"][0]["starts_at"], before["tracks"][0]["ends_at"])
+    assert first["vs_release"] == pytest.approx(before["tracks"][0]["vs_release"] + 15) and now["tracks"][1] == before["tracks"][1]
+    assert [m["title"] for m in now["releases"][0]["missing"]] == ["First"]
+    undone = client.patch(url, json={"which": {0: 0}, "tags": {0: {"title": "Typed"}}}).json()
+    assert undone["tracks"][0]["title"] == "Typed" and undone["tracks"][0]["edited"] == ["title"]
+    none = client.patch(url, json={"which": {0: None}, "tags": {0: {"title": ""}}}).json()["tracks"][0]
+    assert none["extra"] and none["release_track"] is None and none["vs_release"] is None
+    assert client.patch(url, json={"which": {0: 5}}).status_code == 400

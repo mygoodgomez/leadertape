@@ -96,6 +96,18 @@ class Fit:
 
 
 @dataclass
+class Again:
+    """ID tracks run again on a rip whose tracks were ID'd, for another release: how it went, as `schemas.IdAgain` has it,
+    and the rip as it was before (`was`: those of its fields that ID'ing changes). Its plan as it was is beside it
+    (jobs.BEFORE), and so is its release info."""
+    was: dict = field(default_factory=dict)
+    state: str = "running"           # running | done | failed | stopped
+    why: str = ""
+    kept_edges: bool = False
+    kept_left_out: bool = False
+
+
+@dataclass
 class Job:
     id: str
     created: str
@@ -132,6 +144,7 @@ class Job:
     made_seen: bool = True           # the page has shown the success screen since the files were last made (a
                                      # finished rip opens to it until then, and to its review after)
     fit: Fit | None = None           # the release picked, checked against the recording (see JobManager.check_fit)
+    again: Again | None = None       # ID tracks run again on it (see JobManager.find), until the next change or make
 
     version: int = migrate.JOB_VERSION
 
@@ -162,6 +175,8 @@ class Job:
         d["recordings"] = [JobRecording(**r) for r in d["recordings"]]
         if d.get("fit"):
             d["fit"] = Fit.from_dict(d["fit"])
+        if d.get("again"):
+            d["again"] = Again(**d["again"])
         names = {f.name for f in dataclasses.fields(Job)}
         return Job(**{k: v for k, v in d.items() if k in names})
 

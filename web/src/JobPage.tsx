@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ACTIVE, STOPPED, api, filesThere, problem, type FilesThere, type Job, type Plan } from "./api";
 import { unchecked } from "./checks";
+import { NotIddAgain, type AgainActions } from "./ChangeRelease";
 import { useConfirmDelete } from "./DeleteRip";
 import { FilesBox, MakingBox, StoppedNote } from "./Files";
 import { duration, fileName, folderOf, pathText } from "./format";
@@ -68,12 +69,15 @@ export function JobPage({ id }: { id: string }) {
   const [found, setFound] = useState(0);
   // And the other way: what this page sees change (a recording saved, ID'ing done), the sidebar shows at once.
   // A make starting or ending shows its files (or where it got to) first.
-  const was = useRef<Job["status"] | undefined>(undefined);
+  // Its tracks being ID'd again: the review, once they are or it's stopped; and nothing from before can be undone.
+  const ran = useRef<Job["stage"] | null>(null);                 // what's running, as last seen
   useEffect(() => {
     if (job) refreshActivity();
-    const running = (s?: Job["status"]) => !!s && ACTIVE.includes(s);
-    if (job && (running(job.status) || running(was.current))) setView("files");
-    was.current = job?.status;
+    const running = job && ACTIVE.includes(job.status) ? job.stage : null;
+    const stage = running ?? ran.current;
+    if (stage) setView(stage === "analyse" ? "review" : "files");
+    if (running === "analyse") editor.forget();
+    ran.current = running;
   }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
   // Files made and the success screen not seen yet (a make that finished here, or while the page was closed):
   // it's shown, and said to be, so the rip opens to its review from now on.
@@ -127,6 +131,13 @@ export function JobPage({ id }: { id: string }) {
     return <div className="mt-16 flex justify-center text-mute"><Spinner /></div>;
   }
 
+  const again: AgainActions = {
+    onJob: setJob, onFollow: reconnect,
+    onStart: () => act("find", () => api.find(id)),
+    onDismiss: () => act("dismiss", () => api.setTracklist(id, null), () => {}),
+    onRevert: () => act("revert", () => api.revertIds(id), () => { editor.forget(); setView("review"); loadPlan(); refreshActivity(); }),
+    busy,
+  };
   const shown = ripView(job, view);
   const active = ACTIVE.includes(job.status);
   const stopped = STOPPED.includes(job.status);
@@ -147,7 +158,7 @@ export function JobPage({ id }: { id: string }) {
   const rows = plan && rendering ? rowsOf(job, plan, events) : null;
   const files = plan?.files_word ?? job.files_word;
   const count = plan ? filesText(plan.tracks, plan.settings.output.formats.length, files) : files;    // "4 MP3s"
-  const again = job.status === "interrupted" ? "Carry on"
+  const goOn = job.status === "interrupted" ? "Carry on"
     : job.status === "cancelled" && madeStop && rows ? <>{goOnLabel(rows.count, plan!.kept.length, rows.rows.length, count)} <span aria-hidden>→</span></>
     : "Try again";
 
@@ -202,12 +213,15 @@ export function JobPage({ id }: { id: string }) {
       <ReplaceFiles jobId={id} there={replacing?.there ?? null} files={files} onCancel={() => setReplacing(null)}
         onReplace={() => { setReplacing(null); replacing?.go(); }} />
       {/* The review has its own bar: Delete rip, what's left to check and what's next. */}
-      {reviewing && plan && <Review job={job} plan={plan} editor={editor} bar={{
+      {reviewing && plan && job.again && ["failed", "stopped"].includes(job.again.state) && (
+        <div className="mb-4"><NotIddAgain again={job.again} events={events} actions={again} /></div>
+      )}
+      {reviewing && plan && <Review job={job} plan={plan} editor={editor} again={again} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
           next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${count}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
-            : madeStop ? { label: again, busy: busy === "retry", run: retry }
+            : madeStop ? { label: goOn, busy: busy === "retry", run: retry }
             : undefined,
         }} />}
 
@@ -217,7 +231,8 @@ export function JobPage({ id }: { id: string }) {
           {/* ID'ing, or waiting to: Cancel puts the rip back as it was before “ID tracks”. */}
           {shown === "iding" && (
             <Button variant="quiet" onClick={() => act("cancel", () => api.cancel(id))} busy={busy === "cancel"}
-              {...help("Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
+              {...help(job.again ? "Stop ID'ing the tracks. The release and its tracks stay as they were."
+                : "Stop ID'ing the tracks. The recording and its release info stay as they are, for “ID tracks” again.")}>
               Cancel
             </Button>
           )}
@@ -242,7 +257,7 @@ export function JobPage({ id }: { id: string }) {
             </Button>
           )}
           {stopped && !before && (
-            <Button variant="primary" onClick={retry} busy={busy === "retry"}>{again}</Button>
+            <Button variant="primary" onClick={retry} busy={busy === "retry"}>{goOn}</Button>
           )}
           {job.status === "done" && <>
             <Button variant="quiet" onClick={() => setReport(true)}>View report</Button>

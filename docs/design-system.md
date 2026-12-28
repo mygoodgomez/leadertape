@@ -272,6 +272,8 @@ Commands about one thing, from a More button or a right-click.
 
 It looks as Select’s does. Each command names what it’s about (“Split B2 at 24:35”) and has a small icon before its words. A command that would do nothing isn’t there.
 
+A menu can also say which of several something is, as the one in a track’s Title does: a tick instead of an icon, on the one it is now, and a line over the one that means none of them.
+
 ## Segmented
 
 A few choices side by side, one of them on. Use it when there are two to five and it helps to see them all.

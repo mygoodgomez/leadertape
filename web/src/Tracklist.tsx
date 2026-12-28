@@ -175,9 +175,9 @@ function InfoBox({ text, onText, disabled, box }: {
 }
 
 export function ReleaseInfoField({ text, onText, check, empty, cover = null, disabled = false, memo = "new", fit = null, onKeep,
-  backLabel = "Back to the results" }: {
+  backLabel = "Back to the results", focused = false }: {
   text: string; onText: (t: string) => void; check: Checked | null; empty?: ReactNode; cover?: string | null;
-  disabled?: boolean; backLabel?: string;
+  disabled?: boolean; backLabel?: string; focused?: boolean;       // focused: it's typed in from the start
 } & SearchProps) {
   const discogs = useDiscogs();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -218,6 +218,7 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
     box.current.setSelectionRange(typeAt.current, typeAt.current);
     typeAt.current = null;
   }, [text]);
+  useEffect(() => { if (focused && !disabled) box.current?.focus(); }, [focused, disabled]);
   /** Another release for a typed list: its link on a Link: line under the first line, the tracks as typed. */
   function linked(url: string) {
     const lines = text.split("\n").filter((l) => !/^\s*link\s*:/i.test(l));
@@ -319,8 +320,10 @@ const same = (a: string, b: string | null) => b !== null && a.trimEnd() === b.tr
 
 /** A rip's tracklist, as typed here, kept on the rip a moment after typing stops (once it reads, or is emptied).
  * `flush` sends what's waiting at once (before Stop or ID tracks); `onSaved` gets the rip as it is then. Another
- * page's change (a phone at the turntable) shows here, unless something's being typed. */
-export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
+ * page's change (a phone at the turntable) shows here, unless something's being typed. `change`: for a rip whose tracks
+ * have been ID'd, to ID them again with: it starts with what was picked for that before, or what `change` makes of the
+ * release info there is, and only what's changed of it is kept. */
+export function useRipTracklist(id: string, onSaved?: (job: Job) => void, change?: (info: string | null) => string) {
   const [text, setText] = useState<string | null>(null);         // null until it's loaded
   const [error, setError] = useState<string | null>(null);
   const saved = useRef<string | null>(null);
@@ -330,7 +333,12 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
     let live = true;
     const load = () => api.tracklist(id).then((t) => {
       if (!live) return;
-      const server = t.text ?? "";
+      const server = (change ? t.waiting : t.text) ?? "";
+      if (change) {
+        setText((now) => now ?? t.waiting ?? change(t.text));
+        saved.current ??= server;
+        return;
+      }
       // The server keeps it as a file, ending in a newline: what's shown stays as it is when that's all that differs,
       // or the box would grow a line by itself a moment after a pick.
       setText((now) => (now === null ? server
@@ -338,9 +346,9 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
       saved.current = server;
     }).catch(() => {});
     load();
-    const stop = everyWhileShown(load, 5000);
+    const stop = change ? () => {} : everyWhileShown(load, 5000);
     return () => { live = false; stop(); };
-  }, [id]);
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waiting = text !== null && text.trim() !== (saved.current ?? "").trim() && sendable(text, check) ? text : null;
 
@@ -362,5 +370,5 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void) {
     return () => clearTimeout(t);
   }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { text: text ?? "", loaded: text !== null, setText, check, error, flush };
+  return { text: text ?? "", loaded: text !== null, setText, check, error, flush, saved: waiting === null };
 }

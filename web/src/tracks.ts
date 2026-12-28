@@ -1,11 +1,21 @@
 // What the review says of its tracks: each one's number; and about them all, which columns their table needs, how many
 // there are, and what the main button makes.
 
-import type { Plan, PlanTrack } from "./api";
+import type { Plan, PlanTrack, ReleaseTrack } from "./api";
+import type { MenuItem } from "./Menu";
 
 /** As the release numbers it (A1, B2…), else its place in the recording. */
 export function trackNumber(t: Pick<PlanTrack, "position" | "number" | "called">) {
   return t.position || t.number || t.called;
+}
+
+/** The menu of which of its release's tracks a track is: each of them, and none of them, with a tick on the one it is now
+ * (`now`: its place among them, or null). Picking that one changes nothing. */
+export function whichItems(tracks: ReleaseTrack[], now: number | null, pick: (track: number | null) => void): MenuItem[] {
+  const item = (label: string, track: number | null): MenuItem => ({
+    label, now: track === now, run: () => { if (track !== now) pick(track); },
+  });
+  return [...tracks.map((t, n) => item([t.position || t.number || "", t.title].filter(Boolean).join(" "), n)), { ...item("Not on the release", null), apart: true }];
 }
 
 const OFF_S = 6;              // a track this much longer or shorter than the release says is well off it (pipeline.py's OFF_S)

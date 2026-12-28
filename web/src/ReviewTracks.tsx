@@ -15,7 +15,8 @@ import { Key } from "./keys";
 import { player } from "./player";
 import { usePlayhead } from "./playhead";
 import { ReleaseCover, type OnCover } from "./ReleaseCover";
-import { artistsDiffer, trackNumber } from "./tracks";
+import { useMenu } from "./Menu";
+import { artistsDiffer, trackNumber, whichItems } from "./tracks";
 import { BRACKETED, Brackets, Button, Checkbox, cx, help, Icon, RemoveButton, Spinner, Switch, Tip } from "./ui";
 import { clickCount, stretches } from "./clicks";
 
@@ -30,14 +31,16 @@ export interface TrackActions {
   onHear: (e: EdgeRef) => void;                               // go to a start or end, and play it
   onSelect: (e: EdgeRef) => void;                             // go to it
   onTrim: (i: number, edge: Edge, t: number | null) => Saved; // null: back where Leadertape had it
-  onRevert: (i: number) => void;                              // both of them
+  onRevert?: (i: number) => void;                             // both of them (not while "Revert ID changes" is there)
   onClean: (i: number) => void;
   onSave: OnSave;
+  onWhich: (i: number, track: number | null) => void;         // which of its release's tracks it is; null: none of them
   onCover: OnCover;
   onDismiss: (id: string) => void;
   onCommand: (c: TrackCommand) => void;                       // split it, join it with the next, or separate one again
   onSplitAtGap: (i: number, t: number) => void;               // split it where the page found a gap
   onEditRelease: (id: string | null) => void;
+  onChangeRelease: (id: string | null) => void;               // null: "Cancel"
   to: (c: PlanCheck) => Destination | null;                   // where a check takes you
 }
 
@@ -72,9 +75,10 @@ function columns(artists: boolean): Column[] {
   ];
 }
 
-export function TrackList({ plan, checks, releaseChecks, open, editingRelease, jobId, playing, actions }: {
+export function TrackList({ plan, checks, releaseChecks, open, editingRelease, changing, jobId, playing, actions }: {
   plan: Plan; checks: Record<number, PlanCheck[]>; releaseChecks: Record<string, PlanCheck[]>;
   open: number | null; editingRelease: string | null; jobId: string;
+  changing: { release: string; box: ReactNode } | null;       // the release another is being picked for, and picking it
   playing: { edge: EdgeRef; loading: boolean } | null;        // the start or end last asked to be heard
   actions: TrackActions;
 }) {
@@ -111,6 +115,7 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, j
             <Fragment key={t.index}>
               {heading && (
                 <ReleaseHeading plan={plan} release={rel} first={i === 0} open={editingRelease === rel.id} jobId={jobId}
+                  change={changing?.release === rel.id && plan.tracks.findIndex((x) => x.release === rel.id) === i ? changing.box : null}
                   checks={releaseChecks[rel.id] ?? []} actions={actions} />
               )}
               <li id={`track-${t.index}`} className={cx("scroll-mt-4 scroll-mb-4", !heading && "border-t border-line")}>
@@ -207,8 +212,9 @@ function Problem({ checks, text, short, onInk }: { checks: PlanCheck[]; text: st
 
 const INPUT = "h-control border border-ink bg-panel text-sm focus:bg-paper focus:outline-1 focus:outline-offset-0 focus:outline-ink";
 
-function Field({ label, value, onCommit, className }: {
+function Field({ label, value, onCommit, className, inset }: {
   label: string; value: string; onCommit: (v: string) => Saved; className?: string;
+  inset?: boolean;                                            // room at its end for a button
 }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
@@ -221,8 +227,29 @@ function Field({ label, value, onCommit, className }: {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") { setV(value); (e.target as HTMLInputElement).blur(); }
         }}
-        className={cx(INPUT, "mt-1 w-full px-2.5")} />
+        className={cx(INPUT, "mt-1 w-full pl-2.5", inset ? "pr-9" : "pr-2.5")} />
     </label>
+  );
+}
+
+/** A track's title: typed, or, for one that has another track's name, picked from its release's tracks with the arrow at the
+ * field's end. That's the whole of which track it is: its title, artist and number, and the length it's checked against. */
+function TitleField({ plan, track, onCommit, onWhich }: {
+  plan: Plan; track: PlanTrack; onCommit: (title: string) => Saved; onWhich: (track: number | null) => void;
+}) {
+  const tracks = plan.releases.find((r) => r.id === track.release)?.tracks ?? [];
+  const menu = useMenu("Which of the release's tracks it is", whichItems(tracks, track.release_track, onWhich));
+  return (
+    <div className="relative min-w-0">
+      <Field label="Title" value={track.title} onCommit={onCommit} inset={tracks.length > 0} />
+      {tracks.length > 0 && (
+        <button {...menu.button} aria-label="Which of the release's tracks it is" {...help("Which of the release's tracks this is")}
+          className="absolute right-px bottom-px grid h-[calc(var(--spacing-control)-2px)] w-8 place-items-center text-mute outline-none hover:text-ink focus-visible:text-ink focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-ink">
+          <Icon name="chevron" className="size-4" />
+        </button>
+      )}
+      {menu.element}
+    </div>
   );
 }
 
@@ -326,7 +353,8 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
       )}
       {/* Short of room (in the tracks' box), the start and end go on lines of their own. */}
       <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
-        <Field label="Title" value={track.title} onCommit={(v) => actions.onSave(i, { title: v }, { title: was("title") })} />
+        <TitleField plan={plan} track={track} onCommit={(v) => actions.onSave(i, { title: v }, { title: was("title") })}
+          onWhich={(n) => actions.onWhich(i, n)} />
         <Field label="Artist" value={track.artist} onCommit={(v) => actions.onSave(i, { artist: v }, { artist: was("artist") })} />
         {(["start", "end"] as const).map((edge) => (
           <div key={edge} className="col-span-2 @min-[680px]:col-span-1">
@@ -343,8 +371,8 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
         <span className="ml-auto text-mute">
           {cleaning ? <ClicksToRepair jobId={jobId} plan={plan} track={track} /> : "Turn on a cleanup step first."}
         </span>
-        {track.start_set && track.end_set && (
-          <button type="button" className={BRACKETED} onClick={() => actions.onRevert(i)}
+        {track.start_set && track.end_set && actions.onRevert && (
+          <button type="button" className={BRACKETED} onClick={() => actions.onRevert!(i)}
             {...help("The start and the end back to where Leadertape put them")}>
             <Brackets>Revert</Brackets>
           </button>
@@ -434,9 +462,10 @@ function releaseName(r: PlanRelease) {
 
 /** A release's heading over its tracks: its cover and what it is (label, catalogue number, year, genre), and what
  * there is to check about it: no genre, with some to choose from, or no cover. "Edit release info" (or the cover)
- * opens its cover, artist, album, year and genre under it, the only place they're edited. */
-function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: {
-  plan: Plan; release: PlanRelease; first: boolean; open: boolean; jobId: string; checks: PlanCheck[]; actions: TrackActions;
+ * opens its cover, artist, album, year and genre under it, the only place they're edited. "Change release…" opens `change`:
+ * picking another, to ID the tracks again with. */
+function ReleaseHeading({ plan, release, first, open, change, jobId, checks, actions }: {
+  plan: Plan; release: PlanRelease; first: boolean; open: boolean; change: ReactNode; jobId: string; checks: PlanCheck[]; actions: TrackActions;
 }) {
   const n = plan.releases.indexOf(release);
   const facts = [labelName(release.label), release.catno, release.year, release.genre].filter(Boolean);
@@ -444,11 +473,12 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
   const inFacts = (c: PlanCheck) => c.about === "genre" || (c.kind === "art" && c.about !== "line");
   return (
     <li id={`release-${n}`} className={cx("scroll-mt-4 scroll-mb-4 border-b border-line", !first && "border-t border-t-ink")}>
-      <div className="flex items-center gap-3 px-4 py-2">
+      {/* (Short of room, its buttons go under what it is, so its name isn't cut short for them.) */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 @2xl:flex-nowrap">
         <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => actions.onEditRelease(release.id)} className="size-9">
           <Cover url={release.art_url} className="size-full" />
         </EditCover>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_70%] @2xl:flex-1">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 text-sm">
             <span className="min-w-0 truncate font-bold">{release.artist} – {release.album}</span>
             {/* As Discogs' API terms ask, by what came from it: a link to the release there. */}
@@ -477,11 +507,19 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
             ))}
           </div>
         </div>
-        <button type="button" className={cx(BRACKETED, "-mr-1.5 shrink-0 px-1.5 text-sm")} aria-expanded={open}
-          onClick={() => actions.onEditRelease(open ? null : release.id)}>
-          <Brackets>{open ? "Done" : "Edit release info"}</Brackets>
-        </button>
+        <div className="ml-10.5 flex shrink-0 items-center gap-2 @2xl:-mr-1.5 @2xl:ml-0">
+          <button type="button" className={cx(BRACKETED, "px-1.5 text-sm")}
+            {...help(change ? undefined : "Another pressing, or another release: its tracks are ID'd again, keeping what you set by hand")}
+            onClick={() => actions.onChangeRelease(change ? null : release.id)}>
+            <Brackets>{change ? "Cancel" : "Change release…"}</Brackets>
+          </button>
+          <button type="button" className={cx(BRACKETED, "px-1.5 text-sm")} aria-expanded={open}
+            onClick={() => actions.onEditRelease(open ? null : release.id)}>
+            <Brackets>{open ? "Done" : "Edit release info"}</Brackets>
+          </button>
+        </div>
       </div>
+      {change}
       {checks.filter((c) => !inFacts(c)).map((c) => (
         <div key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-sm">
           <span className="flex min-w-0 flex-[1_1_18rem] items-start gap-2">

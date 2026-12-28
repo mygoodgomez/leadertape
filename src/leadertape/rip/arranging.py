@@ -73,15 +73,14 @@ def settle_in(plan: Plan) -> None:
     the release doesn't have it."""
     every, last = flat(plan.items), None
     for n, it in enumerate(found_tracks(plan.items), 1):
-        it.called = it.position or str(it.track.number if it.track and it.track.number else n)
+        it.place = ""
+        it.called = "" if it.extra else it.position or str(it.track.number if it.track and it.track.number else n)
     for k, it in enumerate(every):
-        if it.cut is None:
-            last = it
-            continue
-        if last is not None:
+        if it.cut is not None and last is not None:
             it.side, it.recording = last.side, last.recording
-        it.place = "" if it.track else place_of(it, every[:k], every[k + 1:], plan.found[it.release_id].tracks)
-        it.called = it.position or str(it.track.number if it.track else "")
+        if it.cut is not None or it.extra:
+            it.place = place_of(it, every[:k], every[k + 1:], plan.found[it.release_id].tracks) if it.extra else ""
+            it.called = it.position or str(it.track.number if it.track else "")
         last = it
 
 
@@ -93,6 +92,8 @@ def place_of(it: Item, before: list[Item], after: list[Item], tracks: list[Track
         m = re.match(r"\s*([A-Za-z]*)\s*(\d*)", name)
         return m[1].upper(), int(m[2] or 1)
 
+    if not before:                      # (the first of all: before the first number there)
+        return parsed(next((x.called for x in after if x.called), ""))[0] + "0"
     was = before[-1].called
     side = parsed(was)[0]
     if not any(x.cut is None and x.release_id == it.release_id and parsed(x.called)[0] == side for x in after):
@@ -111,7 +112,7 @@ def place_tracks(plan: Plan) -> None:
     found = found_tracks(plan.items)
     moved = {i: plan.overrides[it.id] for i, it in enumerate(found) if it.id in plan.overrides}
     segments = dict(zip((it.id for it in found), track_edges.find_segments(
-        sound, [it.length_given for it in found], overrides=moved, upper=upper, offset=plan.offset)))
+        sound, [it.length_as_found for it in found], overrides=moved, upper=upper, offset=plan.offset)))
     plan.items = arranged(plan.items, segments)
     ends = [segments[found_tracks(plan.items[:i + 1])[-1].id] for i in range(len(plan.items))]
     begins: list[Segment] = []
@@ -286,21 +287,43 @@ def rearrange(plan: Plan, was: dict) -> None:
     replace(plan, {it.id for it in plan.items} if cleaned is None else set(cleaned))
 
 
+# --- which of the release's a track is ----------------------------------------------------------------------------
+
+def set_which(plan: Plan, index: int, release_track: int | None) -> None:
+    """Say that track `index` is this one of its release's (its place in the release's list), or none of them: it has that
+    one's title, artist and number, and is compared with its length. Where it starts and ends doesn't change, nor does
+    any other track."""
+    it = plan.track(index)
+    rel = plan.found[it.release_id]
+    if release_track is not None and not 0 <= release_track < len(rel.tracks):
+        raise LeadertapeError("That isn't one of the release's tracks.")
+    become(it, rel, release_track)
+    if it.track is not None:             # (a title typed for one the release doesn't have is all there is of it)
+        it.tags = {}
+    plan.resegment()
+
+
+def become(it: Item, rel: Release, release_track: int | None) -> None:
+    """Make a track this one of its release's, keeping what ID tracks had it as."""
+    was = it.as_found or {"title": it.title, "artist": it.artist, "listed": it.listed, "track": it.track}
+    it.track = None if release_track is None else rel.tracks[release_track]
+    it.as_found = None if it.cut is not None or it.track is was["track"] else was
+    row = was if it.track is was["track"] else {**row_of(rel, it.track, it.catno), "listed": None}
+    it.title, it.artist, it.listed = row["title"], row["artist"], row["listed"]
+
+
 def not_recorded(plan: Plan) -> list[str]:
-    """The tracks on the releases that aren't on the recording, a line for each release: as ID tracks had it, less any
-    that a track split off turned out to be."""
-    if not any(it.cut is not None and it.track for it in plan.items):
+    """The tracks on the releases that aren't on the recording, a line for each release: as ID tracks had it, but for what
+    the person said since of which track is which."""
+    if not any((it.cut is not None and it.track) or it.as_found for it in flat(plan.items)):
         return plan.unrecorded
+    names = {key: f"{rel.artist} – {rel.album}: " for key, rel in plan.found.items()}
     out = []
-    for line in plan.unrecorded:
-        rel, key = next(((r, k) for k, r in plan.found.items() if line.startswith(f"{r.artist} – {r.album}: ")), (None, ""))
-        if rel is None:
-            out.append(line)
-            continue
+    for key, rel in plan.found.items():
         on = {id(x.track) for x in flat(plan.items) if x.release_id == key and x.track}
         if missing := [t.title for t in rel.tracks if id(t) not in on]:
-            out.append(f"{rel.artist} – {rel.album}: " + ", ".join(missing))
-    return out
+            out.append(names[key] + ", ".join(missing))
+    return out + [line for line in plan.unrecorded if not line.startswith(tuple(names.values()))]
 
 
 def joined_note(plan: Plan) -> list[str]:

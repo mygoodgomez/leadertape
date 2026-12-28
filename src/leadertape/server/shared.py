@@ -132,6 +132,8 @@ class Shared:
         refusal = self.jobs.not_allowed(job)
         d = dataclasses.asdict(job)
         del d["recordings"], d["unread"]
+        if job.again:
+            del d["again"]["was"]
         return {**d, "recording": job.recording, "checksum": job.checksum, "length": job.length,
                 "recording_note": job.recording_note,
                 "screenshot": job.unread, "labels": self.jobs.labels(job.id),

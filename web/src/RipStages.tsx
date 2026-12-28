@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
 import { refreshActivity } from "./activity";
 import { useConfirmDelete, whatGoes } from "./DeleteRip";
+import { misfitHint } from "./fit";
 import { ActionBar, TopBar } from "./frame";
 import { ripName } from "./names";
 import { go } from "./nav";
@@ -93,8 +94,7 @@ function WhatWasIt({ job, tracklist, field, notice, onChanged }: {
   const misfit = job.fit?.state === "misfit" && job.fit.link === tracklist.text.trim();
   const why = !tracklist.loaded ? null : !tracklist.text.trim() || isSearch(tracklist.text) ? "Pick the release first."
     : tracklist.check && !tracklist.check.readable ? "Nothing starts until the release info reads cleanly."
-    : misfit && job.fit?.speed ? "Record it again at the right speed, or keep this one."
-    : misfit ? "Pick one that fits, or keep this one." : null;
+    : misfit && job.fit ? misfitHint(job.fit) : null;
   // What's needed first; otherwise, for a recording to check, what Start again does.
   const hint = why ?? (job.take_problem && job.recorded_here ? "The recording goes to the Trash; the rip stays, to record again." : null);
 

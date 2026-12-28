@@ -12,7 +12,9 @@ Leadertape wrote (a take, or the copy of a file dropped on the page), which is `
 person's used where it is (the Mac app's "Choose a file", `inbox/local`). The rip keeps the recording's checksum
 too, so that if the file is moved, "Locate…" can tell it from any other (`locate`). The files (MP3s, or others:
 see leadertape.rip.output) go to the Processed files folder (folders.py), as with the CLI; `plan-made.json` is the plan
-they were made from, for the report. Once made, the files are the person's: nothing here looks at them again (see
+they were made from, for the report. The tracks can be ID'd again, for another release (`find`): the release info for
+that waits beside the rip's own until then (`tracklist/next.txt`), and the plan and the release info as they were are
+kept (`plan-before.json`, `tracklist/before.txt`) until the next change or make, to go back to. Once made, the files are the person's: nothing here looks at them again (see
 `render` for the one time it does, to ask before replacing them). While they're being made, and after a make that
 stopped, `written.json` says which files that make wrote (written.py), so trying it again doesn't make those or ask about
 its own.
@@ -44,16 +46,21 @@ from ..rip import archive, art, migrate
 from ..rip.finished import Finished
 from ..rip.plan import ALL_LEFT_OUT, Options, Plan
 from ..sound import audio
-from .job import ACTIVE, BEFORE_TRACKS, SAVING, STOPPED, Fit, Job, JobRecording, Settings, cant_find, now
+from .job import ACTIVE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
 from .left_alone import NOT_ONE, Scan, Unreadable, recording_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
 from .written import Stamp, Written, stamp, would_write
 
 MADE = "plan-made.json"     # the plan as it was when the files were made
+BEFORE = "plan-before.json"  # the plan as it was before its tracks were ID'd again (JobManager.find)
 COVER = re.compile(r"cover-[0-9a-f]{16}\.(?:jpg|png)")     # a cover chosen in the page, in the rip's folder
 COVER_EXT = {"image/jpeg": ".jpg", "image/png": ".png"}
 TRACKLIST = "tracklist"     # the folder in a job's folder with the tracklist it was given
 PASTED = "tracklist.txt"    # the name a pasted tracklist is kept under
+NEXT = "next.txt"           # the release info to ID the tracks again with, picked but not used yet
+WAS = "before.txt"          # and what they were ID'd with, before they were again
+# What ID'ing the tracks changes of a rip, which is put back when it's undone, or doesn't finish (Again.was).
+CHANGED = ("status", "stage", "error", "step", "fraction", "track", "overall", "tracklist", "made_seen")
 PROGRESS_EVERY = 0.5        # (s) how often how far a make is goes to job.json, at most
 
 
@@ -107,8 +114,7 @@ class JobManager:
         self.plans_read: dict[Path, tuple[tuple[int, int, int], tuple[bool, str]]] = {}  # (see `_look_at`)
         for job in self.list():                       # the server stopped while these were running
             if job.status in ACTIVE:
-                job.status, job.error = "interrupted", "Leadertape stopped while this was running."
-                self.save(job)
+                self._ended(job.id, "interrupted", "Leadertape stopped while this was running.")
         self.thread = threading.Thread(target=self._work, name="leadertape-jobs", daemon=True)
         self.thread.start()
 
@@ -482,21 +488,33 @@ class JobManager:
             return self.take_gone(job_id)
 
     def set_tracklist(self, job_id: str, text: str | None) -> Job:
-        """Give, change or take back the tracklist (or link) of a rip whose tracks aren't found yet."""
+        """Give, change or take back the tracklist (or link) of a rip. Once its tracks have been ID'd, it's for ID'ing them
+        again (`find`), and waits: until then nothing of the rip changes, and None goes back to how it was."""
         text = given_text(text)
         if text:
             leadertape_tracklist.parse(text)
         with self.lock:
             job = self.get(job_id)
-            if not self._before_tracks(job):
-                raise LeadertapeError("The tracks have been ID'd: change them in the review." if self.plan(job_id) else
-                                    "Wait for ID'ing tracks to finish, or stop it, before changing the release info.")
-            self._keep_text(job, text)
-            self.save(job)
+            ided = self._ided(job)
+            if ided:
+                waiting = self.folder(job_id) / TRACKLIST / NEXT
+                if text:
+                    waiting.write_text(text)
+                else:
+                    waiting.unlink(missing_ok=True)
+                    if job.again and job.again.state != "done":        # (that it failed has been seen)
+                        self.update(job_id, again=None)
+            elif self._before_tracks(job):
+                self._keep_text(job, text)
+                self.save(job)
+            else:
+                doing = "the files to be made" if job.stage == "render" else "ID'ing tracks to finish"
+                raise LeadertapeError(f"Wait for {doing}, or stop it, before changing the release info.")
             fit, link = job.fit, picked_link(text)
-            if link and job.status == "recorded" and job.recording:
+            if link and (ided or job.status == "recorded") and job.recording:
                 if not fit or fit.link != link:      # a new pick: checked, and still held if the last one was
-                    self.check_fit(job_id, link, hold=bool(fit) and fit.hold and fit.state in ("checking", "misfit"))
+                    self.check_fit(job_id, link, hold=bool(fit) and not ided and fit.hold
+                                   and fit.state in ("checking", "misfit"))
             elif fit:
                 self.update(job_id, fit=None)
             return self.get(job_id)
@@ -554,28 +572,104 @@ class JobManager:
             self._queue(job_id, "analyse")
 
     def find(self, job_id: str) -> Job:
-        """Start Find tracks on a rip whose take is in: after it waited for a tracklist, or failed."""
+        """Start Find tracks on a rip whose take is in: after it waited for a tracklist, or failed; or again, on one whose
+        tracks have been ID'd, with the release info that waits (`set_tracklist`), or the same if none does. What was set
+        by hand is kept (rip/again.py). The rip as it was is kept too: a run that doesn't finish leaves it so, and
+        `revert_ids` goes back to it."""
         with self.lock:
             job = self.get(job_id)
             if job.status in ("new", "recording"):
                 raise LeadertapeError("“ID tracks” can start once the recording's in.")
-            if job.status not in ("recorded", *STOPPED) or job.stage != "analyse":
-                raise LeadertapeError("ID'ing tracks has started already." if job.status in ACTIVE
-                                    else "The tracks have been ID'd.")
-            if not job.tracklist:
+            ided = self._ided(job)
+            if not ided and not self._before_tracks(job) or job.status == "queued":
+                raise LeadertapeError("Wait for the files to be made, or stop it, before ID'ing the tracks again."
+                                      if job.stage == "render" else "ID'ing tracks has started already.")
+            if not job.tracklist and not (ided and (self.folder(job_id) / TRACKLIST / NEXT).is_file()):
                 raise LeadertapeError("Add the release info: a link to the release, or its tracklist.")
             if job.fit and job.fit.state == "misfit":
                 raise LeadertapeError("The release picked doesn't fit the recording: pick one that fits, or keep this one.")
             self.recording_there(job)
             if job.fit:
                 self.update(job_id, fit=dataclasses.replace(job.fit, hold=False))
+            if ided:
+                self._keep_before(self.get(job_id))
             self._queue(job_id, "analyse")
             return self.get(job_id)
 
     @staticmethod
     def _before_tracks(job: Job) -> bool:
         """Whether the rip is before Find tracks (or Find tracks didn't finish): its tracklist can change."""
-        return job.status in BEFORE_TRACKS or (job.status in (*STOPPED, "queued") and job.stage == "analyse")
+        return job.status in BEFORE_TRACKS or (job.status in (*STOPPED, "queued") and job.stage == "analyse" and not job.again)
+
+    @staticmethod
+    def _ided(job: Job) -> bool:
+        """Whether the rip's tracks have been ID'd and nothing's running: they can be ID'd again."""
+        return job.status in ("review", "done") or (job.status in STOPPED and job.stage == "render")
+
+    # --- ID'ing the tracks again ---------------------------------------------------------------------
+
+    def _keep_before(self, job: Job) -> None:
+        """Keep the rip as it is beside it, and give it the release info that waits, for its tracks to be ID'd again."""
+        folder = self.folder(job.id)
+        kept, now_, waiting = (folder / TRACKLIST / name for name in (WAS, PASTED, NEXT))
+        shutil.copy2(folder / "plan.json", folder / f"{BEFORE}.tmp")
+        (folder / f"{BEFORE}.tmp").replace(folder / BEFORE)
+        kept.unlink(missing_ok=True)
+        job.again = Again(was={name: getattr(job, name) for name in CHANGED})
+        if waiting.is_file():
+            if now_.is_file():
+                now_.replace(kept)
+            waiting.replace(now_)
+            job.tracklist = PASTED
+        self.save(job)
+
+    def _put_back(self, job: Job, state: str | None, why: str = "") -> None:
+        """The rip as it was before its tracks were ID'd again (`state`: how that ended, or None when it's reverted). The
+        release info it was tried with waits again, unless it's reverted."""
+        folder = self.folder(job.id)
+        kept, now_, waiting = (folder / TRACKLIST / name for name in (WAS, PASTED, NEXT))
+        if kept.is_file():
+            now_.replace(waiting)
+            kept.replace(now_)
+        if (folder / BEFORE).is_file():
+            (folder / BEFORE).replace(folder / "plan.json")
+        for name, value in job.again.was.items():
+            setattr(job, name, value)
+        job.again = Again(state=state, why=why) if state else None
+        if state is None:
+            waiting.unlink(missing_ok=True)
+            job.fit = None
+        with contextlib.suppress(Unreadable, migrate.OtherVersion):
+            for name, value in self.summary_fields(job.id, self.plan(job.id)).items():
+                setattr(job, name, value)
+        self.save(job)
+
+    def revert_ids(self, job_id: str) -> Job:
+        """“Revert ID changes”: the release, the tracks and all that was set of them, as they were before the tracks were
+        ID'd again."""
+        with self.lock:
+            job = self.get(job_id)
+            if not job.again or job.again.state != "done" or not self._ided(job):
+                raise LeadertapeError("There's nothing to go back to: the rip has been changed since.")
+            self._put_back(job, None)
+            return self.get(job_id)
+
+    def _changed(self, job_id: str) -> dict:
+        """The rip has been changed, or its files made, since its tracks were ID'd again: there's no going back from here.
+        What to save of that."""
+        for path in (self.folder(job_id) / BEFORE, self.folder(job_id) / TRACKLIST / WAS):
+            path.unlink(missing_ok=True)
+        return {"again": None}
+
+    def _ended(self, job_id: str, status: str, error: str | None = None, **fields) -> Job:
+        """A run was stopped, or failed: the rip has that `status`, or, if its tracks were being ID'd again, is as it was."""
+        with self.lock:
+            job = self.get(job_id)
+            if job.again and job.again.state == "running":
+                self._put_back(job, "failed" if error else "stopped", error or "")
+            else:
+                self.update(job_id, status=status, error=error, **fields)
+            return self.get(job_id)
 
     def making(self) -> Job | None:
         """The rip whose files are being made now, if one's are."""
@@ -597,6 +691,11 @@ class JobManager:
             return self.source(job, job.tracklist).read_text() if job.tracklist == PASTED else None
         except OSError:
             return None
+
+    def waiting(self, job_id: str) -> str | None:
+        """The release info picked to ID the rip's tracks again with, if there's some."""
+        path = self.folder(job_id) / TRACKLIST / NEXT
+        return path.read_text() if path.is_file() else None
 
     def source(self, job: Job, name: str) -> Path:
         return (self.folder(job.id) / TRACKLIST / name if self.kept(job, name) else paths.to_process() / name).resolve()
@@ -683,7 +782,7 @@ class JobManager:
             if converted:
                 recording.note = None                # (of the file it was)
             self.save(job)
-            for name in ("plan.json", MADE):        # (the plan made from reads it too: the report names it)
+            for name in ("plan.json", MADE, BEFORE):        # (the plan made from reads it too: the report names it)
                 path = self.folder(job_id) / name
                 with contextlib.suppress(Unreadable, migrate.OtherVersion):      # (one it can't read is left as is)
                     if p := self.load_plan(path):
@@ -706,6 +805,7 @@ class JobManager:
             if not replace:
                 self._refuse_if_there(job_id, {})
             Written(self.folder(job_id)).forget()
+            self.update(job_id, **self._changed(job_id))
             self._queue(job_id, "render")
             return self.get(job_id)
 
@@ -735,6 +835,7 @@ class JobManager:
                 raise LeadertapeError("Only a rip that failed or was stopped can be retried.")
             self.recording_there(job)
             if job.stage == "render":
+                self.update(job_id, **self._changed(job_id))
                 self.files.ready()
                 written = Written(self.folder(job_id))
                 if not replace:
@@ -749,7 +850,7 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if job.status == "queued":              # (the worker takes it up only from queued, with the lock)
-                return self.update(job_id, status=self._stopped(job), error=None)
+                return self._ended(job_id, self._stopped(job))
             if job.status in ACTIVE and job_id in self.cancels:
                 self.cancels[job_id].set()
             return job
@@ -774,7 +875,7 @@ class JobManager:
                 raise LeadertapeError("The tracks haven't been found yet.")
             change(plan)
             plan.save(self.folder(job_id) / "plan.json")
-            self.update(job_id, **self.summary_fields(job_id, plan))
+            self.update(job_id, **self._changed(job_id), **self.summary_fields(job_id, plan))
             return plan
 
     def seen(self, job_id: str) -> Job:
@@ -824,7 +925,7 @@ class JobManager:
                 self._run(job)
             except BaseException as e:  # noqa: BLE001  (whatever happens, the worker keeps going)
                 try:
-                    self.update(job_id, status="failed", error=f"Unexpected error: {e!r}")
+                    self._ended(job_id, "failed", f"Unexpected error: {e!r}")
                 except Exception:  # noqa: BLE001
                     pass
             finally:
@@ -885,30 +986,35 @@ class JobManager:
                 written.drop_part_written(self.get(job.id).track)
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
             sink(events.Event("log", "Stopped."))         # (in the log first: once it's stopped, or failed, its log is whole)
-            self.update(job.id, status=self._stopped(job), error=None, **cleared)
+            self._ended(job.id, self._stopped(job), **cleared)
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
             if written:
                 written.drop_part_written(self.get(job.id).track)
             why = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
             if folders.filled_up(e):                          # (what it was writing is in the log)
                 sink(events.Event("error", str(e)))
-                self.update(job.id, status="failed", error="the disk filled up")
+                self._ended(job.id, "failed", "the disk filled up")
             elif why:
                 sink(events.Event("error", str(why)))
-                self.update(job.id, status="failed", error=str(why))
+                self._ended(job.id, "failed", str(why))
             else:
                 sink(events.Event("error", "".join(traceback.format_exception(e))))
-                self.update(job.id, status="failed", error=f"Unexpected error: {e}")
+                self._ended(job.id, "failed", f"Unexpected error: {e}")
             self._failed(job)
 
     def _id_tracks(self, job: Job) -> None:
         from ..rip.sound_code import pipeline
         opts = self.options(job)
         plan = pipeline.analyse(opts, self.services(opts))
+        again = self.get(job.id).again
+        if again:
+            from ..rip.again import keep
+            kept = keep(self.load_plan(self.folder(job.id) / BEFORE), plan)
+            again = dataclasses.replace(again, state="done", kept_edges=kept.edges, kept_left_out=kept.left_out)
         self.write_plan(plan, self.folder(job.id) / "plan.json")
         of = [dataclasses.replace(r, checksum=known.checksum, samples=known.samples, sample_rate=known.sample_rate)
               for r, known in zip(self.get(job.id).recordings, plan.recordings, strict=True)]
-        self.update(job.id, status="review", step=None, fraction=None, recordings=of,
+        self.update(job.id, status="review", step=None, fraction=None, recordings=of, again=again,
                     **self.summary_fields(job.id, plan))
         self.notify("review", f"Ready to review: {self.name(job.id)}", job.id)
 

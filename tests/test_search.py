@@ -387,6 +387,26 @@ def test_keep_it_lets_id_tracks_go_on(client):
     assert wait(client, job_id, lambda j: j["status"] in ("review", "failed"))["status"] == "review"
 
 
+def test_a_release_picked_to_id_the_tracks_again_with_is_checked_first(client):
+    """In the review: one that doesn't fit holds ID tracks until it's kept, and one that does never starts it by itself.
+    Taken back, there's no answer to show."""
+    job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif", "tracklist_text": EP}).json()["id"]
+    wait(client, job_id, lambda j: j["status"] in ("review", "failed"))
+    client.put(f"/api/jobs/{job_id}/tracklist", json={"text": TEST_PRESSING})
+    job = wait(client, job_id, checked)
+    assert job["status"] == "review" and job["fit"]["state"] == "misfit" and job["fit"]["other"] == EP
+    r = client.post(f"/api/jobs/{job_id}/find")
+    assert r.status_code == 400 and "pick one that fits, or keep this one" in r.json()["detail"]
+    client.put(f"/api/jobs/{job_id}/tracklist", json={"text": EP})
+    job = wait(client, job_id, checked)
+    assert job["status"] == "review" and job["fit"]["state"] == "fits" and job["again"] is None
+    client.put(f"/api/jobs/{job_id}/tracklist", json={"text": TEST_PRESSING})
+    wait(client, job_id, checked)
+    job = client.post(f"/api/jobs/{job_id}/fit/keep").json()
+    assert job["fit"]["state"] == "kept" and job["status"] == "review"
+    assert client.put(f"/api/jobs/{job_id}/tracklist", json={"text": None}).json()["fit"] is None
+
+
 def test_on_a_recorded_rip_a_pick_is_checked_and_id_tracks_is_the_persons_to_start(client, ferric):
     job_id = client.post("/api/jobs", json={"recording": "TEST recording.aif"}).json()["id"]
     client.put(f"/api/jobs/{job_id}/tracklist", json={"text": TEST_PRESSING})

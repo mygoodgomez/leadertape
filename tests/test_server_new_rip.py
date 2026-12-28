@@ -30,7 +30,7 @@ def test_a_file_with_no_tracklist_waits_for_one(client):
     assert job["settings"]["clean"] == "light" and job["files_word"] == "AIFFs"    # as Settings say
     assert job["settings"]["output"]["formats"] == ["aiff"]
     assert job["length"] == pytest.approx(61, abs=0.1)
-    assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None}
+    assert client.get(f"/api/jobs/{job['id']}/tracklist").json() == {"text": None, "waiting": None}
     client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": TRACKLIST})
     client.put(f"/api/jobs/{job['id']}/tracklist", json={"text": "  "})          # taken back
     assert client.get(f"/api/jobs/{job['id']}").json()["tracklist"] is None

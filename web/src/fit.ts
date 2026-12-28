@@ -30,6 +30,11 @@ export function fitSaid(fit: FitCheck): FitSaid {
   }
 }
 
+/** What to do about one that doesn't fit, beside the button it holds back. */
+export function misfitHint(fit: Pick<FitCheck, "speed">): string {
+  return fit.speed ? "Record it again at the right speed, or keep this one." : "Pick one that fits, or keep this one.";
+}
+
 /** What the buttons can't say in as many words. */
 export const MISFIT_TIP = "ID tracks puts each start and end where the release says the tracks are, so with one that doesn't fit "
   + "they could be in the wrong places. You can move them in Review.";

@@ -8,6 +8,7 @@ import { api, problem, type Fix, type Job, type Peaks, type Plan, type PlanCheck
 import { clock, duration, fileName } from "./format";
 import type { PlanEditor } from "./planEdits";
 import { RecordingChecks, destination } from "./ReviewChecks";
+import { ChangeRelease, IddAgain, type AgainActions } from "./ChangeRelease";
 import { CleanupPanel, cleanupKey, toggleCleaned } from "./Cleanup";
 import { asItWas, cleanupNow, differs, fixing } from "./levels";
 import { CloseUps, useCloseUpsOpen } from "./CloseUps";
@@ -45,7 +46,9 @@ export interface ReviewBar {
   next?: { label: ReactNode; busy: boolean; run: () => void };  // make the files, or carry on
 }
 
-export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; editor: PlanEditor; bar: ReviewBar }) {
+export function Review({ job, plan, editor, bar, again }: {
+  job: Job; plan: Plan; editor: PlanEditor; bar: ReviewBar; again: AgainActions;
+}) {
   const { edit, undo, saving, error, setError } = editor;
   const [peaks, setPeaks] = useState<Peaks | null>(null);
   // The waveform's own trouble, kept apart from a change's: a change saved after it doesn't take it away.
@@ -55,6 +58,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
   const [editing, setEditing] = useState<number | null>(null);         // the track that's open
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose info is open under its heading
+  const [changing, setChanging] = useState<string | null>(null);       // the release another is being picked for
   const [heard, setHeard] = useState<EdgeRef | null>(null);            // the start or end last asked to be heard
   const [closeUps, setCloseUps] = useCloseUpsOpen();
   const nudge = useRef<number | null>(null);
@@ -376,20 +380,30 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
   const dismiss = (id: string) => edit({ dismiss: [id] });
   const fix = (kind: Fix) => edit({ fix: { [kind]: true } }, { fix: { [kind]: false } });
   const to = (c: PlanCheck) => destination(c, plan, showMoment, showCleanup);
+  /** "Cancel": the box closes, and what was picked in it goes. */
+  const cancelChange = () => { setChanging(null); again.onDismiss(); };
   const actions: TrackActions = {
     onOpen: openTrack,
     onMake: (track, make) => command({ does: "make", track, make }),
     onCommand: command, onSplitAtGap: (track, at) => command({ does: "split", track, at }, true),
     onHear: hear, onSelect: selectEdge,
-    onTrim: setTrim, onRevert: revertTrims,
+    onTrim: setTrim, onRevert: job.again?.state === "done" ? undefined : revertTrims,      // (one way back at a time)
     onClean: (i) => {
       const body = toggleCleaned(plan, i);
       if (body) edit(body, asItWas(plan, body));
       else setError("At least one track has to be cleaned. To clean none, turn the cleanup steps off.");
     },
     onSave: editor.saveTags, onCover: editor.saveCover,
-    onDismiss: dismiss, onEditRelease: setEditingRelease, to,
+    onWhich: (i, which) => {
+      const t = plan.tracks[i];
+      edit({ which: { [i]: which } }, { which: { [i]: t.release_track },
+        tags: { [i]: { title: t.edited.includes("title") ? t.title : "", artist: t.edited.includes("artist") ? t.artist : "" } } });
+    },
+    onDismiss: dismiss, to,
+    onEditRelease: (id) => { setEditingRelease(id); if (id && changing) cancelChange(); },
+    onChangeRelease: (id) => { if (id) { setChanging(id); setEditingRelease(null); } else cancelChange(); },
   };
+  const changed = plan.releases.find((r) => r.id === changing);
   const opened = editing === null ? null : plan.tracks[editing];
   // In view: declick's, and the clicks marked by hand that are found (once, if declick has one there too).
   const byHand = !view || !plan.settings.clean?.declick ? []
@@ -491,12 +505,14 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
         )}
       </section>
       {error && <Warn alert className="mt-2">{error}</Warn>}
+      {job.again?.state === "done" && <div className="mt-4"><IddAgain again={job.again} actions={again} /></div>}
 
       <section className="@container mt-4 border border-ink bg-panel">
         <TitleBar title="Tracks" squeeze aside={
           <span className="tabular min-w-0 truncate">{counts}</span>
         } />
         <TrackList plan={plan} checks={placed.tracks} releaseChecks={placed.releases} open={editing} editingRelease={editingRelease}
+          changing={changed ? { release: changed.id, box: <ChangeRelease job={job} plan={plan} release={changed} actions={again} /> } : null}
           jobId={job.id} playing={heard && { edge: heard, loading: playerState.loading }} actions={actions} />
         <Notes notes={job.recording_note ? [job.recording_note, ...plan.notes] : plan.notes} />
       </section>
@@ -531,7 +547,8 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
           </p>
           {bar.next && (
             <span {...help(none ? "Every track is left out. Tick Make on one to make it." : undefined)}>
-              <Button variant="primary" onClick={bar.next.run} busy={bar.next.busy} disabled={none}>{bar.next.label}</Button>
+              {/* (While another release is being picked, ID tracks is what the page is for.) */}
+              <Button variant={changed ? "secondary" : "primary"} onClick={bar.next.run} busy={bar.next.busy} disabled={none}>{bar.next.label}</Button>
             </span>
           )}
         </>} />
