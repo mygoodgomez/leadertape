@@ -368,6 +368,7 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
               return;
             }
             const d = fromPointer(dragging, e);
+            latest.current.draft = d;
             setDraft(d);
             hear(d);
           }}
@@ -378,7 +379,7 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
           onPointerUp={() => {
             if (!dragging) return;
             setDragging(null);
-            save(draft);
+            save(latest.current.draft);                  // (on a busy Mac, its last move may not be drawn yet)
           }}
           onDoubleClick={(e: ReactMouseEvent<HTMLCanvasElement>) => {
             const band = bandAt(e, e.currentTarget);

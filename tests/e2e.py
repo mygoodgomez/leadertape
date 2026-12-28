@@ -636,6 +636,16 @@ def fake_host_folders_server(tmp_path):
     yield from serve(app)
 
 
+def let_go(page, on, x, y):
+    """Take what the mouse is dragging, which is on `on`, to (x, y) and let go of it there, with nothing drawn between the two:
+    as on a busy Mac."""
+    on.evaluate("""(el, [x, y]) => {
+      for (const type of ["pointermove", "pointerup"])
+        el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    }""", [x, y])
+    page.mouse.up()
+
+
 def host_calls(page, *names):
     """What the page has told the pretend app, in order: the messages named, or every one."""
     return [c for c in page.evaluate("window.leadertapeHostCalls") if not names or c["name"] in names]

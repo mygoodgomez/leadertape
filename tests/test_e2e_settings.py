@@ -7,7 +7,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import (host_calls, host_send, host_told, record_phase, resize, serve, shoot, two_lines, until, until_idle,
+from e2e import (host_calls, host_send, host_told, let_go, record_phase, resize, serve, shoot, two_lines, until, until_idle,
                  until_true)
 
 
@@ -557,6 +557,14 @@ def test_names_from_blocks_in_the_browser(server, page, tmp_path):
     page.mouse.up()
     expect(blocks()).to_have_text(["Year", "Title", "Artist"])
     until_true(lambda: saved() == "{year}. {title} - {artist}")
+    # There and back, each time let go before its last move is drawn.
+    for past, then in (("Artist", "{year}. {artist} - {title}"), ("Artist", "{year}. {title} - {artist}")):
+        block = name.get_by_role("button", name="Title", exact=True)
+        box, other = block.bounding_box(), name.get_by_role("button", name=past, exact=True).bounding_box()
+        page.mouse.move(box["x"] + 10, box["y"] + 10)
+        page.mouse.down()
+        let_go(page, block, other["x"] + (other["width"] - 5 if other["x"] > box["x"] else 5), other["y"] + 10)
+        until_true(lambda: saved() == then)
     # Words of your own; emptied, they're gone, and Escape puts back what was there.
     main.get_by_role("button", name="Add Your own words").first.click()
     words = name.get_by_role("textbox")

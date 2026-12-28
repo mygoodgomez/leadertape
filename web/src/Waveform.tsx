@@ -76,6 +76,9 @@ export function Waveform(props: Props) {
   // The CLICK flag the pointer is on (or on its ×), which shows its ×: `open` while it's there, sliding back after.
   const [flagHover, setFlagHover] = useState<{ at: number; open: boolean } | null>(null);
   const [trimDrag, setTrimDrag] = useState<{ track: number; edge: Edge; t: number; moved: boolean; saving?: boolean } | null>(null);
+  // Where it's been dragged to, drawn or not: on a busy Mac it's let go before its last move is drawn.
+  const dragged = useRef(trimDrag);
+  dragged.current = trimDrag;
   // A dropped start or end stays where it was dropped until the saved plan comes back (or, failing that, a moment).
   useEffect(() => setTrimDrag((d) => (d?.saving ? null : d)), [tracks]);
   useEffect(() => {
@@ -385,7 +388,8 @@ export function Waveform(props: Props) {
   const onDetailMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (trimDrag && !trimDrag.saving) {
       const [lo, hi] = edgeRange(tracks, trimDrag.track, trimDrag.edge);
-      setTrimDrag({ ...trimDrag, t: Math.min(Math.max(timeAt(e, view.t0, view.t1), lo), hi), moved: true });
+      dragged.current = { ...trimDrag, t: Math.min(Math.max(timeAt(e, view.t0, view.t1), lo), hi), moved: true };
+      setTrimDrag(dragged.current);
       return;
     }
     setHoverEdge(nearEdge(e) !== null);
@@ -393,10 +397,11 @@ export function Waveform(props: Props) {
   };
 
   const onDetailUp = () => {
-    if (trimDrag && !trimDrag.saving) {
-      if (trimDrag.moved) {
-        props.onTrim?.(trimDrag.track, trimDrag.edge, trimDrag.t);
-        setTrimDrag({ ...trimDrag, saving: true });
+    const drag = dragged.current;
+    if (drag && !drag.saving) {
+      if (drag.moved) {
+        props.onTrim?.(drag.track, drag.edge, drag.t);
+        setTrimDrag({ ...drag, saving: true });
       } else setTrimDrag(null);
     }
   };

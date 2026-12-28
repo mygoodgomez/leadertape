@@ -5,7 +5,7 @@ import re
 import pytest
 
 from api_client import with_faults
-from e2e import analysed, live_jobs, pick, resize, shoot, two_lines
+from e2e import analysed, let_go, live_jobs, pick, resize, shoot, two_lines
 
 
 def test_cleanup_in_the_browser(server, page):
@@ -105,6 +105,29 @@ def test_the_cleanup_levels_in_the_browser(server, page):
     page.keyboard.press("Meta+z")
     expect(page.get_by_role("combobox", name="Volume")).to_have_text("Peak −1 dB", timeout=10_000)
     expect(lit()).to_have_text("Strong")
+
+
+def test_a_band_dragged_is_set_where_it_was_let_go_in_the_browser(server, page):
+    """And not where the page last drew it (see `let_go`)."""
+    from playwright.sync_api import expect
+    plan_url = analysed(page, server)
+    page.get_by_role("switch", name="EQ", exact=True).click()
+    graph = page.get_by_label(re.compile("^EQ: drag a dot"))
+    graph.scroll_into_view_if_needed()
+    box = graph.bounding_box()
+    grab = re.compile("cursor-grab")
+    # The treble's dot, looked for from the right.
+    x, y = next((x, y) for x in range(int(box["x"] + box["width"]) - 6, int(box["x"]), -10)
+                for y in range(int(box["y"]) + 6, int(box["y"] + box["height"]) - 20, 10)
+                if page.mouse.move(x, y) or grab.search(graph.get_attribute("class")))
+    page.mouse.down()
+    expect(graph).to_have_class(re.compile("cursor-grabbing"))
+    page.mouse.move(x, y + 8, steps=2)
+    up_to = box["y"] + 20
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url == plan_url) as answer:
+        let_go(page, graph, x, up_to)
+    gain = answer.value.json()["settings"]["eq"]["high_shelf_db"]
+    assert gain > 3, gain
 
 
 def test_the_spectrum_with_the_eq_off_in_the_browser(server, page):
