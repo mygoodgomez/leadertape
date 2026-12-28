@@ -108,6 +108,7 @@ What a button does decides how it looks, on every page. There are six kinds.
 
 **Do**
 - Use Quiet for anything ⌘Z puts back. It isn’t being thrown away.
+- A button’s key is over its corner while ⌘ is held. On the recording page it’s always there, in a box after the words, because that page is used from the turntable.
 
 **Don’t**
 - Put a second Primary beside the first. If two things matter equally, neither is Primary.
@@ -316,6 +317,7 @@ The recording, drawn in `ink`: a solid body, and hairlines for its peaks. Whatev
 
 - **A start or an end** is a dashed `ink` line with a flag: “A1 ends”. Its flag points into its own track.
 - **The one you’ve selected** has a 2px `accent` line and its flag turns over to `ink`, with `paper` words.
+- **A split set while recording** is a flag, “SPLIT”: on the recording page along the bottom, with a line where it was set; in the review, under the flag of the start it led to.
 - **The playhead** is a 1px `accent` line.
 
 **Don’t** colour the wave itself. It’s the record, and it’s black.

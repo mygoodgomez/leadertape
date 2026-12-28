@@ -245,7 +245,7 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
             del c["release"], c["about"]
             assert c.pop("fix") is None                # (what it measured of a fault wasn't kept)
         for t in page["tracks"]:
-            assert t.pop("make") and t.pop("gap", None) is None
+            assert t.pop("make") and t.pop("gap", None) is None and t.pop("split") is None
             assert t.pop("id") and t.pop("called") == str(t["position"] or t["number"] or t["index"] + 1)
             assert not t.pop("split_off") and not t.pop("extra") and t.pop("joined") == [] and t.pop("can_join") in (True, False)
             which, of = t.pop("release_track"), next(r for r in page["releases"] if r["id"] == t["release"])
@@ -346,7 +346,7 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
     was["measured"]["faults"] = []
     was["measured"]["recorded"] = None                                         # (when it was made is known to the day)
     for t in was["measured"]["tracks"]:
-        t["change"] = None                                                     # (every record was a release)
+        t["change"] = t["split"] = None                                        # (every record was a release, with no splits)
     assert new["derived"] == was["derived"] and new["measured"] == was["measured"] and new["made"] == was["made"]
     plan = Plan.from_dict(fixture("plan-v9.json"))
     assert [it.make for it in plan.items] == [True, True]
@@ -449,11 +449,11 @@ def test_version_8_of_a_rip_is_of_a_list_of_recordings():
 
 def test_version_9_of_a_rip_has_its_recordings_samples_checksum():
     """Not known for a rip from before it was kept, nor what the recorder heard of the needle; with nothing to say of its
-    file, and its tracks weren't ID'd again; all else is as it was."""
+    file, no splits set while it recorded, and its tracks weren't ID'd again; all else is as it was."""
     d = fixture("job-v8.json")
     new = migrate.upgrade(d, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)
     assert new == {**d, "version": 9, "again": None, "recordings": [{**d["recordings"][0], "samples": None, "note": None,
-                                                                   "drops": None}]}
+                                                                   "drops": None, "splits": []}]}
     job = Job.from_dict(d)
     assert (job.recordings[0].samples, job.recording_note) == (None, None)
     waiting = migrate.upgrade({**d, "recordings": []}, 9, migrate.JOB, "rip", migrate.JOB_OLDEST)

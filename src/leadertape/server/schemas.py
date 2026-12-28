@@ -358,6 +358,7 @@ class RecordStatus(Out):
     status_line: str | None          # what's happening, as the Mac's menu bar says it
     drops: list[RecordDrop]          # what the Recording page makes the sides from (web/src/sides.ts)
     locked: bool                     # the needle's going round a locked groove
+    splits: list[float]              # when each track split was set (s, in the take), in order
     messages: list[RecordMessage]
     dropouts: int
     disk_seconds: float | None       # recording time left on the disk
@@ -401,6 +402,7 @@ class RecordMessages(Out):
     status_line: str | None
     drops: list[RecordDrop]
     locked: bool
+    splits: list[float]
 
 
 class SettingsPlace(Out):
@@ -832,6 +834,7 @@ class PlanTrack(Out):
     music_end: float
     split_after: Split | None
     cut_off: str | None = None       # its line in the warnings when it may be cut off or run into the next track
+    split: float | None              # when the split that led to its start was set while recording (s), if one was
     start_set: bool                  # starts_at was set by hand (else it's the music less a little silence)
     end_set: bool                    # likewise ends_at
     min_start: float                 # how far its start and end can go: the splits either side of it

@@ -14,7 +14,7 @@ from ..capture import rig
 from ..catalogs.services import Services
 from ..events import log
 from ..inputs import format_length, format_time
-from ..sound import audio, speed, track_edges, wow
+from ..sound import audio, speed, splits, track_edges, wow
 from ..sound.cleanup import clean
 from . import checking, recorded, recording_cache, release_info, unreleased
 from .making import render
@@ -78,19 +78,24 @@ def analyse(opts: Options, services: Services | None = None, known: unreleased.K
     upper = track_edges.sound_db(x, cutoff=track_edges.FADE_HZ)    # and above the groove's rumble, for where fades end
 
     # 3. Which tracks were recorded
+    known = known or unreleased.Known()
+    set_at = [t - opts.start for t in known.splits if t >= opts.start]
+    hints = splits.changes(sound, x, set_at)
     if groups[0].release.not_released:
         [key] = releases
-        items = unreleased.find_tracks(groups[0], key, x, sound, upper, opts.start, known or unreleased.Known(), report)
+        items = unreleased.find_tracks(groups[0], key, x, sound, upper, opts.start, known, [h.time for h in hints], report)
     else:
-        items = recorded_tracks(items, groups, sound, report)
+        items = recorded_tracks(items, groups, sound, report, [h.time for h in hints])
     del x
     for it, text in (w for g in groups for w in g.warnings):
         if it in items:
             report.warn(text, "tracklist", it.id, about="release")
 
     # 4. Split points. Uncertain ones stay as detected, for a person to check.
-    segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start,
+    segments = track_edges.find_segments(sound, [it.reference for it in items], upper=upper, offset=opts.start, hints=hints,
                                          overrides={i: it.change for i, it in enumerate(items) if it.change is not None})
+    if set_at:
+        by_splits(items, segments, set_at, [h.time for h in hints], [t - opts.start for t in known.within], opts.start, report)
     for f in collect_flags(items, segments, sound):
         line = (f"Check the change from “{items[f['index']].named}” to “{items[f['index'] + 1].named}” at "
                 f"{format_length(opts.start + f['proposed'])}: " + "; ".join(f["reasons"]) + ".")
@@ -156,15 +161,38 @@ def plan_sides(sides: list[tuple[wow.Side, list[Item]]], wows: list[wow.WowReadi
     return out
 
 
-def recorded_tracks(items: list[Item], groups: list[release_info.Group], db: np.ndarray, report: Report) -> list[Item]:
+def by_splits(items: list[Item], segments: list[track_edges.Segment], set_at: list[float], hints: list[float],
+              within: list[float], offset: float, report: Report) -> None:
+    """What the splits set while recording (at `set_at`) came to: each track has the one that led to its start, and one that
+    led to none is something to check, unless the person has joined the tracks there (`within`). A change where one was
+    (`hints`) is kept there, as the tracks' lengths alone could find another; and with a track of no length, every change is
+    (all times in s, analysed audio)."""
+    led, unused = splits.led_to(set_at, segments)
+    for i, t in led.items():
+        items[i].split = t
+    for it, seg, after in zip(items, segments, segments[1:]):
+        by_one = any(seg.music_end - 3 <= h <= after.music_start + 3 for h in hints)
+        if by_one or hints and not all(it.reference for it in items):
+            it.change = seg.split_after.time
+    for t in unused:
+        if all(abs(t - w) > splits.BEFORE_S + 1 for w in within):
+            i = next((i for i, seg in enumerate(segments) if t < seg.music_end), len(items) - 1)
+            at = offset + t
+            report.warn(f"The split you set at {format_length(at)} wasn't used: there's no track change near it. If there "
+                        "is one, split the track there.", "tracklist", items[i].id, at, about=f"split {at:.1f}")
+
+
+def recorded_tracks(items: list[Item], groups: list[release_info.Group], db: np.ndarray, report: Report,
+                    hints: list[float] = ()) -> list[Item]:
     """The items on the recording, in the order they were recorded: the tracklist's. A typed list is what was
-    recorded, in its order; a whole release is narrowed down by the track lengths (see `recorded`)."""
+    recorded, in its order; a whole release is narrowed down by the track lengths (see `recorded`, which says what the
+    `hints` are)."""
     whole = {id(it) for g in groups if g.whole for it in g.items}
     if not whole:
         return items
     log("Working out which tracks are on the recording…", step="tracks")
     cands = [recorded.Candidate(length=it.reference, skip_cost=0.5 if id(it) in whole else TYPED) for it in items]
-    choice = recorded.choose(cands, db)
+    choice = recorded.choose(cands, db, hints)
     kept = [items[i] for i in choice.keep]
     for g in groups:
         if not g.whole:

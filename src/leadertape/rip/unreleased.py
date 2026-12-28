@@ -33,6 +33,7 @@ class Known:
     drops: list[needle.Drop] | None = None             # the needle's, as the recorder heard them; None: it wasn't there
     between: list[float] = field(default_factory=list)     # times the person says are between two tracks...
     within: list[float] = field(default_factory=list)      # ...and that aren't
+    splits: list[float] = field(default_factory=list)      # when each split was set while recording (sound/splits.py)
 
 
 def known_of(old: Plan) -> tuple[list[float], list[float]]:
@@ -53,9 +54,10 @@ def known_of(old: Plan) -> tuple[list[float], list[float]]:
 
 
 def find_tracks(g: Group, key: str, x: np.ndarray, sound: np.ndarray, upper: np.ndarray, offset: float, known: Known,
-                report: Report) -> list[Item]:
+                marked: list[float], report: Report) -> list[Item]:
     """The tracks of `g`, a release that isn't one, in order, each on its side: `x` is the recording's analysis copy, whose
-    levels are `sound` and `upper` (track_edges.sound_db). What's unsure about them goes in the `report`."""
+    levels are `sound` and `upper` (track_edges.sound_db). `marked`: where the splits set while recording put a change (s,
+    analysed audio). What's unsure about them goes in the `report`."""
     events.log("Finding the tracks from the gaps…", step="tracks")
     if known.drops is None:
         from ..capture import live
@@ -70,7 +72,7 @@ def find_tracks(g: Group, key: str, x: np.ndarray, sound: np.ndarray, upper: np.
     stretches = [gaps.Stretch(max(d.at, 0.0), max(d.starts[0], 0.0), d.until, d.ended) for d, _ in on]
     lifts = [gaps.Lift(a.until, b.starts[0], m != n) for (a, m), (b, n) in zip(on, on[1:])]
     found, nearly = gaps.find(sound, stretches, lifts, g.count, given=[t - offset for t in known.between],
-                              never=[t - offset for t in known.within])
+                              never=[t - offset for t in known.within], marked=marked)
 
     starts = [0.0, *(gap.at for gap in found)]
     side = [next((n for d, n in on if d.until > at), on[-1][1]) for at in starts]

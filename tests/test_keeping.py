@@ -179,7 +179,7 @@ def start(tmp_path):
 def test_quitting_while_its_converted_leaves_it_for_the_next_start(tmp_path, monkeypatch, start):
     """The recorder is told Leadertape is quitting as the FLAC's being made: the half-made one goes, the take stays
     whole, and nothing says it's done. The next start makes it a FLAC and gives it to its rip, with nothing wrong with it,
-    so ID tracks starts."""
+    so ID tracks starts, and with the splits set while it recorded."""
     encoding, jobs = [], start().state.jobs
     rip = jobs.take_started(tmp_path / "in" / NAME, Settings(), TRACKLIST).id
 
@@ -198,6 +198,7 @@ def test_quitting_while_its_converted_leaves_it_for_the_next_start(tmp_path, mon
     monkeypatch.undo()
     recorded = samples(tmp_path / "in" / f".{NAME}.recording")
 
+    jobs.take_split(rip, [0.25, 0.5])
     jobs.take_saving(rip)                              # (as it's told, once the take is over)
     old = time.time() - 60
     os.utime(tmp_path / "in" / f".{NAME}.recording", (old, old))
@@ -206,6 +207,7 @@ def test_quitting_while_its_converted_leaves_it_for_the_next_start(tmp_path, mon
     job = again.jobs.get(rip)
     assert job.recording == str(tmp_path / "in" / "Leadertape [2026-12-07 184012].flac")
     assert job.take_problem is None and job.recording_note is None and job.status != "recorded"     # ID'ing
+    assert job.recordings[0].splits == [0.25, 0.5]
     assert names(tmp_path / "in") == ["Leadertape [2026-12-07 184012].flac"]
     assert np.array_equal(samples(Path(job.recording)), recorded)
 
@@ -217,6 +219,7 @@ def test_a_take_left_is_made_a_flac_by_the_next_start(tmp_path, monkeypatch, sta
     folder, whole = tmp_path / "in", threading.Event()
     jobs = start().state.jobs
     rip = jobs.take_started(folder / NAME, Settings(), TRACKLIST).id
+    jobs.take_split(rip, [0.25])
     take(folder, noise(1), name=NAME)
     take(folder, noise(0.5), name="no rip.wav")
     cant = jobs.take_started(folder / "TEST cant.wav", Settings()).id
@@ -242,6 +245,7 @@ def test_a_take_left_is_made_a_flac_by_the_next_start(tmp_path, monkeypatch, sta
         job = c.get(f"/api/jobs/{rip}").json()
         assert job["status"] == "recorded" and job["recording"] == str(folder / NAME.replace(".wav", ".flac"))
         assert job["take_problem"] == "Leadertape stopped while this was recording. What was recorded is kept."
+        assert app.state.jobs.get(rip).recordings[0].splits == [0.25]
         new = next(j for j in app.state.jobs.list() if j.recording == str(folder / "no rip.flac"))
         assert new.recorded_here and new.ours and new.recording_note is None
         job = c.get(f"/api/jobs/{cant}").json()

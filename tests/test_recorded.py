@@ -176,3 +176,16 @@ def test_a_release_with_sides_fits_only_by_whole_sides():
     slow = 45 / (100 / 3)
     assert recorded.fit([300 / slow, 240 / slow], db, ["A", "A"]).speeds == {"A": slow}
     assert recorded.fit([300 / slow, 240 / slow], db, ["", ""]).speeds == {}
+
+
+def test_a_split_set_while_recording_tells_which_of_two_there_are():
+    """Two tracks that run together, 9 minutes in all: a release with one of 4 minutes between two of 5 fits them two ways,
+    and the first is taken. A split where the change is says which. One in the middle of a track changes nothing."""
+    cands = [Candidate(n) for n in (300, 240, 300)]
+    for first, second, keep in ((300, 240, [0, 1]), (240, 300, [1, 2])):
+        db = level([(2, "gap"), (first, 220), (second, 330), (2, "gap")])
+        assert recorded.choose(cands, db).keep == [0, 1]
+        assert recorded.choose(cands, db, [first + 2.0]).keep == keep
+    db = level([(2, "gap"), (301, 220), (3, "gap"), (358, 330), (2, "gap")])
+    cands = [Candidate(n) for n in LENGTHS]
+    assert recorded.choose(cands, db, [150.0]).keep == recorded.choose(cands, db).keep == [0, 2]

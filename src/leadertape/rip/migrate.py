@@ -170,7 +170,8 @@ def _plan_10(d: dict) -> dict:
     split off another (`cuts`), which are joined to the one before them (`joined`), and which of the release's a track is
     where they said it's another than ID tracks had it as (`which`); and what's derived, the list the files are made from,
     in order, each track with those joined to it (`order`): the tracks as found, before. A track has where the change after
-    it was found, on a record that isn't released (`change`): there were none. When the recording was made is kept with its
+    it was found, when it's kept there (`change`), and when the split that led to its start was set while recording (`split`):
+    there were no such records, nor splits. When the recording was made is kept with its
     time (`recorded`), not known for one from before."""
     derived, decided = d["derived"], d["decided"]
     lengths = {}
@@ -185,7 +186,7 @@ def _plan_10(d: dict) -> dict:
             c = {**c, "text": f"{title[0]}: {abrupt}{abs(off)} s {'shorter' if off < 0 else 'longer'} than the release."}
         cut_off.append(c)
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
-                "faults": [], "recorded": None, "tracks": [{**t, "change": None} for t in d["measured"]["tracks"]]}
+                "faults": [], "recorded": None, "tracks": [{**t, "change": None, "split": None} for t in d["measured"]["tracks"]]}
     return {**d, "measured": measured, "decided": {
         **decided, "make": {}, "cuts": [], "joined": [], "which": {}, "options": {**decided["options"], "fixes": []}},
         "derived": {**derived, "cut_off": cut_off, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
@@ -339,9 +340,11 @@ def _job_8(d: dict) -> dict:
 
 def _job_9(d: dict) -> dict:
     """9: each recording has its samples' checksum (`samples`), not known for one from before, a `note`, if there's
-    something to say of the file it's kept as, and each time the needle was dropped (`drops`), not known either. A rip whose tracks were ID'd again says how that went, and how it was
+    something to say of the file it's kept as, each time the needle was dropped (`drops`), not known either, and each split
+    set while it recorded (`splits`): none were. A rip whose tracks were ID'd again says how that went, and how it was
     before (`again`): none were."""
-    return {**d, "again": None, "recordings": [{**r, "samples": None, "note": None, "drops": None} for r in d["recordings"]]}
+    return {**d, "again": None, "recordings": [{**r, "samples": None, "note": None, "drops": None, "splits": []}
+                                               for r in d["recordings"]]}
 
 
 # Each document's version now, and the oldest one read: the one 0.5.0 wrote (`Older` for one before it).

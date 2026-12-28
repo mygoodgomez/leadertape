@@ -51,3 +51,9 @@ export function Key({ k, className = "-top-2.5 -right-2" }: { k: string; classNa
     </kbd>
   );
 }
+
+/** The key that does what the button it's in does, after its words, always shown: on the recording page, which is read from
+ * the turntable. */
+export function KeyShown({ k }: { k: string }) {
+  return <kbd aria-hidden className="border border-current px-1 font-sans text-xs leading-4 font-bold">{k}</kbd>;
+}

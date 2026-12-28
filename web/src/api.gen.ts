@@ -560,6 +560,7 @@ export interface PlanTrack {
   music_end: number;
   split_after: Split | null;
   cut_off?: string | null;
+  split: number | null;
   start_set: boolean;
   end_set: boolean;
   min_start: number;
@@ -639,6 +640,7 @@ export interface RecordMessages {
   status_line: string | null;
   drops: RecordDrop[];
   locked: boolean;
+  splits: number[];
 }
 
 /** The meters since the last (/api/record/events, as `meter`): each channel's peak (dBFS) per 50 ms, and whether each reached the top in them. */
@@ -668,6 +670,7 @@ export interface RecordSnapshot {
   status_line: string | null;
   drops: RecordDrop[];
   locked: boolean;
+  splits: number[];
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;
@@ -717,6 +720,7 @@ export interface RecordStatus {
   status_line: string | null;
   drops: RecordDrop[];
   locked: boolean;
+  splits: number[];
   messages: RecordMessage[];
   dropouts: number;
   disk_seconds: number | null;

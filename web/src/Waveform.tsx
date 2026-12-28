@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanMark, PlanTrack } from "./api";
-import { CANVAS_FONT, setup, useWidth } from "./canvas";
+import { CANVAS_FONT, colours, setup, splitFlag, useWidth } from "./canvas";
 import { changeAt, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
 import { clock } from "./format";
 import { commandsAt, trackAt, type TrackCommand } from "./arranging";
@@ -198,6 +198,8 @@ export function Waveform(props: Props) {
         }
         ctx.fillStyle = on ? c.flagInk : c.edge;
         ctx.fillText(flagText(tr, edge), fx + w / 2, FLAG_Y + FLAG_H / 2 + 0.5);
+        // Under a start that a split set while recording led to: it's said by the start's own field too.
+        if (edge === "start" && tr.split !== null) splitFlag(ctx, x, FLAG_Y + FLAG_H - 1, colours());
       }
     }
     ctx.restore();

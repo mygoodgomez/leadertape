@@ -99,6 +99,7 @@ def summarise(plan: Plan, job_id: str, files_folder: Path, kept: Collection[str]
             "split_after": split_info(plan, i),
             "cut_off": (cut := plan.report.find("cut_off", it.id)) and cut.text,
             "checks": [c.text for c in checks if place[c.id] == i and c.kind != "split"],
+            "split": None if it.split is None else plan.offset + it.split,
             "start_set": it.trim_in is not None, "end_set": it.last.trim_out is not None,
             "min_start": plan.offset + plan.track_bounds(i)[0], "max_end": plan.offset + plan.track_bounds(i)[1],
             "edited": sorted(it.tags), "make": it.make, "gap": plan.gap_after(i),

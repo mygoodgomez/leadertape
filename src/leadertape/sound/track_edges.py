@@ -42,6 +42,9 @@ DIP_LOUD = 0.5              # (s) dips in the music's level shorter than this do
 NEEDLE_UP_DB = 25.0         # a gap this much quieter than the groove's noise beside it is the needle off the record
 LIFT_LOOK = 5               # (s) the groove's level before a needle lift is taken over this much audio...
 LIFT_PERCENTILE = 25       # ...at this percentile, under the lift's own sound
+CLEAR_DB = 6.0              # a quiet point within this of the recording's quietest...
+CLEAR_UNDER = 26.0          # ...or this far under its music's level (dB) is a clear gap: no split set by hand is taken over it
+HINT_S = 10.0               # (s) and one this far from where the track's length ends isn't about its end
 EDGE_SPAN = 60              # (s) how far from a side change to look for the music's level
 
 
@@ -260,7 +263,7 @@ def sound_before(db: np.ndarray, start: int, stop: int, threshold: float) -> int
 
 
 def find_segments(db: np.ndarray, references: list[float | None], *, overrides: dict[int, float] | None = None,
-                  upper: np.ndarray | None = None, offset: float = 0.0) -> list[Segment]:
+                  upper: np.ndarray | None = None, offset: float = 0.0, hints: list[Candidate] = ()) -> list[Segment]:
     """Split the recording into len(references) tracks played back to back.
 
     With every track length known, each split is the quietest stretch near where the previous track's
@@ -271,7 +274,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
     however long, not several (see `_music_between`). Without lengths and with every split given, there's nothing to
     look for (a record that isn't released: sound/gaps.py found them).
     `overrides` maps a split index to a split time in seconds, chosen by the review step. `upper` is the
-    level above FADE_HZ (`sound_db` with that cutoff), for where fade-outs end (see `fade_end`).
+    level above FADE_HZ (`sound_db` with that cutoff), for where fade-outs end (see `fade_end`). `hints`: where the
+    splits set while recording put a change (splits.py), each taken over a doubtful gap, never over a clear one.
     """
     from scipy.ndimage import median_filter
 
@@ -286,6 +290,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
     first = skip_lead_in(db, first, n)
     count = len(references)
     med = median_filter(db, size=FPS // 2, mode="nearest")
+    clear = max(floor + CLEAR_DB, float(np.median(med[first:])) - CLEAR_UNDER)
 
     splits: list[tuple[Candidate, list[Candidate], list[str]]] = []
     if all(r for r in references):
@@ -301,10 +306,11 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
                 raise LeadertapeError("The recording is shorter than the tracklist.")
             cands = [Candidate(time=(lo + j) / FPS, level=float(half[lo + j]))
                      for j in local_minima(half[lo:hi], 2 * FPS)]
-            chosen = _override(overrides, i, half) or _needle_up_in_gap(half, med, cands[0], start, n)
+            hint = _hinted(cands[0], hints, expected / FPS, clear)
+            chosen = _override(overrides, i, half) or _needle_up_in_gap(half, med, hint or cands[0], start, n)
             flags = []
             rivals = [x for x in cands if abs(x.time - chosen.time) > 3 and x.level - chosen.level < 6]
-            if rivals and chosen.level > -60:
+            if rivals and chosen.level > -60 and not hint:
                 flags.append(rival_flag(rivals, offset))
             splits.append((chosen, cands, flags))
             c = int(round(chosen.time * FPS))
@@ -317,8 +323,15 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         if hi <= lo:
             raise LeadertapeError("The recording is too short for the tracklist.")
         pool: list[int] = []
-        for f in (lo + j for j in local_minima(half[lo:hi], 30 * FPS, count=6 * count)):
-            if all(_music_between(med, f, g, max(half[f], half[g])) for g in pool):
+        spots = [lo + j for j in local_minima(half[lo:hi], 30 * FPS, count=6 * count)]
+        marked = [f for h in hints if first + 10 * FPS < (f := int(h.time * FPS)) < last - 10 * FPS]
+        if marked:                           # each before any that's no clearer than it
+            spots = sorted([*marked, *(f for f in spots if all(abs(f - m) > 3 * FPS for m in marked))],
+                           key=lambda f: (half[f] > clear, f not in marked, half[f]))
+        runs_on = {f for f in marked if half[f] > clear}       # (the music may play on through it)
+        for f in spots:
+            if all(abs(f - g) >= 30 * FPS if {f, g} & runs_on else _music_between(med, f, g, max(half[f], half[g]))
+                   for g in pool):
                 pool.append(f)
         pool = pool[: 3 * count]
         if len(pool) < count - 1:
@@ -333,7 +346,7 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
             chosen = _override(overrides, i, half) or c
             flags = []
             rivals = [s for s in spare if s.level - weakest < 6]
-            if rivals and c.level == weakest:
+            if rivals and c.level == weakest and f not in marked:
                 flags.append(rival_flag(sorted(rivals, key=lambda s: s.level), offset))
             splits.append((chosen, cands, flags))
 
@@ -375,6 +388,21 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
         seg.abrupt_end = is_abrupt_end(db, int(round(seg.music_end * FPS)))
         segments.append(seg)
     return segments
+
+
+def _hinted(quietest: Candidate, hints: list[Candidate], expected: float, clear: float) -> Candidate | None:
+    """The change after a track that should end at about `expected` (s), if a split set while recording says where it is
+    (`hints`): the one nearest then. It's taken over the quietest point there, unless that's a clear gap (its level at most
+    `clear`) and the split's isn't, or is no nearer."""
+    hint = min(hints, key=lambda h: abs(h.time - expected), default=None)
+    if hint is None or abs(hint.time - expected) > HINT_S:
+        return None
+    if quietest.level > clear:
+        return hint
+    if abs(hint.time - quietest.time) <= 3:
+        return quietest                              # (it's the gap that's there)
+    nearer = abs(hint.time - expected) < abs(quietest.time - expected)
+    return hint if hint.level <= clear and nearer else None
 
 
 def around_cut(db: np.ndarray, upper: np.ndarray | None, t: float, since: float) -> Segment:

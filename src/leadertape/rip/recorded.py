@@ -22,6 +22,7 @@ FPS = track_edges.FPS
 NEVER = 1e6                 # a cost no choice can afford
 SPEEDS = (45 / (100 / 3), (100 / 3) / 45)   # a 45 played at 33⅓ runs 1.35 times as long; a 33⅓ played at 45, 0.74
 INNER_GAP = 4.0             # a clear gap left inside a track
+HINT = 4.0                  # what a split set while recording takes off the cost of a gap that isn't clear
 UNSURE_MARGIN = 3.0         # an opposite choice this close to the best: unsure
 INSIDE = 10.0               # (s) a clear gap this far inside a track's music is one inside it
 FITS = 3.0                  # (sigmas) a release fits when each of its tracks is this close to its music's length
@@ -48,13 +49,14 @@ class _Nodes:
     clear_cum: np.ndarray       # running count of clear gaps
 
 
-def choose(cands: list[Candidate], db: np.ndarray) -> Choice:
-    """The candidates on the recording whose level is `db` (frames at track_edges.FPS)."""
+def choose(cands: list[Candidate], db: np.ndarray, hints: list[float] = ()) -> Choice:
+    """The candidates on the recording whose level is `db` (frames at track_edges.FPS). `hints`: where the splits set while
+    recording put a change (s: sound/splits.py), which is likelier to be a gap between tracks."""
     m = len(cands)
     every = list(range(m))
     if m < 2 or not any(c.length for c in cands):
         return Choice(keep=every, unsure=[], evidence=False)
-    nodes = quiet_points(db, m)
+    nodes = quiet_points(db, m, hints)
     skips = np.array([c.skip_cost for c in cands])
     best, kept = _best(cands, nodes, skips, {})
     if best >= NEVER:
@@ -224,8 +226,9 @@ def wrong_speed(lengths: list[float], sides: list[str], music: list[float]
     return (best[1], best[2]) if best else None
 
 
-def quiet_points(db: np.ndarray, m: int) -> _Nodes:
-    """The music's start, the quiet points that could be gaps between tracks, and the music's end."""
+def quiet_points(db: np.ndarray, m: int, hints: list[float] = ()) -> _Nodes:
+    """The music's start, the quiet points that could be gaps between tracks, and the music's end. One at one of `hints` (s)
+    costs less, and one with nothing quiet there is added."""
     n = len(db)
     floor = track_edges.noise_floor(db)
     half = track_edges.smooth_db(db, FPS // 2)
@@ -237,7 +240,9 @@ def quiet_points(db: np.ndarray, m: int) -> _Nodes:
     starts, stops, costs, clear = [first / FPS], [first / FPS], [0.0], [False]
     lo, hi = first + 10 * FPS, last - 10 * FPS
     if hi > lo:
-        for f in sorted(lo + j for j in track_edges.local_minima(half[lo:hi], 2 * FPS, count=max(60, 8 * m))):
+        found = [lo + j for j in track_edges.local_minima(half[lo:hi], 2 * FPS, count=max(60, 8 * m))]
+        hinted = [f for t in hints if lo < (f := int(t * FPS)) < hi and all(abs(f - g) > FPS for g in found)]
+        for f in sorted([*found, *hinted]):
             level = float(half[f])
             thr = track_edges.split_threshold(level, track_edges.noise_ceiling(db, f))
             stop = track_edges.track_end(db, max(first, f - 60 * FPS), f, thr, quiet=level)
@@ -246,7 +251,8 @@ def quiet_points(db: np.ndarray, m: int) -> _Nodes:
             depth = level - floor
             starts.append(start / FPS)
             stops.append(stop / FPS)
-            costs.append(0.0 if depth <= 8 else min((depth - 8) / 4, 6.0))
+            less = HINT if any(abs(f / FPS - t) <= 1 for t in hints) else 0.0
+            costs.append(max(0.0, (0.0 if depth <= 8 else min((depth - 8) / 4, 6.0)) - less))
             clear.append(depth <= 6 and start - stop >= FPS)
     starts.append(last / FPS)
     stops.append(last / FPS)

@@ -90,6 +90,16 @@ def add(app: FastAPI, shared: Shared) -> None:
         """Start again: the take goes to the Trash, and its rip waits for another."""
         return recorder.discard()
 
+    @app.post("/api/record/split")
+    def record_split() -> schemas.RecordStatus:
+        """Set track split: a track starts about now, a hint for ID tracks."""
+        return recorder.set_split()
+
+    @app.post("/api/record/split/undo")
+    def record_undo_split() -> schemas.RecordStatus:
+        """Undo split: the last one is taken back."""
+        return recorder.undo_split()
+
     @app.post("/api/record/clear")
     def record_clear() -> schemas.RecordStatus:
         """Dismiss what went wrong with the last take."""
