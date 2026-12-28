@@ -189,6 +189,7 @@ def test_a_missing_side_is_said_by_name_in_the_browser(app_server, side_files, t
     moved = b.rename(tmp_path / "TEST moved.aif")
     expect(page.get_by_text("Can't find “TEST side B.aif”.")).to_be_visible(timeout=15_000)
     expect(page.get_by_text("Can't find “TEST side A.aif”.")).to_have_count(0)
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()                     # (the review's open)
     page.keyboard.press("Space")
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()                    # side A still plays
     page.get_by_role("button", name="Locate…").click()
