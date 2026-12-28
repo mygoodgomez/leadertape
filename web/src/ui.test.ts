@@ -2,7 +2,7 @@
 // and the day themselves are written the way the Mac is set, so only what doesn't hang on that is looked for.
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { daysAgo, duration, fileName, homePath, num, pathText, signed, size, when } from "./ui";
+import { daysAgo, duration, fileName, homePath, num, pathParts, pathText, signed, size, when } from "./ui";
 
 test.each([
   [0, "0:00"],
@@ -140,4 +140,11 @@ test("a day in another year has its year", () => {
   expect(when("2027-01-01T21:06:00-05:00")).toMatch(/^Yesterday, /);     // the new year's first day
   vi.setSystemTime(new Date("2027-01-01T12:00:00-05:00"));
   expect(when("2026-12-31T21:06:00-05:00")).toMatch(/^Yesterday, /);     // the old year's last
+});
+
+test("a path in two: the folders on the way, and its last part", () => {
+  expect(pathParts("/Users/TEST/Music/Leadertape/Night Shift EP", "/Users/TEST")).toEqual(["Music › Leadertape › ", "Night Shift EP"]);
+  expect(pathParts("/Users/TEST/Music/", "/Users/TEST")).toEqual(["", "Music"]);
+  expect(pathParts("/Users/TEST", "/Users/TEST")).toEqual(["", "Home"]);
+  expect(pathParts("/", "/Users/TEST")).toEqual(["", "/"]);
 });

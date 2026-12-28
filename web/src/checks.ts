@@ -82,6 +82,27 @@ export function dismissWord(kind: CheckKind): "Looks right" | "Dismiss" {
   return kind === "split" || kind === "cut_off" || START.includes(kind) ? "Looks right" : "Dismiss";
 }
 
+/** What was still to check when the files were made, a sentence each, as Review's rows say it, without what to do about
+ * it: "No genre.", "B2 is 53 s longer than the release." Not about a track that wasn't made. */
+export function unchecked(plan: Pick<Plan, "checks" | "tracks" | "releases">): string[] {
+  return plan.checks.flatMap((c) => {
+    const track = c.track === null ? null : plan.tracks[trackOf(c, plan.tracks)!];
+    if (track && !track.make) return [];
+    const text = said(c, plan.tracks);
+    const stop = (s: string) => `${s.replace(/([.!?])\s+[A-Z“].*$/, "$1").replace(/[.!?]$/, "")}.`;        // (its first sentence)
+    if (!track) return [c.kind === "release" && c.about === "genre" ? "No genre." : c.kind === "art" && c.about !== "line" ? "No cover." : stop(text)];
+    const who = track.position || `“${track.title}”`;
+    if (/^\d/.test(text)) return [stop(`${who} is ${text}`)];                   // a length: "53 s longer than the release"
+    // What said that started with the track's name says it about its position: "“Gaze” reached the cap": "B2 reached the cap".
+    return [stop(c.kind !== "split" && c.text.startsWith(`“${track.title}” `) ? who + c.text.slice(track.title.length + 2) : `${who}: ${text[0].toLowerCase()}${text.slice(1)}`)];
+  });
+}
+
+/** Those in a line: three at most, and how many more there are. */
+export function uncheckedText(things: string[]): string {
+  return things.slice(0, 3).join(" ") + (things.length > 3 ? ` And ${things.length - 3} more.` : "");
+}
+
 /** The line beside the main button: what's left to check. */
 export function toCheckText(n: number): string {
   return n ? `${n} to check` : "Nothing left to check";

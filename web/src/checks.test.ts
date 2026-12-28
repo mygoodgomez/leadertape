@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { PlanCheck, PlanRelease, PlanTrack } from "./api";
-import { dismissWord, edgeOf, inShort, placeChecks, said, toCheckText } from "./checks";
+import { dismissWord, edgeOf, inShort, placeChecks, said, toCheckText, unchecked, uncheckedText } from "./checks";
 
 const check = (c: Partial<PlanCheck>): PlanCheck =>
   ({ id: "x", text: "Something.", kind: "other", track: null, at: null, release: null, about: "", ...c });
@@ -66,4 +66,25 @@ test("what's heard to be fine looks right; the rest is dismissed", () => {
 
 test("what's left to check", () => {
   expect([toCheckText(0), toCheckText(1), toCheckText(12)]).toEqual(["Nothing left to check", "1 to check", "12 to check"]);
+});
+
+test("what went through unchecked, a sentence each, as its row says it", () => {
+  const tracks = [track(0, { position: "B1", title: "Quiet Hours" }), track(1, { position: "", title: "Gaze" }), track(2, { make: false })];
+  const things = (...checks: PlanCheck[]) => unchecked(plan(checks, tracks, [release("A")]));
+  expect(things(check({ kind: "release", about: "genre", text: "No genre for TEST EP: set one under Edit release info, or add a Genre: line." }))).toEqual(["No genre."]);
+  expect(things(check({ kind: "art", text: "No cover found for TEST EP: choose one under Edit release info." }))).toEqual(["No cover."]);
+  expect(things(check({ kind: "hum", text: "There's a 50.1 Hz hum. Check the ground wire." }))).toEqual(["There's a 50.1 Hz hum."]);
+  expect(things(check({ kind: "cut_off", track: 0, text: "“Quiet Hours”: 53 s longer than the release." }))).toEqual(["B1 is 53 s longer than the release."]);
+  expect(things(check({ kind: "limit_cap", track: 1, text: "“Gaze” reached the cap." }))).toEqual(["“Gaze” reached the cap."]);
+  expect(things(check({ kind: "cut_off", track: 0, text: "“Quiet Hours”: It stops without fading out." }))).toEqual(["B1: it stops without fading out."]);
+  expect(things(check({ kind: "split", track: 0, text: "Check the change…" }))[0]).toMatch(/^B1: /);
+  expect(things(check({ kind: "cut_off", track: 2, text: "“T3”: 53 s longer than the release." }))).toEqual([]);           // not made
+  // A track change before a track left out is about where the next one starts; with neither made, it's about nothing.
+  expect(things(check({ kind: "split", track: 2 }))).toEqual([]);
+});
+
+test("they go on a line, three at most", () => {
+  expect(uncheckedText(["No genre."])).toBe("No genre.");
+  expect(uncheckedText(["A.", "B.", "C."])).toBe("A. B. C.");
+  expect(uncheckedText(["A.", "B.", "C.", "D.", "E."])).toBe("A. B. C. And 2 more.");
 });

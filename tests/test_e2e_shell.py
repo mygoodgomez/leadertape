@@ -234,7 +234,7 @@ def test_help_balloons_in_a_modal_in_the_browser(server, page):
     from playwright.sync_api import expect
     made(page, server)
     expect(page.locator("[title]")).to_have_count(0)            # the Done page: no browser tooltip anywhere
-    page.get_by_role("button", name="View report").first.click()
+    page.get_by_role("button", name="View report").click()
     report = page.get_by_role("dialog", name="Report")
     expect(page.locator("[title]")).to_have_count(0)
     balloon = page.get_by_role("tooltip")
@@ -887,7 +887,7 @@ def test_each_flourish_runs_and_ends_in_the_browser(server, page):
 
 @pytest.mark.looks("Paper.tsx", "moving-paper.js", "Files.tsx")
 def test_the_success_screen_runs_a_flourish_from_its_check_in_the_browser(server, new_context):
-    """The success screen has a check and "MP3s made" over the files, and a flourish runs out across the dots from
+    """The success screen has a check and "2 MP3s made" over the files, and a flourish runs out across the dots from
     the check: the one picked when the screen appeared (here fixed, Groove), asked for then, and again five seconds
     later as the same one, while a file plays. None under Reduce motion, and the same one again once it's off; none
     once the screen goes."""
@@ -896,9 +896,9 @@ def test_the_success_screen_runs_a_flourish_from_its_check_in_the_browser(server
     context.add_init_script("window.leadertapeFlourish = 'groove';" + FLOURISHES_ASKED)
     page = context.new_page()
     made(page, server)
-    heading = page.get_by_role("heading", name="MP3s made")
+    heading = page.get_by_role("heading", name="2 MP3s made")
     expect(heading).to_be_visible()
-    expect(page.get_by_text(re.compile(r"^2 MP3s // 0:56 // \d+ (KB|MB)$"))).to_be_visible()
+    expect(page.get_by_text(re.compile(r"^0:56 // \d+ (KB|MB)$"))).to_be_visible()
     page.wait_for_function(f"() => ({ASKED})().length === 1")
     first = page.evaluate(ASKED)[0]
     assert first["kind"] == "groove", first

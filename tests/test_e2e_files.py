@@ -60,11 +60,11 @@ def test_making_the_files_in_the_browser(server, page):
     expect(making.get_by_role("listitem").filter(has_text="Second (Edit)")).to_be_visible(timeout=10_000)
     expect(page.get_by_text("Recording waits while the files are made.")).to_be_visible()
     files = files_box(page)
-    expect(files.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible(timeout=120_000)
+    expect(page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible(timeout=120_000)
     expect(files.get_by_role("listitem")).to_have_count(2)
     expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - Second (Edit).mp3")
     expect(files.get_by_role("listitem").last).to_contain_text("LUFS")
-    expect(files.get_by_text(re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
+    expect(page.get_by_text("TEST Artist - TEST EP", exact=True)).to_be_visible()          # the folder's own name
     expect(page.get_by_role("button", name="New rip")).to_have_count(0)     # not in the bar at the bottom (the sidebar's is a link)
     # The files play from Done.
     files.get_by_role("button", name="Play “First”").click()
@@ -96,8 +96,8 @@ def test_making_the_files_in_the_browser(server, page):
 
 
 def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatch):
-    """The path is the control: on Done, the folder line shows the first file in the Finder, selected; each
-    file's "More" menu, by its button, the keyboard or a right-click on the row, shows that one. "Show in Finder"
+    """On Done, "Show files" and the folder over the files show the first file in the Finder, selected; each file's
+    "More" menu, by its button, the keyboard or a right-click on the row, shows that one. "Show in Finder"
     is only ever a menu item, and a page open on another device offers none of it."""
     from playwright.sync_api import expect
     shown = []
@@ -106,19 +106,25 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     files = files_box(page)
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
-    # The folder line: the path from the home folder down (here, from the top: the test's folder isn't in it),
+    # “Show files” is the main button, alone in ink.
+    bar = page.get_by_role("button", name="Show files").locator("xpath=..")
+    expect(bar.locator("[data-variant=primary]")).to_have_text(["Show files"])
+    page.get_by_role("button", name="Show files").click()
+    shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
+    shown.clear()
+
+    # The folder: the path from the home folder down (here, from the top: the test's folder isn't in it),
     # with the whole path in its balloon.
-    folder = files.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))
+    folder = page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))
     expect(folder).not_to_contain_text("/")
     expect(folder).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/out/TEST Artist - TEST EP$"))
     folder.click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3"])
 
-    # The second row's More, shown under the pointer: its menu's one item, focused, shows that file.
+    # The second row's More: its menu's one item, focused, shows that file.
     rows = files.get_by_role("listitem")
     more = rows.nth(1).get_by_role("button", name="More for “Second”")
-    expect(rows.nth(1).get_by_role("button", name="More for “Second”", include_hidden=True)).to_be_hidden()
-    rows.nth(1).hover()
+    expect(more).to_be_visible()
     expect(more).to_have_attribute("aria-haspopup", "menu")
     more.click()
     menu = page.get_by_role("menu", name="“Second”")
@@ -603,24 +609,27 @@ def test_a_made_rip_stays_made_in_the_browser(server, page):
 
 
 def test_the_report_in_the_browser(server, page):
-    """The report opens over the page: its keys, a click outside it, the download, and a phone's width."""
+    """The report opens over the page, titled with the record: its keys, a click outside it, the download, and a phone's
+    width."""
     from playwright.sync_api import expect
     made(page, server, tags={1: {"title": "Second (Edit)"}})
-    # On Done, from the bar at the bottom, and from the note on what the report has to check.
+    # On Done, from the bar at the bottom. What went through unchecked is a plain note, with the way back to it.
     report = page.get_by_role("dialog", name="Report")
-    note = page.get_by_text(re.compile(r"^\d+ things? in the report:"))
-    expect(note).to_be_visible()
+    title = page.get_by_text("2 things went through unchecked.", exact=True)
+    expect(title).to_be_visible()
+    expect(page.get_by_text("TEST EP wasn't looked up, so it is tagged from the tracklist alone. No cover.", exact=True)).to_be_visible()
+    assert notice_look(title) == {"kind": "plain", "tape": False, "sign": None, "orange": 0}
+    expect(page.get_by_role("button", name="Back to review")).to_have_count(1)                # the note's
     shoot(page, "3-done-a-note")
-    expect(page.get_by_role("button", name="View report")).to_have_count(2)       # the note's, and the bar's
-    for n, opener in enumerate(page.get_by_role("button", name="View report").all()):
-        opener.click()
-        expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
-        assert page.evaluate("() => !document.activeElement.matches(':focus-visible')")     # a click's: no focus ring
-        if not n:
-            shoot(page, "3a-report")
-        page.keyboard.press("Escape")
-        expect(report).to_be_hidden()
-        expect(opener).to_be_focused()
+    opener = page.get_by_role("button", name="View report")
+    opener.click()
+    expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
+    expect(report.get_by_text("TEST Artist – TEST EP", exact=True)).to_be_visible()
+    assert page.evaluate("() => !document.activeElement.matches(':focus-visible')")     # a click's: no focus ring
+    shoot(page, "3a-report")
+    page.keyboard.press("Escape")
+    expect(report).to_be_hidden()
+    expect(opener).to_be_focused()
     # And in the review, on the line that says they were made, with the review behind it.
     page.get_by_role("button", name="Back to review").click()
     # The report opens over the page, laid out, rather than as Markdown in a new tab.
@@ -629,7 +638,7 @@ def test_the_report_in_the_browser(server, page):
     report = page.get_by_role("dialog", name="Report")
     expect(report.get_by_role("heading", name="Tracks", exact=True)).to_be_visible()
     expect(report.get_by_text("TEST Artist - Second (Edit)").first).to_be_visible()
-    expect(report.get_by_text("Made as MP3 (320 kbps).")).to_be_visible()
+    expect(report.get_by_text(f"From “{Path(RECORDING).name}” // MP3 · 320 kbps", exact=True)).to_be_visible()
     assert len(page.context.pages) == 1
     # Its keys are its own: Space presses its button, rather than playing the recording behind it.
     report.get_by_role("button", name="Close").last.focus()
@@ -655,7 +664,7 @@ def test_the_report_in_the_browser(server, page):
     # The Markdown is a download, named as it is in the output folder.
     view.click()
     with page.expect_download() as download:
-        report.get_by_role("link", name="Download Markdown").click()
+        report.get_by_role("link", name="Save as Markdown").click()
     assert download.value.suggested_filename == "TEST Artist - TEST EP - Leadertape report.md"
     assert "| TEST Artist - Second (Edit).mp3 |" in Path(download.value.path()).read_text()
     # On a phone it fills the screen, and the tables scroll inside it.
@@ -667,6 +676,34 @@ def test_the_report_in_the_browser(server, page):
     expect(report).to_be_hidden()
     page.keyboard.press("?")
     expect(page.get_by_text("Previous or next start or end")).to_be_visible()
+
+
+def test_what_is_next_once_the_files_are_made_in_the_browser(server, page):
+    """Done: with nothing left to check there's no note, and “Back to review” is in the bar. The folder's own name is whole,
+    however long, where its path is cut short; and “Next record” opens New rip, with nothing in the field."""
+    from playwright.sync_api import expect
+    album = "Night Shift EP (The Extended Versions, With An Intro)"
+    job, headers = found(page, server, tags={n: {"album": album} for n in (0, 1)})
+    plan_url = f"{server}api/jobs/{job}/plan"
+    assert page.request.post(f"{server}api/jobs/{job}/render", headers=headers).ok
+    until(page, server, job, "done", timeout=120)
+    checks = [c["id"] for c in page.request.get(plan_url).json()["checks"]]
+    assert page.request.patch(plan_url, headers=headers, data={"dismiss": checks}).ok
+    resize(page, 1100, 700)
+    page.goto(f"{server}#/rip/{job}")
+    folder = page.get_by_role("button", name=re.compile(re.escape(f"› out › TEST Artist - {album}") + "$"))
+    expect(folder).to_be_visible()
+    front, name = (folder.locator(f"xpath=span/span[{n}]") for n in (1, 2))
+    assert front.evaluate("(e) => e.scrollWidth > e.clientWidth")                    # its front is cut short…
+    expect(name).to_have_text(f"TEST Artist - {album}")
+    assert name.evaluate("(e) => e.scrollWidth <= e.clientWidth")                    # …and its end isn't
+    expect(page.get_by_text("went through unchecked", exact=False)).to_have_count(0)
+    bar = page.get_by_role("button", name="Show files").locator("xpath=..")
+    expect(bar.get_by_role("button")).to_have_text(["[View report]", "[Back to review]", "Next record →", "Show files"])
+    shoot(page, "3-done-nothing-to-check")
+    page.get_by_role("button", name="Next record").click()
+    expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
+    expect(page.get_by_label("Release info")).to_have_value("")
 
 
 def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatch):
@@ -689,7 +726,10 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatc
     files = files_box(page)
     expect(files.get_by_role("listitem")).to_have_count(2)
     for album in ("TEST EP", "TEST LP"):
-        expect(files.get_by_role("button", name=re.compile(rf"› out › TEST Artist - {album}$"))).to_be_visible()
+        expect(page.get_by_role("button", name=re.compile(rf"› out › TEST Artist - {album}$"))).to_be_visible()
+    page.get_by_role("button", name="Show files").click()                         # the folder that holds them
+    shown_in_finder(page, shown, ["TEST Artist - TEST EP, TEST Artist - TEST LP"])
+    shown.clear()
     expect(files.get_by_role("listitem").last).to_contain_text("TEST Artist - TEST LP › TEST Artist - Same.mp3")
     play = files.get_by_role("listitem").last.get_by_role("button", name="Play “Same”")
     with page.expect_response(lambda r: "/files/" in r.url and "/peaks" not in r.url) as got:

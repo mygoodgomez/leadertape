@@ -75,10 +75,10 @@ def test_the_page_in_the_app_is_given_the_token_by_the_shell_in_the_browser(shel
     page.wait_for_function(f"() => {AUDIO}.currentTime > 0.2", timeout=10_000)
     files.get_by_role("button", name="Pause “First”").click()
     # The report, downloaded.
-    page.get_by_role("button", name="View report").first.click()
+    page.get_by_role("button", name="View report").click()
     report = page.get_by_role("dialog", name="Report")
     with page.expect_download() as download:
-        report.get_by_role("link", name="Download Markdown").click()
+        report.get_by_role("link", name="Save as Markdown").click()
     assert "| TEST Artist - First.mp3 |" in Path(download.value.path()).read_text()
     page.keyboard.press("Escape")
     # The recording, played through the page's audio, and a cover chosen and shown.
@@ -490,8 +490,8 @@ def test_a_missing_recording_in_a_browser(server, offline_rip, tmp_path, page):
 
 
 def test_the_app_menus_on_a_rip_in_the_browser(fake_host_rip_server, page, monkeypatch):
-    """The success screen tells the app File › Show in Finder can be used while it's up, and does what the folder
-    line does when it's chosen; gone, it tells the app so. Edit › Undo undoes the review's last edit, as ⌘Z
+    """The success screen tells the app File › Show in Finder can be used while it's up, and does what “Show
+    files” does when it's chosen; gone, it tells the app so. Edit › Undo undoes the review's last edit, as ⌘Z
     does, and Help › Keyboard Shortcuts shows the review's, as ? does."""
     from playwright.sync_api import expect
     server = fake_host_rip_server
