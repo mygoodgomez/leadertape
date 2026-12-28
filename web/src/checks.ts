@@ -45,7 +45,7 @@ const NEAR_S = 5;                                          // as far either side
 /** Which of a track's two edges a check on it is about, so its close-up can be marked; null for neither. */
 export function edgeOf(c: PlanCheck, track: PlanTrack): Edge | null {
   if (c.kind === "split") return c.track === track.index ? "end" : "start";
-  if (c.kind === "cut_off") return "end";
+  if (c.kind === "cut_off" || c.kind === "overlap") return "end";
   if (START.includes(c.kind)) return "start";
   if (c.at === null) return null;
   if (Math.abs(c.at - track.ends_at) <= NEAR_S) return "end";

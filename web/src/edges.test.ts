@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import type { PlanTrack } from "./api";
-import { changeAt, closeUp, edgeRange, edgesOf, endingView, hearing, pushed, step, type EdgeRef } from "./edges";
+import { changeAt, closeUp, edgeRange, edgesOf, endingView, hearing, pushed, runs, step, theEdge, withEdgeAt, type EdgeRef } from "./edges";
 
 const tracks = [0, 1, 2].map((index) => ({ index })) as PlanTrack[];
 
 test("K goes through every start and end in order, and stops at the last; J comes back", () => {
   const go = (by: 1 | -1) => {
     const seen: EdgeRef[] = [];
-    for (let at = by === 1 ? null : { track: 2, edge: "end" } as EdgeRef | null, i = 0; i < 8; i++) seen.push(at = step(at, 3, by)!);
+    for (let at = by === 1 ? null : { track: 2, edge: "end" } as EdgeRef | null, i = 0; i < 8; i++) seen.push(at = step(at, tracks, by)!);
     return seen;
   };
   const all = edgesOf(tracks);
@@ -17,8 +17,8 @@ test("K goes through every start and end in order, and stops at the last; J come
 });
 
 test("with none selected both start at the first, and with no tracks there's nowhere to go", () => {
-  expect(step(null, 3, -1)).toEqual({ track: 0, edge: "start" });
-  expect(step(null, 0, 1)).toBe(null);
+  expect(step(null, tracks, -1)).toEqual({ track: 0, edge: "start" });
+  expect(step(null, [], 1)).toBe(null);
 });
 
 test("a close-up has its edge in the middle, wherever that is", () => {
@@ -75,4 +75,31 @@ test("a start put before the split takes it along, and the last track's end too 
 test("the first track's start and the last one's end push nothing", () => {
   expect(pushed(pair, 0, "start", 1)).toBe(null);
   expect(pushed(pair, 1, "end", 209)).toBe(null);
+});
+
+// The same two with the first running straight into the second, at 102, and a third after them.
+const onward = [
+  { ...pair[0], ends_at: 102, music_end: 102, runs_on: true }, { ...pair[1], starts_at: 102, music_start: 102 },
+  { index: 2, starts_at: 220, ends_at: 300 },
+] as PlanTrack[];
+
+test("where one track runs straight into the next is one place, the next one's start, and one stop for J and K", () => {
+  expect(theEdge(onward, { track: 0, edge: "end" })).toEqual({ track: 1, edge: "start" });
+  expect(theEdge(onward, { track: 1, edge: "end" })).toEqual({ track: 1, edge: "end" });
+  expect(edgesOf(onward).map((e) => `${e.track} ${e.edge}`)).toEqual(["0 start", "1 start", "1 end", "2 start", "2 end"]);
+  expect(step({ track: 0, edge: "start" }, onward, 1)).toEqual({ track: 1, edge: "start" });
+  expect(step({ track: 0, edge: "end" }, onward, 1)).toEqual({ track: 1, edge: "end" });
+  expect(step({ track: 1, edge: "start" }, onward, -1)).toEqual({ track: 0, edge: "start" });
+  expect(runs(onward).map((r) => r.map((tr) => tr.index))).toEqual([[0, 1], [2]]);
+});
+
+test("moving that place moves both, whichever way it goes", () => {
+  for (const at of [90, 110]) {
+    const [one, two, three] = withEdgeAt(onward, { track: 1, edge: "start" }, at);
+    expect([one.ends_at, two.starts_at]).toEqual([at, at]);
+    expect(withEdgeAt(onward, { track: 0, edge: "end" }, at)).toEqual([one, two, three]);
+  }
+  expect(withEdgeAt(pair, { track: 1, edge: "start" }, 105)[0].ends_at).toBe(100.2);
+  // Before the split, it takes that along; the first one's end isn't sent too, as it's where the second starts.
+  expect(pushed(onward, 1, "start", 90)).toEqual({ split: 0, neighbour: 0, edge: "end", moves: false });
 });

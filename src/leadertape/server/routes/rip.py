@@ -189,8 +189,8 @@ def add(app: FastAPI, shared: Shared) -> None:
 
     @app.patch("/api/jobs/{job_id}/plan")
     def edit_plan(job_id: str, body: schemas.PlanEdit) -> schemas.Plan:
-        """Split a track in two, join it with the next, say which of the release's it is, set where tracks start and end,
-        correct tags, or tick off things to check. Returns the updated plan."""
+        """Split a track in two, join it with the next, say which of the release's it is, set where tracks start and end and
+        which run straight into the next, correct tags, or tick off things to check. Returns the updated plan."""
         job_or_404(job_id)
 
         def change(plan: Plan) -> None:
@@ -210,6 +210,8 @@ def add(app: FastAPI, shared: Shared) -> None:
                 plan.set_tags(int(index), **tags)
             for index, trim in body.trims.items():
                 plan.set_trim(int(index), **{k: getattr(trim, k) for k in trim.model_fields_set})
+            for index, on in body.runs_on.items():
+                plan.set_runs_on(int(index), on)
             for index, make in body.make.items():
                 plan.set_make(int(index), make)
             for check in body.dismiss:

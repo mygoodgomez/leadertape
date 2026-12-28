@@ -13,6 +13,7 @@ export type TrackCommand =
   | { does: "split"; track: number; at: number }
   | { does: "join"; track: number }
   | { does: "separate"; id: string }
+  | { does: "run on"; track: number; on: boolean }
   | { does: "make"; track: number; make: boolean };
 
 export interface NamedCommand { command: TrackCommand; words: string; icon: "split" | "join" | "cross" | "check" }

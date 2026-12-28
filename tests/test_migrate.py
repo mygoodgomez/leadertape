@@ -247,6 +247,7 @@ def test_a_rip_reviewed_in_an_older_leadertape_reads_as_it_did(name):
         for t in page["tracks"]:
             assert t.pop("make") and t.pop("gap", None) is None and t.pop("split") is None
             assert t.pop("id") and t.pop("called") == str(t["position"] or t["number"] or t["index"] + 1)
+            assert not t.pop("runs_on") and t.pop("can_run_on") in (True, False)
             assert not t.pop("split_off") and not t.pop("extra") and t.pop("joined") == [] and t.pop("can_join") in (True, False)
             which, of = t.pop("release_track"), next(r for r in page["releases"] if r["id"] == t["release"])
             assert which is None or "tracks" not in of or of["tracks"][which]["number"] == t["number"]
@@ -335,13 +336,16 @@ def test_version_10_has_which_tracks_are_left_out_and_says_a_length_once():
          "“Second” may be cut off: it stops abruptly and is 19.5 s shorter than the release (1:40 against 2:00)."}]
     was = json.loads(json.dumps(d))
     new = upgraded(d, 10)
-    assert new["decided"] == {**was["decided"], "make": {}, "cuts": [], "joined": [], "which": {},
+    assert new["decided"] == {**was["decided"], "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {},
                               "options": {**was["decided"]["options"], "fixes": []}}
     assert new["derived"].pop("order") == [[first], [second]]                  # (none split, and none joined)
-    assert [c.pop("text") for c in new["derived"]["cut_off"]] == [
+    assert [c.pop("text") for c in new["derived"]["checks"]] == [
         "“First”: 72 s longer than the release.", "“Second”: stops abruptly, 19 s shorter than the release."]
     for c in was["derived"]["cut_off"]:
         del c["text"]
+    was["derived"]["checks"] = was["derived"].pop("cut_off")                   # (there's another kind that's derived)
+    for seg in was["derived"]["segments"].values():
+        seg["runs_on"] = False                                                 # (whether the music does isn't known)
     was["measured"]["recordings"][0]["samples"] = None
     was["measured"]["faults"] = []
     was["measured"]["recorded"] = None                                         # (when it was made is known to the day)

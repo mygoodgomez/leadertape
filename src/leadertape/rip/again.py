@@ -55,6 +55,7 @@ def keep(old: Plan, new: Plan) -> Kept:
             if to.track is None or not it.unlisted:      # (a title typed for want of one goes, once the release has one)
                 to.tags = {k: v for k, v in it.tags.items() if v != getattr(to.track, k, None)}
     _keep_joins(old, new, now, lost)
+    _keep_runs_on(old, new, now)
     _keep_cleaned(old, new, same)
 
     new.report.notes += lost
@@ -280,6 +281,16 @@ def _keep_which(old: Plan, new: Plan, now: Places) -> None:
             arranging.become(to, rel, n)
         elif it.track is None and _lists_the_same(old, new, it.release_id, to.release_id):
             arranging.become(to, rel, None)
+    new.resegment()
+
+
+def _keep_runs_on(old: Plan, new: Plan, now: Places) -> None:
+    """Which tracks the person said run straight into the next, or don't: for the new track that ends where the old one did."""
+    ends = [it.segment.split_after and it.segment.split_after.time for it in new.items]
+    for it in arranging.flat(old.items):
+        at = it.runs_on is not None and now[it.id].split_after
+        if at and (near := [i for i, end in enumerate(ends) if end is not None and abs(end - at.time) <= SAME]):
+            new.items[min(near, key=lambda i: abs(ends[i] - at.time))].last.runs_on = it.runs_on
     new.resegment()
 
 

@@ -9,7 +9,7 @@ import { clock, duration, signed } from "./format";
 import { CheckActions, KINDS, type Destination } from "./ReviewChecks";
 import { cleansTrack } from "./Cleanup";
 import { joining, partNumber, splitsAt, type TrackCommand } from "./arranging";
-import { edgeAt, edgeRange, type Edge, type EdgeRef } from "./edges";
+import { edgeAt, edgeRange, runsInto, theEdge, type Edge, type EdgeRef } from "./edges";
 import { inShort, said } from "./checks";
 import { Key } from "./keys";
 import { player } from "./player";
@@ -262,18 +262,20 @@ function TitleField({ plan, track, onCommit, onWhich }: {
 
 /** A track's start or end. It's typed as m:ss.mmm (or seconds) and set when the field is left, or set to where the
  * playhead is; heard with Play it. Beside its name, whether it was auto-detected or set by hand, when "Auto" puts it
- * back where Leadertape had it. In the field, it's the one selected on the waveform, which the arrow keys move. */
+ * back where Leadertape had it. The end of one that runs straight into the next has no time of its own: it says so, and
+ * setting it sets that start. In the field, it's the one selected on the waveform, which the arrow keys move. */
 function EdgeField({ plan, track, edge, playing, actions }: {
   plan: Plan; track: PlanTrack; edge: Edge; playing: { edge: EdgeRef; loading: boolean } | null; actions: TrackActions;
 }) {
   const label = edge === "start" ? "Start" : "End";
   const at = edgeAt(track, edge), set = edge === "start" ? track.start_set : track.end_set;
+  const into = edge === "end" ? runsInto(plan.tracks, track.index) : null, place = theEdge(plan.tracks, { track: track.index, edge });
   const shown = clock(at, 3);
   const [v, setV] = useState(shown);
   useEffect(() => setV(shown), [shown]);
   const id = useId();
   const head = usePlayhead(1);
-  const [lo, hi] = edgeRange(plan.tracks, track.index, edge);
+  const [lo, hi] = edgeRange(plan.tracks, place.track, place.edge);
   const here = head !== null && head >= lo && head <= hi;
   const commit = () => {
     const m = v.trim().match(/^(?:(\d+):)?(\d+(?:\.\d*)?)$/);
@@ -287,7 +289,8 @@ function EdgeField({ plan, track, edge, playing, actions }: {
       <div className="flex h-5 items-baseline justify-between gap-2">
         <label htmlFor={id} className="text-xs text-mute">{label}</label>
         <span className="flex items-baseline gap-2 text-xs text-mute">
-          {set || edge === "end" || track.split === null ? <span>{set ? "Set by hand" : "Auto-detected"}</span>
+          {into ? <span {...help(`Moving it moves where ${trackNumber(into)} starts too`)}>Where {trackNumber(into)} starts</span>
+            : set || edge === "end" || track.split === null ? <span>{set ? "Set by hand" : "Auto-detected"}</span>
             : <span {...help(`You set a split at ${duration(track.split)} while recording`, true)}>Auto-detected by your split</span>}
           {set && (
             <button type="button" className={BRACKETED} onClick={() => actions.onTrim(track.index, edge, null)}
@@ -376,6 +379,7 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
           <Switch label={`Clean “${track.title}”`} checked={cleaning && cleansTrack(plan, i)} disabled={!cleaning} onChange={() => actions.onClean(i)} />
           <span className={cleaning ? undefined : "text-mute"}>Clean this track</span>
         </label>
+        {track.can_run_on && <RunsInto track={track} next={plan.tracks[i + 1]} actions={actions} />}
         <span className="ml-auto text-mute">
           {cleaning ? <ClicksToRepair jobId={jobId} plan={plan} track={track} /> : "Turn on a cleanup step first."}
         </span>
@@ -387,6 +391,19 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
         )}
       </div>
     </div>
+  );
+}
+
+/** Whether a track runs straight into the next, with nothing between the two files. */
+function RunsInto({ track, next, actions }: { track: PlanTrack; next: PlanTrack; actions: TrackActions }) {
+  const one = trackNumber(track), two = trackNumber(next);
+  return (
+    <label className="flex items-center gap-2" {...help(`No gap and no fade: ${one}'s file ends on the sample before ${two}'s starts, so the two play on `
+      + "without a break. On by itself where ID tracks finds no gap.")}>
+      <Switch label={`“${track.title}” runs straight into “${next.title}”`} checked={track.runs_on}
+        onChange={() => actions.onCommand({ does: "run on", track: track.index, on: !track.runs_on })} />
+      <span>Runs straight into {two}</span>
+    </label>
   );
 }
 

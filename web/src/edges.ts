@@ -20,17 +20,48 @@ export function edgeAt(t: Pick<PlanTrack, "starts_at" | "ends_at">, edge: Edge):
   return edge === "start" ? t.starts_at : t.ends_at;
 }
 
-/** Every edge in order: the first track's start, its end, the second's start… */
+/** The track that track i runs straight into, if it does: where the one starts is where the other ends. */
+export function runsInto(tracks: PlanTrack[], i: number): PlanTrack | null {
+  return (tracks[i]?.runs_on && tracks[i + 1]) || null;
+}
+
+/** The edge as it's gone by: the end of a track that runs straight into the next is that one's start. */
+export function theEdge<T extends EdgeRef>(tracks: PlanTrack[], e: T): T {
+  const next = e.edge === "end" ? runsInto(tracks, e.track) : null;
+  return next ? { ...e, track: next.index, edge: "start" } : e;
+}
+
+/** Every edge in order: the first track's start, its end, the second's start… One where a track runs straight into the next
+ * is there once. */
 export function edgesOf(tracks: PlanTrack[]): EdgeRef[] {
-  return tracks.flatMap((t) => [{ track: t.index, edge: "start" as Edge }, { track: t.index, edge: "end" as Edge }]);
+  return tracks.flatMap((t) => [{ track: t.index, edge: "start" as Edge },
+    ...(runsInto(tracks, t.index) ? [] : [{ track: t.index, edge: "end" as Edge }])]);
 }
 
 /** The next edge (`by` 1) or the one before (−1), stopping at either end. With none selected, the first. */
-export function step(selected: EdgeRef | null, tracks: number, by: 1 | -1): EdgeRef | null {
-  if (!tracks) return null;
-  const at = selected ? selected.track * 2 + (selected.edge === "end" ? 1 : 0) : -1;
-  const to = Math.min(tracks * 2 - 1, Math.max(0, at + by));
-  return { track: Math.floor(to / 2), edge: to % 2 ? "end" : "start" };
+export function step(selected: EdgeRef | null, tracks: PlanTrack[], by: 1 | -1): EdgeRef | null {
+  const edges = edgesOf(tracks), from = selected && theEdge(tracks, selected);
+  const at = edges.findIndex((e) => e.track === from?.track && e.edge === from.edge);
+  return edges[Math.min(edges.length - 1, Math.max(0, at + by))] ?? null;
+}
+
+/** The tracks in the runs they're in: each on its own, or with those it runs straight into. */
+export function runs(tracks: PlanTrack[]): PlanTrack[][] {
+  const out: PlanTrack[][] = [];
+  for (const t of tracks) {
+    if (t.index > 0 && runsInto(tracks, t.index - 1)) out[out.length - 1].push(t);
+    else out.push([t]);
+  }
+  return out;
+}
+
+/** The tracks with one's start or end put at t, and what's the same place as it. */
+export function withEdgeAt(tracks: PlanTrack[], { track, edge }: EdgeRef, t: number): PlanTrack[] {
+  const start = (tr: PlanTrack) => ({ ...tr, starts_at: t, music_start: Math.max(tr.music_start, t) });
+  const end = (tr: PlanTrack) => ({ ...tr, ends_at: t, music_end: Math.min(tr.music_end, t) });
+  return tracks.map((tr) => (tr.index === track ? (edge === "start" ? start(tr) : end(tr))
+    : edge === "start" && tr.index === track - 1 && runsInto(tracks, tr.index) ? end(tr)
+    : edge === "end" && tr.index === track + 1 && runsInto(tracks, track) ? start(tr) : tr));
 }
 
 /** What a close-up shows: `CLOSE_UP_S` with the edge in the middle, even where that's past the recording's end. */
@@ -68,13 +99,14 @@ export function edgeRange(tracks: PlanTrack[], i: number, edge: Edge): [number, 
 }
 
 /** A track's start or end put at t, past the split beside it: the split goes to t, and the track on the
- * other side starts (or ends) there too if it would otherwise overlap. Null when nothing is pushed. */
+ * other side starts (or ends) there too if it would otherwise overlap. (One that runs straight into this one ends where it
+ * starts anyway.) Null when nothing is pushed. */
 export function pushed(tracks: PlanTrack[], i: number, edge: Edge, t: number) {
   const tr = tracks[i];
   if (edge === "end" && tr.split_after && tracks[i + 1] && t > tr.max_end)
     return { split: tr.split_after.index, neighbour: i + 1, edge: "start" as Edge, moves: tracks[i + 1].starts_at < t };
   const prev = tracks[i - 1];
   if (edge === "start" && prev?.split_after && t < tr.min_start)
-    return { split: prev.split_after.index, neighbour: i - 1, edge: "end" as Edge, moves: prev.ends_at > t };
+    return { split: prev.split_after.index, neighbour: i - 1, edge: "end" as Edge, moves: !prev.runs_on && prev.ends_at > t };
   return null;
 }

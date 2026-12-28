@@ -316,6 +316,7 @@ How loud the record is coming in, left and right, from -60 to 0 dB.
 The recording, drawn in `ink`: a solid body, and hairlines for its peaks. Whatever isn’t in a track is hatched over in `faint`.
 
 - **A start or an end** is a dashed `ink` line with a flag: “A1 ends”. Its flag points into its own track.
+- **Where a track runs straight into the next** there’s one line with both flags, “A1 ends” to its left and “A2 starts” to its right, and no hatching.
 - **The one you’ve selected** has a 2px `accent` line and its flag turns over to `ink`, with `paper` words.
 - **A split set while recording** is a flag, “SPLIT”: on the recording page along the bottom, with a line where it was set; in the review, under the flag of the start it led to.
 - **The playhead** is a 1px `accent` line.

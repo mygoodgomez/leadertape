@@ -46,6 +46,10 @@ CLEAR_DB = 6.0              # a quiet point within this of the recording's quiet
 CLEAR_UNDER = 26.0          # ...or this far under its music's level (dB) is a clear gap: no split set by hand is taken over it
 HINT_S = 10.0               # (s) and one this far from where the track's length ends isn't about its end
 EDGE_SPAN = 60              # (s) how far from a side change to look for the music's level
+RUNS_ON_DB = 6.0            # tracks run into each other where the quietest point between them is within this of the quieter...
+RUNS_ON_LOUD = 20.0         # ...and this of the louder (dB) of the music either side...
+RUNS_ON_S = 20.0            # ...over this much of it (s)...
+NO_GAP = -45.0              # ...and is louder than this (dBFS): a track change that is has no clear gap
 
 
 def level_db(x: np.ndarray, sr: int = ANALYSIS_SR, fps: int = FPS) -> np.ndarray:
@@ -366,7 +370,8 @@ def find_segments(db: np.ndarray, references: list[float | None], *, overrides: 
             seg = Segment(music_start=start / FPS, music_end=end / FPS,
                           cut_start=max(cut_floor, start - PAD * FPS) / FPS, cut_end=min(c, end + PAD * FPS) / FPS,
                           reference=ref, split_after=chosen, candidates=cands, flags=list(flags))
-            if chosen.level > -45:
+            seg.runs_on = plays_on(half, chosen.time)
+            if chosen.level > NO_GAP:
                 seg.flags.append("there's no clear gap, so the tracks may run into each other")
             cut_floor = c
             start = track_start(db, c, thr, quiet=chosen.level)
@@ -405,6 +410,17 @@ def _hinted(quietest: Candidate, hints: list[Candidate], expected: float, clear:
     return hint if hint.level <= clear and nearer else None
 
 
+def plays_on(half: np.ndarray, t: float) -> bool:
+    """Whether the music plays on through a track change at `t` (s), with no gap there: `half` is the level, smoothed over half
+    a second."""
+    c, n = min(max(int(round(t * FPS)), 0), len(half) - 1), int(RUNS_ON_S * FPS)
+    before, after = half[max(0, c - n):c], half[c + 1:c + 1 + n]
+    if min(len(before), len(after)) < FPS or half[c] <= NO_GAP:
+        return False
+    quiet, loud = sorted((float(np.median(before)), float(np.median(after))))
+    return half[c] >= max(quiet - RUNS_ON_DB, loud - RUNS_ON_LOUD)
+
+
 def around_cut(db: np.ndarray, upper: np.ndarray | None, t: float, since: float) -> Segment:
     """Either side of a place where a track is split in two (`t`, s): where the music stops before it (`music_end`,
     `cut_end`) in the half that starts at `since`, and where it starts again after it (`music_start`, `cut_start`). Each
@@ -418,7 +434,7 @@ def around_cut(db: np.ndarray, upper: np.ndarray | None, t: float, since: float)
     start = track_start(db, c, threshold, quiet=at.level)
     start = c if start is None or start >= n else max(start, c)
     return Segment(music_start=max(start / FPS, t), music_end=min(end / FPS, t), cut_start=max(t, start / FPS - PAD),
-                   cut_end=min(t, end / FPS + PAD), reference=None, split_after=at)
+                   cut_end=min(t, end / FPS + PAD), reference=None, split_after=at, runs_on=plays_on(half, t))
 
 
 def stretch(db: np.ndarray, begins: Segment, ends: Segment, reference: float | None) -> Segment:
@@ -431,7 +447,7 @@ def stretch(db: np.ndarray, begins: Segment, ends: Segment, reference: float | N
         start = cut_start = min(cut_start, ends.cut_end)
     end = max(ends.music_end, start)
     return Segment(music_start=start, music_end=end, cut_start=cut_start, cut_end=ends.cut_end, reference=reference,
-                   split_after=ends.split_after, candidates=ends.candidates, flags=list(ends.flags),
+                   split_after=ends.split_after, candidates=ends.candidates, flags=list(ends.flags), runs_on=ends.runs_on,
                    abrupt_end=is_abrupt_end(db, int(round(end * FPS))))
 
 
@@ -701,16 +717,18 @@ def is_abrupt_end(db: np.ndarray, end: int) -> bool:
     return float(to_db((10 ** (tail / 10)).mean())) > -30
 
 
-def cut_off_warning(seg: Segment, made: float | None = None) -> str | None:
-    """Whether the track looks cut off, or too long. Its length is the file's, from its in point to its
-    out point, as the track list shows it, so the two always say the same. `made`: the file's length (s) when that
-    isn't quite it, as the turntable's speed is corrected; it's what's said, and has no say in whether there is one."""
+def cut_off_warning(seg: Segment, made: float | None = None, runs_on: bool = False) -> str | None:
+    """Whether the track looks cut off, or too long. Its length is the file's, from its in point to its out point, as the
+    track list shows it, so the two always say the same. `made`: the file's length (s) when that isn't quite it, as the
+    turntable's speed is corrected; it's what's said, and has no say in whether there is one. `runs_on`: it goes straight
+    into the next, so it's meant to stop as it does."""
+    abrupt = seg.abrupt_end and not runs_on
     if not seg.reference:
-        return "stops abruptly, so check it isn't cut off" if seg.abrupt_end else None
+        return "stops abruptly, so check it isn't cut off" if abrupt else None
     d = seg.file_diff
     said = length_vs_release(seg.file_length if made is None else made, seg.reference)
-    if d < -10 or (d < -3.5 and seg.abrupt_end):
-        return f"stops abruptly, {said}" if seg.abrupt_end else said
+    if d < -10 or (d < -3.5 and abrupt):
+        return f"stops abruptly, {said}" if abrupt else said
     return said if d > 6 else None
 
 

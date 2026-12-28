@@ -32,7 +32,8 @@ def changes(db: np.ndarray, x: np.ndarray, times: list[float]) -> list[Candidate
     for t in sorted(times):
         change = _quiet_point(half, floor, t)
         if change is None and (at := _change(x, t)) is not None:
-            change = Candidate(at, float(half[min(int(at * FPS), len(half) - 1)]))
+            f = min(round(at * FPS), len(half) - 1)
+            change = Candidate(f / FPS, float(half[f]))
         if change and all(abs(change.time - c.time) > 1 for c in out):       # (two for one change say it once)
             out.append(change)
     return out

@@ -56,6 +56,7 @@ FYI = frozenset({"preview", "limit_cap", "loudness"})
 # before previews were removed, is the track its preview wasn't found in: "not_found"). (The track change on that
 # side is settled too: see `Plan.set_trim`.)
 PLACED_BY_EDGES = ("cut_off", "not_found")
+WORKED_OUT = ("cut_off", "overlap")     # the kinds of check that follow from where the tracks are, so are raised again with it
 
 NO_GENRE = "genre"       # what a check of kind "release" is about, when the release has no genre
 # What a track (`Item`) has from ID'ing it (with its release's own track), and from the last make of its files.
@@ -137,6 +138,7 @@ class Item:
     made_as: str = ""               # what its place on the record was called then
     trim_in: float | None = None    # where the file starts, set by hand (s, analysed audio); None = automatic
     trim_out: float | None = None   # where it ends, likewise
+    runs_on: bool | None = None     # whether it runs straight into the next, as the person said; None = automatic
     make: bool = True               # whether it gets a file: False, the person left it out
     # What the person did to the track list (arranging.py):
     cut: float | None = None        # where it was split off the track before it (s, analysed audio); None: ID tracks found it
@@ -580,6 +582,8 @@ class Plan:
         after = self.items[index + 1].segment.music_end
         if not before + 1 < t < after - 1:
             raise LeadertapeError(f"{format_time(time_in_recording)} isn't between the two tracks' music.")
+        if self.runs_on(index):
+            self.items[index].last.runs_on = True        # (wherever it's moved to)
         if (kept_by := arranging.before_change(self.items, index)) is None:
             self.items[index + 1].cut = t                # (where the next was split off it)
         else:
@@ -617,13 +621,60 @@ class Plan:
         segs = [it.segment for it in self.items]
         lo = segs[index - 1].split_after.time if index and segs[index - 1].split_after else 0.0
         hi = segs[index].split_after.time if segs[index].split_after else self.info["duration"] - self.offset
-        return lo, hi
+        return lo - self.shared(index - 1), hi + self.shared(index)
+
+    # Whether a track runs straight into the next: one's file ends on the sample before the other's starts. Its end is
+    # wherever the next starts, then, and it has none of its own.
+
+    def can_run_on(self, index: int) -> bool:
+        """Whether track `index` could: there's a track after it on its side of the record."""
+        if not 0 <= index < len(self.items) - 1:
+            return False
+        a, b = self.items[index], self.items[index + 1]
+        return (a.recording, a.side) == (b.recording, b.side)
+
+    def runs_on(self, index: int) -> bool:
+        """Whether track `index` does: as the person said, or else if the music plays on through the change after it, where
+        that was found (they haven't moved it, or set where the track ends)."""
+        if not self.can_run_on(index):
+            return False
+        it = self.items[index]
+        if it.last.runs_on is not None:
+            return it.last.runs_on
+        return it.segment.runs_on and it.last.trim_out is None and arranging.before_change(self.items, index) not in self.overrides
+
+    def set_runs_on(self, index: int, on: bool) -> None:
+        if not self.can_run_on(index):
+            raise LeadertapeError(f"There's no track after “{self.track(index).out_title}” on its side for it to run into.")
+        self.items[index].last.runs_on = on
+        self.resegment()
+
+    def shared(self, index: int) -> float:
+        """How far (s) past the change after track `index` it goes on, and the next starts before it, when the person said that
+        two with no gap between them don't run into each other: enough for each to fade over."""
+        if not self.can_run_on(index) or self.items[index].last.runs_on is not False or not self.items[index].segment.runs_on:
+            return 0.0
+        from .sound_code import track_edges
+        return track_edges.PAD
+
+    def stretches(self) -> list[list[int]]:
+        """The tracks that are made, by their places in the list: each on its own, or with those it runs straight into."""
+        out: list[list[int]] = []
+        for i, it in enumerate(self.items):
+            if it.make and out and out[-1][-1] == i - 1 and self.runs_on(i - 1):
+                out[-1].append(i)
+            elif it.make:
+                out.append([i])
+        return out
 
     def set_trim(self, index: int, **edges: float | None) -> None:
         """Set where track `index`'s file starts (`start`) or ends (`end`), in seconds from the start of the
-        recording file, or None to go back to the automatic point (the music ± a little silence)."""
+        recording file, or None to go back to the automatic point (the music ± a little silence). The end of one that runs
+        straight into the next is where that starts."""
         from .sound_code import track_edges
         it = self.track(index)
+        if edges.get("end") is not None and self.runs_on(index):
+            self.set_trim(index + 1, start=edges.pop("end"))
         last = it.last                       # (whose end the end is, with tracks joined to it)
         before = (it.trim_in, last.trim_out)
         lo, hi = self.track_bounds(index)
@@ -679,17 +730,27 @@ class Plan:
         self.report.settled |= {c.id for c in self.report.checks if c.kind == "split" and c.track in self.overrides}
         for i in range(len(self.items)):
             self._apply_trim(i)
+        arranging.meet(self)
         self.check_lengths()
 
     def check_lengths(self) -> None:
-        """The checks on whether a track is cut off or too long, as the tracks are now, in the lengths the page shows."""
+        """The checks on whether a track is cut off or too long, or has some of the next in it, as the tracks are now, in the
+        lengths the page shows."""
         from .sound_code import track_edges
-        self.report.checks = [c for c in self.report.checks if c.kind != "cut_off"]
+        self.report.checks = [c for c in self.report.checks if c.kind not in WORKED_OUT]
         for i, it in enumerate(self.items):
             # A track trimmed by hand ends where it was asked to, so it isn't flagged as cut off.
             trimmed = it.trim_in is not None or it.last.trim_out is not None
-            if not trimmed and (warning := track_edges.cut_off_warning(it.segment, self.made_length(i))):
+            # (Nor for stopping abruptly, when it's known that it goes straight into the next.)
+            onward = self.runs_on(i) or self.shared(i) > 0
+            if not trimmed and (warning := track_edges.cut_off_warning(it.segment, self.made_length(i), onward)):
                 self.report.add(cut_off(it, it.out_title, warning))
+            if self.shared(i) and not (it.last.trim_out is not None and self.items[i + 1].trim_in is not None):
+                both = it.segment.cut_end - self.items[i + 1].segment.cut_start
+                if both >= 0.05:
+                    self.report.add(Check(check_id("overlap", it.last.id), (
+                        f"“{it.out_title}” shares {both:.1f} s with “{self.items[i + 1].out_title}”: there's no gap between them, "
+                        "so each has a little of the other, to fade over."), "overlap", it.last.id))
 
     def set_make(self, index: int, make: bool) -> None:
         """Make a file of track `index`, or leave it out. It stays in the list, and the others keep their numbers."""
@@ -1086,7 +1147,7 @@ class Plan:
         """The plan as it's saved: its four parts (see the top of this file)."""
         measured, derived = [], []
         for place, c in enumerate(self.report.checks):    # (whether a track is cut off follows its edges)
-            if c.kind == "cut_off":
+            if c.kind in WORKED_OUT:
                 derived.append({"place": place, **as_json.dump(c)})
             else:
                 measured.append(c)
@@ -1109,6 +1170,7 @@ class Plan:
             "decided": {
                 "options": options, "splits": self.overrides,
                 "trims": {i: t for i, t in trims.items() if any(edge is not None for edge in t.values())},
+                "runs_on": {it.id: it.runs_on for it in every if it.runs_on is not None},
                 "make": {it.id: it.make for it in every if not it.make},
                 "tags": {it.id: it.tags for it in every if it.tags},
                 "cuts": arranging.cuts(self), "joined": [it.id for it in every if it.joined],
@@ -1117,7 +1179,7 @@ class Plan:
                 "settled": sorted(self.report.settled), "marks": self.marks},
             "derived": {
                 "order": [[it.id, *(p.id for p in it.parts)] for it in self.items],
-                "segments": {it.id: it.segment for it in self.items}, "cut_off": derived,
+                "segments": {it.id: it.segment for it in self.items}, "checks": derived,
                 "stages": self.stages, "gap": self.gap, "noise": self.noise,
                 "chain": self.report.chain, "cleanup_notes": self.report.cleanup_notes},
             "made": {
@@ -1154,7 +1216,7 @@ class Plan:
         for row in [*measured["tracks"], *arranging.saved_cuts(measured["tracks"], decided["cuts"], found)]:
             trim = decided["trims"].get(row["id"], {})
             it = as_json.load(Item, {**row, "segment": derived["segments"].get(row["id"]), "trim_in": trim.get("start"),
-                              "trim_out": trim.get("end"), "tags": decided["tags"].get(row["id"], {}),
+                              "trim_out": trim.get("end"), "runs_on": decided["runs_on"].get(row["id"]), "tags": decided["tags"].get(row["id"], {}),
                               "make": decided["make"].get(row["id"], True), "joined": row["id"] in decided["joined"],
                               **(made["tracks"].get(row["id"], {}) if made else {})})
             if row["release_track"] is not None:
@@ -1171,7 +1233,7 @@ class Plan:
             clean.tracks = {n for n, it in enumerate(items, 1) if it.id in clean.tracks} or {0}
         report = Report(checks=as_json.load(list[Check], measured["checks"]), notes=measured["notes"], chain=derived["chain"],
                         cleanup_notes=derived["cleanup_notes"], settled=set(decided["settled"]))
-        for c in derived["cut_off"]:
+        for c in derived["checks"]:
             report.checks.insert(c["place"], as_json.load(Check, c))
         result = as_json.load(Report, made["report"]) if made else None
         if result:

@@ -16,7 +16,7 @@ from ..events import log
 from ..inputs import format_length, format_time
 from ..sound import audio, speed, splits, track_edges, wow
 from ..sound.cleanup import clean
-from . import checking, recorded, recording_cache, release_info, unreleased
+from . import arranging, checking, recorded, recording_cache, release_info, unreleased
 from .making import render
 from .plan import NO_WOW_TO_FIX, Item, Options, Plan, Recording, Report, Side, cut_off
 from .reporting import render_report
@@ -102,7 +102,7 @@ def analyse(opts: Options, services: Services | None = None, known: unreleased.K
         report.doubt(items[f["index"]].id, opts.start + f["proposed"], line)
     for it, seg in zip(items, segments):
         it.segment = seg
-        if warning := track_edges.cut_off_warning(seg):
+        if warning := track_edges.cut_off_warning(seg, runs_on=seg.runs_on):
             check = report.add(cut_off(it, it.named, warning))
             events.emit("warning", check.text)
     # Where they all are, for the page to show while the recording is checked: as the plan will have them.
@@ -132,7 +132,7 @@ def analyse(opts: Options, services: Services | None = None, known: unreleased.K
     plan = Plan(recordings=[Recording.of(src, checksum, info, samples.result())], date=date, options=opts, items=items,
                 found=releases, report=report, unrecorded=unrecorded, stages=stages, gap=gap, noise=noise,
                 sides=plan_sides(sides, wows, speeds, checksum), faults=faults, recorded=inputs.recording_time(src))
-    if opts.fix_speed or opts.speed:
+    if arranging.meet(plan) or opts.fix_speed or opts.speed:
         plan.check_lengths()             # (they're said as the files come out)
     if opts.fix_wow and not plan.wow_sides():
         log(f"  {NO_WOW_TO_FIX}")
@@ -230,7 +230,7 @@ def collect_flags(items: list[Item], segments: list[track_edges.Segment], db: np
         nxt = items[i + 1]
         for who, s in ((it, seg), (nxt, segments[i + 1])):
             # (One far enough off to have a check of its own says so there.)
-            if abs(s.file_diff) > OFF_S and not track_edges.cut_off_warning(s):
+            if abs(s.file_diff) > OFF_S and not track_edges.cut_off_warning(s, runs_on=s.runs_on):
                 reasons.append(f"“{who.title}” is {track_edges.length_vs_release(s.file_length, s.reference)}")
         if reasons:
             flagged.append({"index": i, "proposed": seg.split_after.time, "reasons": list(dict.fromkeys(reasons))})

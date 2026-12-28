@@ -155,6 +155,30 @@ def place_tracks(plan: Plan) -> None:
     settle_in(plan)
 
 
+def meet(plan: Plan) -> bool:
+    """Put the end of each track that runs straight into the next where that one starts, once they're placed. With no gap
+    between two of them, that's the change itself, unless the start was set by hand; and if the person said that they don't
+    run on, each has a little more either side of it. Whether there was any."""
+    any_met = False
+    for i, (a, b) in enumerate(zip(plan.items, plan.items[1:])):
+        one, two = a.segment, b.segment
+        change, more = one.split_after and one.split_after.time, plan.shared(i)
+        if plan.runs_on(i):
+            if one.runs_on and b.trim_in is None:
+                two.cut_start = two.music_start = change
+            one.cut_end = two.cut_start
+            one.music_end = one.cut_end if one.runs_on else min(one.music_end, one.cut_end)
+        elif more:
+            if a.last.trim_out is None:
+                one.music_end, one.cut_end = change, change + more
+            if b.trim_in is None:
+                two.cut_start, two.music_start = change - more, change
+        else:
+            continue
+        any_met = True
+    return any_met
+
+
 # --- splitting and joining ----------------------------------------------------------------------------------------
 
 def split(plan: Plan, index: int, time_in_recording: float, *, start_there: bool = True) -> None:
@@ -168,7 +192,7 @@ def split(plan: Plan, index: int, time_in_recording: float, *, start_there: bool
         raise LeadertapeError(f"{format_time(time_in_recording)} isn't in “{it.out_title}”, or it's too near its start or "
                               f"end: both halves have to be at least {MIN_TRACK:g} s long.")
     length = (seg.cut_end - t) * (plan.speed_fix(index) or 1.0)
-    cleaned, end = cleaned_ids(plan), it.last.trim_out
+    cleaned, end, runs_on = cleaned_ids(plan), it.last.trim_out, it.last.runs_on
     new = next((p for k, p in enumerate(it.parts) if fits(length, [x.length_given for x in it.parts[k:]])), None)
     if new is not None:
         found = found_tracks(plan.items)
@@ -181,6 +205,7 @@ def split(plan: Plan, index: int, time_in_recording: float, *, start_there: bool
     plan.resegment()                                     # (first, to know which half each track joined to it is in)
     # An end set by hand is where the second half ends; the first ends where its music does.
     it.last.trim_out, new.last.trim_out = None, end
+    it.last.runs_on, new.last.runs_on = None, runs_on
     new.trim_in = t if start_there else None
     replace(plan, cleaned | ({new.id} if it.id in cleaned else set()))
 
@@ -237,7 +262,7 @@ def join(plan: Plan, index: int) -> None:
         if following.parts:                       # (they're joined to this one now, with where the last of them ends)
             it.parts += following.parts
         else:
-            it.last.trim_out = following.trim_out
+            it.last.trim_out, it.last.runs_on = following.trim_out, following.runs_on
         plan.items.remove(following)
     replace(plan, cleaned)
 
@@ -294,6 +319,7 @@ def arrangement(plan: Plan) -> dict:
         "joined": [it.id for it in every if it.joined],
         "trims": {it.id: {"start": it.trim_in, "end": it.trim_out} for it in every
                   if it.trim_in is not None or it.trim_out is not None},
+        "runs_on": {it.id: it.runs_on for it in every if it.runs_on is not None},
         "changes": dict(plan.overrides),
         "cleaned": sorted(cleaned_ids(plan)) if plan.options.clean and plan.options.clean.tracks is not None else None}
 
@@ -313,6 +339,7 @@ def rearrange(plan: Plan, was: dict) -> None:
         it.parts = []
         trim = was["trims"].get(it.id, {})
         it.trim_in, it.trim_out, it.joined = trim.get("start"), trim.get("end"), it.id in was["joined"]
+        it.runs_on = was["runs_on"].get(it.id)
     plan.items, plan.overrides = [*found, *new], dict(was["changes"])
     replace(plan, {it.id for it in plan.items} if cleaned is None else set(cleaned))
 
@@ -360,6 +387,12 @@ def joined_note(plan: Plan) -> list[str]:
     """What the report says of the tracks that are joined."""
     said = [f"{name(it)} has {' and '.join(name(p) for p in it.parts)} in it" for it in plan.items if it.parts and it.make]
     return [f"Joined into one file: {'; '.join(said)}."] if said else []
+
+
+def quoted(titles: list[str]) -> str:
+    """Tracks one after another, by their titles: “A”, “A” and “B”, or “A” to “D”."""
+    ends = [f"“{title}”" for title in ([titles[0], titles[-1]] if len(titles) > 1 else titles)]
+    return (" and " if len(titles) == 2 else " to ").join(ends)
 
 
 def name(it: Item) -> str:

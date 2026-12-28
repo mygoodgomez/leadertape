@@ -169,7 +169,10 @@ def _plan_10(d: dict) -> dict:
     (`fixes`): none, for a rip from before, until its tracks are ID'd again. What's decided has each track the person
     split off another (`cuts`), which are joined to the one before them (`joined`), and which of the release's a track is
     where they said it's another than ID tracks had it as (`which`); and what's derived, the list the files are made from,
-    in order, each track with those joined to it (`order`): the tracks as found, before. A track has where the change after
+    in order, each track with those joined to it (`order`): the tracks as found, before. It has which tracks run straight
+    into the next, or don't, where they said so (`runs_on`), and what's derived says of each whether the music does: not
+    known, before, so not until the tracks are placed again. The checks that are derived are `checks`, not only those on a
+    track that's cut off. A track has where the change after
     it was found, when it's kept there (`change`), and when the split that led to its start was set while recording (`split`):
     there were no such records, nor splits. When the recording was made is kept with its
     time (`recorded`), not known for one from before."""
@@ -188,8 +191,9 @@ def _plan_10(d: dict) -> dict:
     measured = {**d["measured"], "recordings": [{**r, "samples": None} for r in d["measured"]["recordings"]],
                 "faults": [], "recorded": None, "tracks": [{**t, "change": None, "split": None} for t in d["measured"]["tracks"]]}
     return {**d, "measured": measured, "decided": {
-        **decided, "make": {}, "cuts": [], "joined": [], "which": {}, "options": {**decided["options"], "fixes": []}},
-        "derived": {**derived, "cut_off": cut_off, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
+        **decided, "runs_on": {}, "make": {}, "cuts": [], "joined": [], "which": {}, "options": {**decided["options"], "fixes": []}},
+        "derived": {**{k: v for k, v in derived.items() if k != "cut_off"}, "checks": cut_off,
+                    "segments": {i: {**seg, "runs_on": False} for i, seg in derived["segments"].items()}, "order": [[t["id"]] for t in d["measured"]["tracks"]]}}
 
 
 # What a track had from the last make of its files, in version 8.

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Peaks, PlanMark, PlanTrack } from "./api";
 import { CANVAS_FONT, colours, setup, splitFlag, useWidth } from "./canvas";
-import { changeAt, edgeRange, pushed, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
+import { changeAt, edgeAt, edgeRange, pushed, theEdge, withEdgeAt, type Edge, type EdgeAt, type EdgeRef, type View } from "./edges";
 import { clock } from "./format";
 import { commandsAt, trackAt, type TrackCommand } from "./arranging";
 import { useMenu, type MenuItem } from "./Menu";
@@ -92,15 +92,10 @@ export function Waveform(props: Props) {
   // this track's file can end (or start), the other track's edge goes along if it's in the way.
   const live: EdgeAt | null = trimDrag ?? props.draft ?? null;
   const push = live ? pushed(tracks, live.track, live.edge, live.t) : null;
-  const moveEdge = (t: PlanTrack, edge: Edge, at: number): PlanTrack => edge === "start"
-    ? { ...t, starts_at: at, music_start: Math.max(t.music_start, at) }
-    : { ...t, ends_at: at, music_end: Math.min(t.music_end, at) };
-  const shown = live
-    ? tracks.map((t) => t.index === live.track ? moveEdge(t, live.edge, live.t)
-      : push?.moves && t.index === push.neighbour ? moveEdge(t, push.edge, live.t) : t)
-    : tracks;
+  const moved = live ? withEdgeAt(tracks, live, live.t) : tracks;
+  const shown = live && push?.moves ? withEdgeAt(moved, { track: push.neighbour, edge: push.edge }, live.t) : moved;
   /** Whether a track's start or end is being dragged or nudged (or pushed along by one that is), or is selected. */
-  const isLive = (track: number, edge: Edge) => live?.track === track && live.edge === edge
+  const isLive = ({ track, edge }: EdgeRef) => live?.track === track && live.edge === edge
     || (!!push?.moves && push.neighbour === track && push.edge === edge)
     || (selected?.track === track && selected.edge === edge);
 
@@ -174,17 +169,19 @@ export function Waveform(props: Props) {
     }
     // Each track's start and end: a line the height of the view, solid where set by hand and dashed where
     // automatic, with a flag on the track's side. The one dragged or selected (for the arrow keys) has a line of
-    // orange, two pixels wide, and its flag turned over to ink.
+    // orange, two pixels wide, and its flag turned over to ink. Where a track runs straight into the next, the one line has
+    // both flags.
     ctx.lineWidth = 1;
     ctx.save();
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
     for (const tr of shown) {
-      for (const [edge, at, set] of [["start", tr.starts_at, tr.start_set], ["end", tr.ends_at, tr.end_set]] as const) {
-        const w = flagW(tr, edge);
+      for (const edge of ["start", "end"] as const) {
+        const w = flagW(tr, edge), at = edgeAt(tr, edge), line = theEdge(shown, { track: tr.index, edge });
+        const set = line.edge === "start" ? shown[line.track].start_set : tr.end_set;
         if (at < t0 - w * (t1 - t0) / width || at > t1 + w * (t1 - t0) / width) continue;
         const x = Math.round(tx(at));
-        const on = isLive(tr.index, edge);
+        const on = isLive(line);
         ctx.fillStyle = on ? c.selected : c.edge;
         if (on) ctx.fillRect(x - 1, 0, 2, DETAIL_H);
         else if (set) ctx.fillRect(x, 0, 1, DETAIL_H);
@@ -301,11 +298,10 @@ export function Waveform(props: Props) {
         const at = (((c.edge === "start" ? tr.starts_at : tr.ends_at) - view.t0) / (view.t1 - view.t0)) * r.width;
         return c.edge === "start" ? x >= at && x <= at + flagW(tr, "start") : x <= at && x >= at - flagW(tr, "end");
       });
-      if (flag) return { track: flag.track, edge: flag.edge };
+      if (flag) return theEdge(tracks, { track: flag.track, edge: flag.edge });
     }
     const best = edges.filter((c) => c.d <= HANDLE_PX * (e.pointerType === "touch" ? 2.5 : 1)).sort((a, b) => a.d - b.d)[0];
-    if (!best) return null;
-    return { track: best.track, edge: best.edge };
+    return best ? theEdge(tracks, { track: best.track, edge: best.edge }) : null;
   };
 
   const clampView = (t0: number, span: number): View => {

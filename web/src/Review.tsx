@@ -17,7 +17,7 @@ import { edgeOf, placeChecks, toCheckText } from "./checks";
 import { follow, type TrackCommand } from "./arranging";
 import { extraMarks } from "./clicks";
 import {
-  edgeAt, edgeRange, endingView, hearing, pushed, step, type Edge, type EdgeAt, type EdgeRef, type View,
+  edgeAt, edgeRange, endingView, hearing, pushed, step, theEdge, type Edge, type EdgeAt, type EdgeRef, type View,
 } from "./edges";
 import { useHostEvent } from "./host";
 import { ActionBar, Inspector } from "./frame";
@@ -54,7 +54,8 @@ export function Review({ job, plan, editor, bar, again }: {
   // The waveform's own trouble, kept apart from a change's: a change saved after it doesn't take it away.
   const [noPeaks, setNoPeaks] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
-  const [selected, setSelected] = useState<EdgeRef | null>(null);   // the start or end the arrow keys nudge
+  const [chosen, setSelected] = useState<EdgeRef | null>(null);
+  const selected = chosen && theEdge(plan.tracks, chosen);           // the start or end the arrow keys nudge
   const [draft, setDraft] = useState<EdgeAt | null>(null);           // where it's been nudged to, not saved yet
   const [editing, setEditing] = useState<number | null>(null);         // the track that's open
   const [editingRelease, setEditingRelease] = useState<string | null>(null);   // whose info is open under its heading
@@ -147,7 +148,8 @@ export function Review({ job, plan, editor, bar, again }: {
   }, [toCheck, plan, view]);
 
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
-  const setTrim = (i: number, edge: Edge, t: number | null): Promise<boolean> => {
+  const setTrim = (track: number, which: Edge, t: number | null): Promise<boolean> => {
+    const { track: i, edge } = theEdge(plan.tracks, { track, edge: which });
     const was = (tr: PlanTrack, e: Edge) => e === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
     const trims: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: t === null ? null : round3(t) } };
     const before: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: was(plan.tracks[i], edge) } };
@@ -182,12 +184,12 @@ export function Review({ job, plan, editor, bar, again }: {
       { trims: { [i]: { start: tr.start_set ? tr.starts_at : null, end: tr.end_set ? tr.ends_at : null } } });
   };
 
-  /** Split a track, join it with the next, separate one again, or say whether it's made. What undoes the first three is
-   * the list of tracks as it is now. */
+  /** Split a track, join it with the next, separate one again, or say whether it's made, or runs straight into the next. What
+   * undoes all but whether it's made is the list of tracks as it is now. */
   const command = (c: TrackCommand, findStart = false) => {
     if (c.does === "make") return void edit({ make: { [c.track]: c.make } }, { make: { [c.track]: !c.make } });
     const body: PlanEdit = c.does === "split" ? { split: { track: c.track, at: round3(c.at), find_start: findStart } }
-      : c.does === "join" ? { join: c.track } : { separate: c.id };
+      : c.does === "join" ? { join: c.track } : c.does === "run on" ? { runs_on: { [c.track]: c.on } } : { separate: c.id };
     void edit(body, { arrangement: plan.arrangement }).then((done) => {
       if (done && c.does === "split") setSelected({ track: c.track + 1, edge: "start" });      // (to hear it, and move it)
     });
@@ -359,7 +361,7 @@ export function Review({ job, plan, editor, bar, again }: {
         e.preventDefault();
         playOrPause();
       } else if ((e.key === "j" || e.key === "k") && !e.metaKey && !e.ctrlKey) {
-        const next = step(selected, plan.tracks.length, e.key === "k" ? 1 : -1);
+        const next = step(selected, plan.tracks, e.key === "k" ? 1 : -1);
         if (next) hear(next);
       } else if ((e.key === "i" || e.key === "o") && !e.metaKey && !e.ctrlKey) {
         trimAtPlayhead(e.key === "i" ? "start" : "end");
@@ -377,7 +379,7 @@ export function Review({ job, plan, editor, bar, again }: {
   // What's to check, where each is written: above the recording, on its release's heading or on its track's row.
   const placed = useMemo(() => placeChecks(plan), [plan]);
   const problems = plan.tracks.flatMap((tr) => (placed.tracks[tr.index] ?? [])
-    .flatMap((c) => { const edge = edgeOf(c, tr); return edge ? [{ track: tr.index, edge }] : []; }));
+    .flatMap((c) => { const edge = edgeOf(c, tr); return edge ? [theEdge(plan.tracks, { track: tr.index, edge })] : []; }));
   const dismiss = (id: string) => edit({ dismiss: [id] });
   const fix = (kind: Fix) => edit({ fix: { [kind]: true } }, { fix: { [kind]: false } });
   const to = (c: PlanCheck) => destination(c, plan, showMoment, showCleanup);
