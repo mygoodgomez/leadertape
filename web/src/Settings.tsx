@@ -90,7 +90,7 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
 
   return (
     <>
-      <div className="flex items-center gap-5">
+      <div className="flex items-center gap-4">
         <h1 className="text-lg font-bold tracking-tight">Settings</h1>
         <Tabs label="Settings" current={pane} tabs={panes.map((p) => ({ ...p, href: `#/settings/${p.id}` }))} />
         <span className="ml-auto text-xs" aria-live="polite">
@@ -111,6 +111,12 @@ export function SettingsPage({ pane: asked }: { pane: string | null }) {
   );
 }
 
+/** A window in Settings: its rows have more over and under them than what's in a window elsewhere. `boxed`: it starts
+ * with a box as wide as the window, which has less over it. */
+function Pane({ title, boxed = false, children }: { title: string; boxed?: boolean; children: ReactNode }) {
+  return <Section title={title} bodyClassName={cx("px-5 pb-6", boxed ? "pt-4" : "pt-6")}>{children}</Section>;
+}
+
 // --- General ------------------------------------------------------------------------------------------
 
 /** Light or dark, for this browser only: it doesn't wait for the server's settings, and needs none of them. In
@@ -119,12 +125,12 @@ function General() {
   const { choice, system } = useTheme();
   return (
     <>
-      <Section title="Appearance">
+      <Pane title="Appearance">
         <Row label="Theme" hint={choice === "system" ? `${system === "dark" ? "Dark" : "Light"} now, as the system is.` : undefined}>
           <Segmented label="Theme" value={choice} onChange={setTheme}
             options={[{ value: "system", label: "System" }, { value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} />
         </Row>
-      </Section>
+      </Pane>
       {host.native && <TheApp />}
     </>
   );
@@ -133,7 +139,7 @@ function General() {
 /** What only the Mac app can do. Never shown in a browser. */
 function TheApp() {
   return (
-    <Section title="The app">
+    <Pane title="The app">
       <div className="space-y-5">
         <Row label="Menu bar" hint="The time and the levels, with “Stop”, while a record plays.">
           <AppSwitchRow name="menu_bar" label="Show the recording in the menu bar" />
@@ -144,7 +150,7 @@ function TheApp() {
         </Row>
         {host.version && <Row label="Version"><p className="pt-1.5 text-sm tabular">Leadertape {host.version}</p></Row>}
       </div>
-    </Section>
+    </Pane>
   );
 }
 
@@ -190,11 +196,11 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
 
   return (
     <>
-      <Section title="Recording">
+      <Pane title="Recording">
         {devices === null || !status ? <LoadingInterfaces className="h-control" />
           : devices.length === 0 || !choice ? (
             <Callout title="No audio interface found" actions={
-              <Button variant="quiet" small onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
+              <Button variant="quiet" small className="-mr-1.5" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
                 <Icon name="reset" className="size-3.5" />
               </Button>
             }>
@@ -203,7 +209,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </Callout>
           ) : (
             <div className="space-y-5">
-              <Row label="Interface" wide hint="It records at the sample rate the interface is set to (in Audio MIDI Setup, or the interface's own app), always at 24 bits.">
+              <Row label="Interface" hint="It records at the sample rate the interface is set to (in Audio MIDI Setup, or the interface's own app), always at 24 bits.">
                 <div className={cx("flex items-start gap-2", WIDE)}>
                   <div className="min-w-0 flex-1"><InputPicker devices={devices} value={choice} onChange={choose}
                     fallback={!keptIsHere(devices, kept)} /></div>
@@ -214,21 +220,21 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </button>
                 </div>
                 {kept.device && !keptIsHere(devices, kept) && (
-                  <Warn small className="mt-1.5">
+                  <Warn small className="mt-2">
                     “{kept.device}” isn't plugged in now: “Record” records from “{dev?.name}”.
                   </Warn>
                 )}
               </Row>
-              <Row label="Level" wide hint="Leadertape can't change the interface's gain: turn its knob.">
+              <Row label="Level" hint="Leadertape can't change the interface's gain: turn its knob.">
                 <div className={WIDE}>
                   <LiveLevel status={status} setStatus={setStatus} meters={meters} resetClips={resetClips} live={live} dev={dev} />
                 </div>
               </Row>
             </div>
           )}
-      </Section>
+      </Pane>
 
-      <Section title="The end of the record">
+      <Pane title="The end of the record">
         <div className="space-y-5">
           <Row label="Auto-stop" hint="When it's off, the recording runs until you press “Stop”.">
             <SwitchLine label="Auto-stop recording when the record ends" checked={s.record_stop_at_end}
@@ -242,7 +248,7 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
             </div>
           </Row>
         </div>
-      </Section>
+      </Pane>
     </>
   );
 }
@@ -255,16 +261,16 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
   const rumble = s.derumble ?? presetRumble;
   const [change, changed] = useForNewRips(save);
   return (
-    <Section title="Default cleanup settings">
+    <Pane title="Default cleanup settings" boxed>
       <div className="space-y-5">
         <div role="radiogroup" aria-label="Default cleanup" className="grid grid-cols-4 border border-ink">
           {(Object.keys(LEVEL_NAMES) as Preset[]).map((value) => {
             const on = s.clean === value;
             return (
               <button key={value} type="button" role="radio" aria-checked={on} onClick={() => { if (!on) change({ clean: value }); }}
-                className={cx("flex min-h-[102px] flex-col items-start border-l border-ink px-3 pt-2.5 pb-3 text-left transition-colors first:border-l-0",
+                className={cx("flex min-h-[102px] flex-col items-start border-l border-ink px-4 py-3 text-left transition-colors first:border-l-0",
                   on ? "bg-ink text-paper" : "hover:bg-hover")}>
-                <span className="mb-1.5 text-base font-bold">{LEVEL_NAMES[value]}</span>
+                <span className="mb-2 text-base font-bold">{LEVEL_NAMES[value]}</span>
                 {takesOut(value, s.derumble).map((what) => (
                   <span key={what} className={cx("text-sm leading-5", !on && "text-mute")}>{what}</span>
                 ))}
@@ -299,7 +305,7 @@ function Cleanup({ s, save }: { s: AppSettings; save: Save }) {
         </Row>
       </div>
       {changed && <ForNewRips />}
-    </Section>
+    </Pane>
   );
 }
 
@@ -334,11 +340,11 @@ function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSa
   const [rename, renamed] = useForNewRips(save);
   return (
     <>
-      <Section title="Output format">
-        <OutputFields value={s.output} onChange={(output) => change({ output })} labels="grid-cols-[10rem_1fr]" />
+      <Pane title="Output format">
+        <OutputFields value={s.output} onChange={(output) => change({ output })} labels="grid-cols-[152px_1fr] gap-y-5" />
         {changed && <ForNewRips />}
-      </Section>
-      <Section title="Folders">
+      </Pane>
+      <Pane title="Folders">
         <div className="space-y-5">
           <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
             <FolderField label="Recordings folder" name="recordings_folder" path={s.recordings_folder}
@@ -352,13 +358,13 @@ function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSa
               flag={s.files_folder_by_flag} now={now?.files_folder ?? null} onSaved={saved} onAsk={askNow} />
           </Row>
         </div>
-      </Section>
-      <Section title="Names">
-        <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2 gap-y-4 [&_[data-tip]]:leading-8">
+      </Pane>
+      <Pane title="Names">
+        <div className="grid grid-cols-[152px_1fr] items-start gap-x-2 gap-y-5 [&_[data-tip]]:leading-8">
           <Names value={s.output} onChange={(output) => rename({ output })} where={s.files_folder} />
         </div>
         {renamed && <ForNewRips />}
-      </Section>
+      </Pane>
     </>
   );
 }
@@ -436,7 +442,7 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
   // What's typed and refused, else the folder that's set, if it can't be used now.
   const line = why ?? (now?.problem ? { text: now.problem, refused: now.refused } : null);
   const said = line && (
-    <p className="mt-1.5 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+    <p className="mt-2 flex max-w-xl flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span>
         <Icon name="alert" className="mr-2 inline-block size-3.5 align-[-2px] text-accent-ink" />
         <span role="alert">{checking ? "Checking…" : line.text}</span>{" "}
@@ -447,10 +453,10 @@ function FolderField({ label, name, path, flag, now, onSaved, onAsk }: {
         </button>
       </span>
       {line.refused && host.native && (
-        <Button variant="quiet" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
+        <Button variant="quiet" className="-ml-1.5" onClick={host.openFilesAndFoldersSettings}>Open System Settings</Button>
       )}
     </p>
-  ) || (now?.synced && <p className="mt-1.5 max-w-xl text-xs text-mute">{now.synced}</p>);
+  ) || (now?.synced && <p className={cx("mt-2", HINT)}>{now.synced}</p>);
   if (flag) {
     return (
       <>
@@ -518,38 +524,37 @@ function Notifications({ s, onChange }: { s: AppSettings; onChange: (notify: Not
   }
 
   return (
-    <Section title="Notifications">
-      <div className="border-b border-ink pb-3.5">
-        <label className={cx("flex items-center gap-2.5 text-sm font-bold", flag && "text-mute")}>
+    <Pane title="Notifications">
+      <div className="border-b border-ink pb-4">
+        <label className={cx("flex items-center gap-2 text-sm font-bold", flag && "text-mute")}>
           <Switch label="All notifications" checked={all} disabled={flag} onChange={(v) => change(switchAll(v), v)} />
           All notifications
         </label>
-        {flag && <p className="mt-1.5 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
+        {flag && <p className="mt-2 text-xs text-ink-2">Off: Leadertape was started with <code className="font-mono">--no-notify</code>.</p>}
         {allowed === "denied" && all !== false && (
-          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <Icon name="alert" className="-mr-1 size-3.5 shrink-0 text-accent-ink" />
+          <Warn small className="mt-2"><span className="flex flex-wrap items-center gap-x-4 gap-y-1">
             Notifications are switched off for Leadertape in {where ?? "System Settings"}.
-            <Button variant="quiet" onClick={host.openNotificationSettings}>Open System Settings</Button>
-          </p>
+            <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.openNotificationSettings}>Open System Settings</Button>
+          </span></Warn>
         )}
       </div>
       <ul>
         {NOTICES.map(({ kind, label, when, says }) => {
           const on = !flag && isOn(s.notify, kind);
           return (
-            <li key={kind} className="flex min-h-[82px] items-center justify-between gap-6 border-b border-line py-2.5 last:border-b-0">
+            <li key={kind} className="flex min-h-22 items-center justify-between gap-6 border-b border-line py-2 last:border-b-0">
               <SwitchLine label={label} title={when} checked={on} disabled={flag} onChange={(v) => change(switchOne(s.notify, kind, v), v)} />
               <AsMacOsShows text={says} faded={!on} />
             </li>
           );
         })}
       </ul>
-      <Button variant="secondary" className="mt-1" busy={test.sending} disabled={test.sending || all === false} onClick={sendTest}>
+      <Button variant="secondary" className="mt-2" busy={test.sending} disabled={test.sending || all === false} onClick={sendTest}>
         Send a test notification
       </Button>
-      <p className="mt-1.5 text-xs text-mute">{said ?? (flag ? "None can be sent." : all === false ? "Switch one on first." : host.native
+      <p className="mt-2 text-xs text-mute">{said ?? (flag ? "None can be sent." : all === false ? "Switch one on first." : host.native
         ? "None show while Leadertape is in front, except this test." : "Sends one now, whichever are on, to check that macOS shows them.")}</p>
-    </Section>
+    </Pane>
   );
 }
 
@@ -602,7 +607,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
     <p className="pt-1.5 text-sm text-ink-2">Set by the DISCOGS_TOKEN environment variable.</p>
   ) : (
     <div className="flex items-center gap-3 pt-0.5">
-      <span className="inline-flex items-center gap-1.5 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
+      <span className="inline-flex items-center gap-2 text-sm"><span className="grid size-4 place-items-center bg-ink text-paper"><Icon name="check" className="size-3" /></span> Saved</span>
       <Button variant="quiet" onClick={() => save({ discogs_token: "" })}>Remove</Button>
     </div>
   );
@@ -612,7 +617,7 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
       ? "Discogs has stopped accepting Leadertape's own key, so Discogs links can't be read and Discogs isn't searched until an update brings a new one. A free token of your own, from discogs.com/settings/developers, works meanwhile."
       : "For searching Discogs and reading its links, with covers. Free, from discogs.com/settings/developers. Without it, paste the release's Discogs page instead of its link.";
   return (
-    <Section title="Discogs">
+    <Pane title="Discogs">
       <Row label="Token" hint={hint}>
         {s.discogs_token_set ? saved : (
           <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); if (token.trim()) save({ discogs_token: token.trim() }).then(() => setToken("")); }}>
@@ -624,25 +629,24 @@ function Discogs({ s, save }: { s: AppSettings; save: Save }) {
         )}
       </Row>
       <p className="mt-5 text-xs text-mute">{DISCOGS_NOTICE}</p>
-    </Section>
+    </Pane>
   );
 }
 
 // --- parts --------------------------------------------------------------------------------------------
 
-/** How wide the interface's fields and its meters grow with the pane (Settings › Recording), and their hints: as
- * far as reads well, a line of 100 characters for the hints. */
+/** How wide the interface's fields and its meters grow with the pane (Settings › Recording), and every hint: as far as
+ * reads well, a line of 100 characters for a hint. */
 const WIDE = "max-w-4xl";
-const WIDE_HINT = "max-w-[100ch]";
+const HINT = "max-w-[100ch] text-xs text-mute";
 
-/** `wide`: its hint grows with the pane as its fields do (WIDE), not stopping at a narrow column. */
-function Row({ label, hint, wide = false, children }: { label: string; hint?: string; wide?: boolean; children: ReactNode }) {
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[10rem_1fr] items-start gap-x-2">
+    <div className="grid grid-cols-[152px_1fr] items-start gap-x-2">
       <div className="caps pt-2 text-mute">{label}</div>
       <div className="min-w-0">
         {children}
-        {hint && <p className={cx("mt-1.5 text-xs text-mute", wide ? WIDE_HINT : "max-w-xl")}>{hint}</p>}
+        {hint && <p className={cx("mt-2", HINT)}>{hint}</p>}
       </div>
     </div>
   );
@@ -653,7 +657,7 @@ function SwitchLine({ label, checked, onChange, disabled, title, tight = false }
   label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; title?: string; tight?: boolean;
 }) {
   return (
-    <label className={cx("flex items-center gap-2.5 text-sm", tight ? "min-h-6" : "min-h-control", disabled && "text-mute")}
+    <label className={cx("flex items-center gap-2 text-sm", tight ? "min-h-6" : "min-h-control", disabled && "text-mute")}
       {...help(title, true)}>
       <Switch label={label} checked={checked} disabled={disabled} onChange={onChange} />
       {/* Dotted, as a label with an explanation is everywhere. */}

@@ -486,13 +486,13 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     toggle.click()
     collapsed()
     expect(toggle).to_have_attribute("aria-pressed", "false")
-    # Collapsed: 30 px of icons, each a square link by its name; no interface; the page takes the rest.
-    assert sidebar.bounding_box()["width"] == 31             # (and its border)
+    # Collapsed: 31 px of icons, each a square link by its name; no interface; the page takes the rest.
+    assert sidebar.bounding_box()["width"] == 32             # (and its border)
     for name in ("New rip", "Rips", "To review", "Settings"):
         box = sidebar.get_by_role("link", name=name, exact=True).bounding_box()
-        assert (box["width"], box["height"]) == (30, 31), name   # (and the line under it)
+        assert (box["width"], box["height"]) == (31, 32), name   # (and the line under it)
     expect(sidebar.get_by_text("Interface")).to_have_count(0)
-    assert main.bounding_box()["x"] == 31
+    assert main.bounding_box()["x"] == 32
     sidebar.get_by_role("link", name="Rips", exact=True).click()
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
     expect(sidebar.get_by_role("link", name="Rips", exact=True)).to_have_attribute("aria-current", "page")
@@ -509,10 +509,10 @@ def test_the_sidebar_toggle_in_the_browser(server, page):
     # Narrow: the strip, opened full over the page (which stays where it is), and closed again by following a link.
     page.set_viewport_size({"width": 1000, "height": 700})
     collapsed()
-    assert main.bounding_box()["x"] == 31
+    assert main.bounding_box()["x"] == 32
     toggle.click()
     full()
-    assert sidebar.bounding_box()["width"] == 250 and main.bounding_box()["x"] == 31
+    assert sidebar.bounding_box()["width"] == 250 and main.bounding_box()["x"] == 32
     sidebar.get_by_role("link", name="Settings").click()
     expect(page.get_by_role("heading", name="Appearance")).to_be_visible()
     collapsed()

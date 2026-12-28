@@ -136,10 +136,10 @@ function Happening({ said, saving, seconds, children }: {
     <div data-turned={!saving && said.turned ? "" : undefined}
       className={cx("@container px-5 py-4", !saving && said.turned && "turned")}>
       {/* (In the smallest window the meters give way, so the words are whole.) */}
-      <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-center gap-x-8 @4xl:grid-cols-[minmax(0,1fr)_24rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)_240px] items-center gap-x-8 @4xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-4 text-readout">
-            <p className="flex min-w-0 items-center gap-3.5" aria-live="polite">
+            <p className="flex min-w-0 items-center gap-3" aria-live="polite">
               {sign === "live" ? <span aria-hidden className="size-[15px] shrink-0 rounded-full bg-accent" />
                 : sign && <Icon name={sign === "flip" ? "flip" : "check"} className="size-[28px] shrink-0" />}
               <span className="truncate">{words}</span>
@@ -205,7 +205,7 @@ function Alerts({ status, side, busy, onStartAgain, onCarryOn }: {
   return (
     <div aria-live="polite" data-notice="look" className="flex border-b border-ink text-sm">
       <Sign kind="look" className="h-auto w-[40px]" />
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-3">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
         <ul className="min-w-0 flex-1 basis-72 space-y-2">
           {/* (The recorder's whole sentence is in the balloon: when it first happened, too.) */}
           {restart.map((m) => <li key={m.id} {...help(m.text, true)}><strong className="block">{m.title}</strong>{m.fix}</li>)}
@@ -242,7 +242,7 @@ function Notes({ status, recording, over, more, onDismiss, onStop }: {
     </li>
   );
   return (
-    <div aria-live="polite" className="space-y-4 text-sm">
+    <div aria-live="polite" className="space-y-3 text-sm">
       {fix.length > 0 && (
         <div>
           {(over || !recording) && <Label className="mb-2">To fix before the next record</Label>}
@@ -260,7 +260,7 @@ function Notes({ status, recording, over, more, onDismiss, onStop }: {
             {status.stop_at_end ? `The recording will stop by itself ${inWords(status.stop_after_s)} after the music is done.`
               : "It keeps recording until you press “Stop”."}
           </p>
-          <a href={AUTO_STOP} className={cx(BRACKETED, "mt-1 -ml-1.5")}><Brackets>Auto-stop settings</Brackets></a>
+          <a href={AUTO_STOP} className={cx(BRACKETED, "mt-2 -ml-1.5")}><Brackets>Auto-stop settings</Brackets></a>
         </div>
       )}
     </div>

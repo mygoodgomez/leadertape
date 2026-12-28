@@ -137,7 +137,7 @@ export function RecordingBox({ job, working }: { job: Job; working?: Working }) 
       className={cx("group grid shrink-0 place-items-center border-ink transition-colors disabled:text-mute",
         working ? "size-small border" : "w-11 border-r",
         on ? "bg-ink text-paper" : "enabled:hover:bg-ink enabled:hover:text-paper")}>
-      {bars ? <MeterBars bars={bars} /> : <Icon name={on ? "pause" : "play"} className="size-3" />}
+      {bars ? <MeterBars bars={bars} /> : <Icon name={on ? "pause" : "play"} className={working ? "size-3" : "size-4"} />}
     </button>
   );
   const percent = (t: number) => `${(Math.min(Math.max(t, 0), length) / length) * 100}%`;
@@ -174,7 +174,7 @@ export function RecordingBox({ job, working }: { job: Job; working?: Working }) 
           )}
         </div>
       </div>
-      {working && <div className="flex items-center gap-3 border-t border-ink px-[18px] py-[15px]">{play}{working.foot}</div>}
+      {working && <div className="flex items-center gap-3 border-t border-ink px-5 py-4">{play}{working.foot}</div>}
       {working?.under}
     </Section>
   );

@@ -33,8 +33,8 @@ export function Names({ value, onChange, stacked = false, made, where }: {
     const changing = typed.trim() !== value.name || typedFolder.trim() !== value.folder;
     return (
       <div className="space-y-3">
-        <div><Label className="mb-1.5"><Tip tip={TIP}>File name</Tip></Label>{file}</div>
-        <div><Label className="mb-1.5"><Tip tip={TIP + FOLDER_TIP}>Folder</Tip></Label>{folders}</div>
+        <div><Label className="mb-2"><Tip tip={TIP}>File name</Tip></Label>{file}</div>
+        <div><Label className="mb-2"><Tip tip={TIP + FOLDER_TIP}>Folder</Tip></Label>{folders}</div>
         <p className={cx("text-xs break-words", example?.problem ? "text-ink" : "text-mute")} aria-live="polite">
           {example?.problem || (changing || !made
             ? example && <>Looks like: <span {...help(example.path)}>{pathText(example.path)}</span></>
@@ -196,7 +196,7 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
           </li>
         ))}
       </ul>
-      <div className="-ml-1 mt-1.5 flex flex-wrap gap-x-1 text-xs">
+      <div className="-ml-1 mt-2 flex flex-wrap gap-x-1 text-xs">
         {offered(name, folder).map((f) => (
           <Add key={f.field} what={f.name} onClick={() => onChange(withBlock(name, { field: f.field }))} />
         ))}

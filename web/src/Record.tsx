@@ -14,7 +14,7 @@ import { DiskLeft, InputPicker, LINK, LiveLevel } from "./RecordParts";
 import { useSystemSettings } from "./systemSettings";
 import type { RipChoices } from "./choices";
 import { BYTES_PER_SAMPLE, useTake } from "./take";
-import { Button, Callout, cx, help, Icon, LoadingInterfaces, Section } from "./ui";
+import { Button, Callout, cx, help, Icon, LoadingInterfaces, Section, Warn } from "./ui";
 
 /** The input to record from: the one last recorded from (kept in Settings), or the Mac's default input if that
  * isn't plugged in now. */
@@ -106,15 +106,13 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
       {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
           as the app opens.) */}
       {devices?.length === 0 ? (
-          <Callout title="No audio interface found">
+          <Callout title="No audio interface found" actions={
+            <Button variant="quiet" small className="-mr-1.5" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
+              <Icon name="reset" className="size-3.5" />
+            </Button>
+          }>
             {why && <p className="mb-2 text-mute">{why}</p>}
-            <p className="flex flex-wrap items-center gap-x-2">
-              Plug the interface in, then refresh the list
-              <Button variant="quiet" small onClick={reload} aria-label="Refresh the list"
-                {...help("List the interfaces again")}>
-                <Icon name="reset" className="size-3.5" />
-              </Button>
-            </p>
+            <p>Plug the interface in, then refresh the list</p>
           </Callout>
         ) : (
           <>
@@ -170,24 +168,23 @@ function MicrophoneRefused() {
     : microphone.opens ? `System Settings opens at ${microphone.pane}.`
     : `System Settings opens: go to ${microphone.pane}.`;
   return (
-    <p className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-      <Icon name="alert" className="-mr-1 size-4 shrink-0 text-accent-ink" />
+    <Warn className="basis-full"><span className="flex flex-wrap items-center gap-x-4 gap-y-1">
       Leadertape isn't allowed to record from your interface.
       {allowed === "denied" ? (
-        <Button variant="quiet" onClick={host.askForMicrophone}
+        <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.askForMicrophone}
           {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
           Ask for permission again
         </Button>
       ) : allowed === "reopen" ? (
         <>
           <span>macOS will ask when Leadertape opens again.</span>
-          <Button variant="quiet" onClick={host.openAgain}
+          <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.openAgain}
             {...help("Leadertape quits and opens again. If something's running, it asks first, as quitting does.")}>
             Open Leadertape again
           </Button>
         </>
       ) : <span>This Mac's administrator decides that.</span>}
-    </p>
+    </span></Warn>
   );
 }
 

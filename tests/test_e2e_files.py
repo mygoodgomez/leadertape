@@ -186,6 +186,10 @@ def test_showing_the_files_in_the_finder_in_the_browser(server, page, monkeypatc
     expect(second).to_have_attribute("aria-description", re.compile(r"^Show in Finder\n/.+/TEST Artist - Second\.mp3$"))
     second.click()
     shown_in_finder(page, shown, ["TEST Artist - First.mp3", "TEST Artist - Second.mp3"])
+    for key in ("Enter", "Space"):                              # (and with the keyboard, as any button)
+        shown.clear()
+        second.press(key)
+        shown_in_finder(page, shown, ["TEST Artist - Second.mp3"])
     expect(ask.get_by_role("listitem")).to_have_count(2)
     report = live_jobs(server).plan(page.url.rsplit("/", 1)[1]).report_file
     assert report.exists()

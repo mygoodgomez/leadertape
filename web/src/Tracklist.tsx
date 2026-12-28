@@ -15,7 +15,7 @@ function FormatHelp() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="quiet" small onClick={() => setOpen(true)} aria-haspopup="dialog">How to type them</Button>
+      <Button variant="quiet" small className="-mx-1.5" onClick={() => setOpen(true)} aria-haspopup="dialog">How to type them</Button>
       <Modal open={open} onClose={() => setOpen(false)} title="Release Info input" width="medium" footer={<Button onClick={() => setOpen(false)}>Close</Button>}>
         <FormatGuide />
       </Modal>
@@ -38,7 +38,7 @@ const OPTIONAL_LINES: [string, string][] = [
 /** Discogs links only where they can be read (useDiscogs): a copied Discogs page is read with or without. */
 function FormatGuide() {
   const discogs = useDiscogs();
-  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-2.5 font-mono text-sm leading-relaxed whitespace-pre";
+  const code = "overflow-x-auto border border-line-strong bg-paper px-3 py-3 font-mono text-sm leading-relaxed whitespace-pre";
   return (
     <div className="space-y-6 text-sm leading-relaxed [&>section>*+*]:mt-2">
       <Part title="A search">
@@ -162,13 +162,13 @@ function InfoBox({ text, onText, disabled, box }: {
   return (
     <div className="relative">
       {/* (Centred on the first line: below the box's border and padding, as tall as a line of its text.) */}
-      <span className="pointer-events-none absolute top-[calc(1px+0.5rem)] left-3 flex h-[calc(13px*1.625)] items-center text-mute">
+      <span className="pointer-events-none absolute top-[5px] left-3 flex h-5.5 items-center text-mute">
         <Icon name="search" className="size-3.5" />
       </span>
       <textarea ref={box} value={text} onChange={(e) => onText(e.target.value)} rows={1} spellCheck={false} disabled={disabled}
         aria-label="Release info" placeholder="Artist and album, or the catalogue number"
         // (Dragged no shorter than one line: its borders, padding and a line of its text.)
-        className={cx("block min-h-[calc(2px+1rem+13px*1.625)] w-full resize-y overflow-y-hidden border border-ink bg-panel py-2 pr-3 pl-9 font-mono text-sm leading-relaxed",
+        className={cx("block min-h-control w-full resize-y overflow-y-hidden border border-ink bg-panel py-1 pr-3 pl-9 font-mono text-sm leading-5.5",
           "placeholder:text-mute focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:border-dashed disabled:border-faint disabled:text-mute")} />
     </div>
   );
@@ -228,7 +228,7 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
       <div className="@container text-xs" aria-live="polite">
         {release ? <PickedCard pressing={release} onBack={disabled ? null : back} backLabel={pick.words ? backLabel : "Search again"} />
           : <p role="status" className="flex min-h-[58px] items-center gap-2 text-sm text-mute"><Spinner /> Reading the release</p>}
-        {answer && <div className="mt-5 border-t border-line pt-5">{answer}</div>}
+        {answer && <div className="mt-4 border-t border-line pt-4">{answer}</div>}
       </div>
     );
   }
@@ -244,7 +244,7 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
         )) : searching ? (
           <SearchResults searching={searching} onPick={(p, words) => picked(p.link, words)} />
         ) : question ? (
-          <div className="mt-5 space-y-5 border-t border-line pt-5">
+          <div className="mt-4 space-y-4 border-t border-line pt-4">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="text-sm font-bold" {...help(question.why)}>{question.ask}</p>
               {question.answers.map((a) => (
@@ -266,7 +266,7 @@ export function ReleaseInfoField({ text, onText, check, empty, cover = null, dis
               </div>
               {read.listed.length > 0 && <Tracks check={read} />}
             </div>
-            {answer && <div className="mt-5 border-t border-line pt-5">{answer}</div>}
+            {answer && <div className="mt-4 border-t border-line pt-4">{answer}</div>}
           </>
         ) : null}
       </div>
@@ -280,7 +280,7 @@ function Release({ release: r, cover }: { release: ReleaseRead; cover: string | 
   const named = r.artist || r.album;
   const details = [r.label, r.catno, r.year].filter(Boolean).join(" // ");
   const read = (
-    <p className="flex items-baseline gap-1.5 text-ink-2">
+    <p className="flex items-baseline gap-2 text-ink-2">
       <Icon name="check" className="size-3 shrink-0 translate-y-0.5" /><span>{r.read}</span>
     </p>
   );

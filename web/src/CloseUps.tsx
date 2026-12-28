@@ -59,7 +59,7 @@ export function CloseUps({ peaks, duration, tracks, selected, draft, problems, o
     <div className="relative border-t border-ink bg-hover">
       <Key k="J" className="-top-2.5 left-1" />
       <Key k="K" className="-top-2.5 right-1" />
-      <div ref={row} role="group" aria-label="Close-ups of each track's start and end" className="flex gap-2 overflow-x-auto px-2.5 py-2.5">
+      <div ref={row} role="group" aria-label="Close-ups of each track's start and end" className="flex gap-2 overflow-x-auto px-3 py-2">
         {tracks.map((t) => (
           <div key={t.index} className="flex min-w-[150px] flex-1 border border-ink bg-panel">
             {edges.filter((e) => e.track === t.index).map((e) => (

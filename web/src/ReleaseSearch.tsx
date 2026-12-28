@@ -138,10 +138,10 @@ function Found({ answer, late, onPick }: { answer: SearchAnswer; late: boolean; 
   }
   return (
     <div>
-      <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <Label className="flex flex-wrap gap-x-2">
           <span className="font-bold text-ink">{total} found</span><span>// vinyl first</span>
-          {late && <span className="flex items-center gap-1.5">// <Spinner /> more to come</span>}
+          {late && <span className="flex items-center gap-2">// <Spinner /> more to come</span>}
         </Label>
         <CatalogsCredit pressings={answer.albums.flatMap((a) => a.pressings)} />
       </div>
@@ -269,8 +269,8 @@ function PressingRow({ pressing: p, label, shared, onPick }: {
   return (
     <li className="@container border-b border-line last:border-b-0">
       <button type="button" onClick={onPick}
-        className={cx("group/row grid w-full grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-accent",
-          "@2xl:grid-cols-[2.25rem_minmax(0,7.5rem)_minmax(0,1fr)_minmax(0,8rem)_minmax(0,11.5rem)_auto]")}>
+        className={cx("group/row grid w-full grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 text-left text-sm transition-colors hover:bg-hover focus-visible:outline-accent",
+          "@2xl:grid-cols-[36px_minmax(0,112px)_minmax(0,1fr)_minmax(0,120px)_minmax(0,172px)_auto]")}>
         <Cover url={p.cover} className="size-9" />
         <span className="contents @max-2xl:block @max-2xl:min-w-0">
           <span className="min-w-0">
@@ -278,8 +278,8 @@ function PressingRow({ pressing: p, label, shared, onPick }: {
             {p.label && p.label !== label && <span className="block truncate text-xs text-mute">{p.label}</span>}
           </span>
           <span className="block truncate text-ink-2 @max-2xl:text-xs">{formatWords(p, shared).join(", ")}</span>
-          <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
-          <span className="truncate text-ink-2 @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:mr-3 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[p.year, p.country].filter(Boolean).join(" · ")}</span>
+          <span className="truncate text-ink-2 @max-2xl:inline-block @max-2xl:max-w-full @max-2xl:align-bottom @max-2xl:text-xs">{[medium(p), tracks].filter(Boolean).join(" · ")}</span>
         </span>
         <span className="mr-2.5 inline-flex h-control items-center border border-ink bg-panel px-2.5 transition-colors group-hover/row:bg-ink group-hover/row:text-paper group-focus-visible/row:bg-ink group-focus-visible/row:text-paper">
           Select
@@ -354,7 +354,7 @@ export function PickedCard({ pressing: p, onBack, backLabel }: { pressing: Press
       {tracks !== null && (
         <span className="tabular shrink-0 text-sm text-mute">{count(tracks, "track")}{read?.seconds ? `, ${duration(read.seconds)}` : ""}</span>
       )}
-      {onBack && <Button variant="quiet" onClick={onBack}>{backLabel}</Button>}
+      {onBack && <Button variant="quiet" className="-mr-1.5" onClick={onBack}>{backLabel}</Button>}
     </div>
   );
 }
@@ -415,7 +415,7 @@ export function FitAnswer({ fit, onUse, onKeep }: { fit: FitCheck | null; onUse:
           <p className="mt-0.5 text-sm leading-relaxed text-mute" {...help(keep ? MISFIT_TIP : undefined)}>{why}</p>
         </div>
         {keep && onKeep && (
-          <div className="ml-auto flex shrink-0 items-center gap-2.5">
+          <div className="ml-auto flex shrink-0 items-center gap-3">
             <Button variant="quiet" onClick={kept} busy={busy}>{keep}</Button>
             {use && <Button variant="primary" onClick={() => onUse(fit.other)} disabled={busy}>{use}</Button>}
           </div>

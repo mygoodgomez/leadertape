@@ -152,36 +152,36 @@ export function JobPage({ id }: { id: string }) {
     : "Try again";
 
   return (
-    <div key={found} className="[&>:first-child]:mt-0">
+    <div key={found} data-review={reviewing ? "" : undefined} className="[&>:first-child]:mt-0">
       <RipBar job={job} fact={fact || null} reviewing={reviewing} />
-      {actionError && <div className={reviewing ? "mb-4" : "mt-6"}><Callout kind="failed" title={actionError} /></div>}
+      {actionError && <div className={reviewing ? "mb-4" : "mt-5"}><Callout kind="failed" title={actionError} /></div>}
       {job.missing && job.recording && (
-        <div className={reviewing ? "mb-4" : "mt-6"}>
+        <div className={reviewing ? "mb-4" : "mt-5"}>
           <MissingRecording job={job} onFound={(j) => { setJob(j); setFound((n) => n + 1); reconnect(); }} />
         </div>
       )}
       {job.not_allowed && (
-        <div className={reviewing ? "mb-4" : "mt-6"}><NotAllowed sentence={job.not_allowed} /></div>
+        <div className={reviewing ? "mb-4" : "mt-5"}><NotAllowed sentence={job.not_allowed} /></div>
       )}
 
-      {job.status === "queued" && !(job.stage === "render" && plan) && <div className="mt-6"><Waiting job={job} /></div>}
+      {job.status === "queued" && !(job.stage === "render" && plan) && <div className="mt-5"><Waiting job={job} /></div>}
       {/* Before the tracks are ID'd, once the recording's in, and while they are: the same box, so what it plays
           carries on as ID'ing starts, or is cancelled. */}
       {((before && job.status !== "new" && job.status !== "recording") || shown === "iding") && (
-        <div className="mt-6 [&>section]:mt-0"><IDing job={job} events={events} /></div>
+        <div className="mt-5 [&>section]:mt-0"><IDing job={job} events={events} /></div>
       )}
       {job.status === "rendering" && !plan && (
-        <Section title="Making files" className="mt-6"><StepList job={job} events={events} /></Section>
+        <Section title="Making files"><StepList job={job} events={events} /></Section>
       )}
 
       {shown === "files" && plan && rows && (
         <>
-          {stopped && <div className="mt-6"><StoppedNote job={job} rows={rows.rows} kept={plan.kept.length} /></div>}
-          {job.status === "queued" && <div className="mt-6"><Waiting job={job} /></div>}
+          {stopped && <div className="mt-5"><StoppedNote job={job} rows={rows.rows} kept={plan.kept.length} /></div>}
+          {job.status === "queued" && <div className="mt-5"><Waiting job={job} /></div>}
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReveal={reveal} onShow={showFiles} onReview={() => setView("review")} />
             : <MakingBox job={job} plan={plan} events={events} />}
-          {active && <p className="mt-4 text-xs text-mute"><KeepsGoing kind="made" /></p>}
+          {active && <p className="mt-3 text-sm text-mute"><KeepsGoing kind="made" /></p>}
           {job.status !== "done" && <Log events={events} failed={job.status === "failed"} startOpen={unexpected(job)} />}
         </>
       )}
@@ -283,10 +283,10 @@ function MissingRecording({ job, onFound }: { job: Job; onFound: (job: Job) => v
   return (
     <Callout title={`Can't find “${fileName(recording)}”.`}
       actions={host.native && <Button onClick={locate} busy={busy}>Locate…</Button>}>
-      <p className="flex flex-wrap items-center gap-x-1.5 text-ink-2">
+      <p className="text-ink-2">
         It was in <span className="font-mono text-xs text-ink" {...help(folder)}>{pathText(folder)}</span>.
       </p>
-      <p className="mt-1.5 text-ink-2">
+      <p className="mt-2 text-ink-2">
         {host.native
           ? <>If it's been moved or renamed, “Locate…” finds it. If it's on a disk that isn't plugged in, plug it in.</>
           : <>Put it back there, or plug in the disk it's on, to hear it, ID its tracks or make its files.</>}
@@ -324,15 +324,21 @@ function MadeLine({ folder, onShow, onReport }: { folder: string; onShow: () => 
 }
 
 /** A file or folder named in a sentence or a list, which shows it in the Finder when pressed (as `PathButton`, for
- * a folder on a line of its own). */
+ * a folder on a line of its own). Not a `button`: one is a box, so a long folder's would be on lines of its own, and
+ * the sentence's full stop alone under it. */
 function ShownPath({ path, onShow, className, children }: {
   path: string; onShow: () => void; className?: string; children: string;
 }) {
   return (
-    <button type="button" onClick={onShow} {...help(`Show in Finder\n${path}`)}
-      className={cx("text-left underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
+    <span role="button" tabIndex={0} onClick={onShow} {...help(`Show in Finder\n${path}`)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onShow();
+      }}
+      className={cx("cursor-pointer underline-offset-4 decoration-1 hover:underline focus-visible:underline", className)}>
       {children}
-    </button>
+    </span>
   );
 }
 

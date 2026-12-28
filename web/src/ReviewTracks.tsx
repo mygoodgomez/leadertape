@@ -53,18 +53,18 @@ interface Column {
 }
 const WIDE = "hidden @2xl:block";
 const MAKE_TIP = "Whether the track gets a file. Untick one to leave it out: it stays in the list, and the others keep their numbers.";
-const MAKE_CELL = "flex w-[60px] shrink-0 items-center pl-3.5";       // the tick is beside the row's button, not in it
+const MAKE_CELL = "flex w-16 shrink-0 items-center pl-4";       // the tick is beside the row's button, not in it
 
 function columns(artists: boolean): Column[] {
   return [
-    { name: "", wide: "2rem", narrow: "2rem" },
+    { name: "", wide: "28px", narrow: "28px" },
     { name: "Title", wide: "minmax(0,1.2fr)", narrow: "minmax(0,1.2fr)" },
     ...(artists ? [{ name: "Artist", wide: "minmax(0,1fr)", narrow: "minmax(0,1fr)" }] : []),
-    { name: "Length", help: "The track's length as it will be cut", wide: "3.5rem", narrow: "3.5rem", right: true },
-    { name: "Release", help: "The track's length on the release", wide: "3.75rem", narrow: null, right: true },
+    { name: "Length", help: "The track's length as it will be cut", wide: "52px", narrow: "52px", right: true },
+    { name: "Release", help: "The track's length on the release", wide: "56px", narrow: null, right: true },
     // The problem: whole where there's room, and without "than the release" beside an Artist column.
-    { name: " ", wide: artists ? "8.75rem" : "16rem", narrow: "7.5rem" },
-    { name: "  ", wide: "1rem", narrow: "1rem" },
+    { name: " ", wide: artists ? "136px" : "244px", narrow: "116px" },
+    { name: "  ", wide: "16px", narrow: "16px" },
   ];
 }
 
@@ -80,12 +80,12 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, j
   // The columns as the box has room for them (a container query on the box: the page's width says little, with the
   // sidebar and the inspector either side).
   const grid = {
-    className: "grid min-w-0 flex-1 grid-cols-(--narrow) items-center gap-x-3 pr-3.5 @2xl:grid-cols-(--wide)",
+    className: "grid min-w-0 flex-1 grid-cols-(--narrow) items-center gap-x-2 pr-4 @2xl:grid-cols-(--wide) @2xl:gap-x-3",
     style: { "--wide": widths((c) => c.wide), "--narrow": widths((c) => c.narrow) } as CSSProperties,
   };
   return (
     <>
-      <div className="caps flex border-b border-ink py-1.5 text-mute">
+      <div className="caps flex border-b border-ink py-1 text-mute">
         <span className={MAKE_CELL}><Tip tip={MAKE_TIP}>Make</Tip></span>
         <div {...grid}>
           {cols.map((c) => (
@@ -142,7 +142,7 @@ export function TrackList({ plan, checks, releaseChecks, open, editingRelease, j
               {rel && !plan.tracks.slice(i + 1).some((u) => u.release === t.release) && rel.missing.map((m) => (
                 <li key={`${rel.id}-${m.position}-${m.number}-${m.title}`} {...help("Not on the recording, so there's nothing to make")}
                   className="flex border-t border-line text-sm text-mute">
-                  <span className={MAKE_CELL}><span className="grid w-[15px] place-items-center">–</span></span>
+                  <span className={MAKE_CELL}><span className="grid w-4 place-items-center">–</span></span>
                   <div {...grid} className={cx(grid.className, "min-h-[31px]")}>
                     <span className="tabular">{m.position || m.number || ""}</span>
                     <span className="truncate">{m.title}</span>
@@ -175,7 +175,7 @@ function Problem({ checks, text, short, onInk }: { checks: PlanCheck[]; text: st
   const [first, than] = inShort(text);
   const more = checks.length - 1;
   return (
-    <span className="flex min-w-0 items-center gap-1.5" {...help(checks.map((c) => c.text).join("\n"))}>
+    <span className="flex min-w-0 items-center gap-2" {...help(checks.map((c) => c.text).join("\n"))}>
       <Icon name="alert" className={cx("size-4 shrink-0", onInk ? "text-accent-on-ink" : "text-accent-ink")} />
       <span className="truncate">{first}{!short && !more && <span className="hidden @2xl:inline">{than}</span>}</span>
       {more > 0 && <span className="shrink-0">+ {more} more</span>}
@@ -230,7 +230,7 @@ function EdgeField({ plan, track, edge, playing, actions }: {
     <div>
       <div className="flex h-5 items-baseline justify-between gap-2">
         <label htmlFor={id} className="text-xs text-mute">{label}</label>
-        <span className="flex items-baseline gap-2.5 text-xs text-mute">
+        <span className="flex items-baseline gap-2 text-xs text-mute">
           <span>{set ? "Set by hand" : "Auto-detected"}</span>
           {set && (
             <button type="button" className={BRACKETED} onClick={() => actions.onTrim(track.index, edge, null)}
@@ -274,7 +274,7 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
   const cleaning = !!plan.settings.clean;
   const was = (key: "title" | "artist") => (track.edited.includes(key) ? track[key] : "");
   return (
-    <div className="bg-hover px-3.5 pt-3 pb-3 text-sm">
+    <div className="bg-hover px-4 pt-3 pb-3 text-sm">
       {checks.length > 0 && (
         <ul className="mb-3 space-y-2">
           {checks.map((c) => (
@@ -297,7 +297,7 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
         </ul>
       )}
       {/* Short of room (in the tracks' box), the start and end go on lines of their own. */}
-      <div className="grid grid-cols-2 gap-x-3.5 gap-y-2.5">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2.5">
         <Field label="Title" value={track.title} onCommit={(v) => actions.onSave(i, { title: v }, { title: was("title") })} />
         <Field label="Artist" value={track.artist} onCommit={(v) => actions.onSave(i, { artist: v }, { artist: was("artist") })} />
         {(["start", "end"] as const).map((edge) => (
@@ -307,7 +307,7 @@ function TrackEditor({ plan, track, checks, jobId, playing, actions }: {
         ))}
       </div>
       <div className="mt-3 flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1">
-        <label className="flex items-center gap-2.5" {...help(cleaning ? "Untick tracks that sound better as they are" : undefined)}>
+        <label className="flex items-center gap-2" {...help(cleaning ? "Untick tracks that sound better as they are" : undefined)}>
           <Switch label={`Clean “${track.title}”`} checked={cleaning && cleansTrack(plan, i)} disabled={!cleaning} onChange={() => actions.onClean(i)} />
           <span className={cleaning ? undefined : "text-mute"}>Clean this track</span>
         </label>
@@ -391,7 +391,7 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
   const inFacts = (c: PlanCheck) => c.about === "genre" || (c.kind === "art" && c.about !== "line");
   return (
     <li id={`release-${n}`} className={cx("scroll-mt-4 scroll-mb-4 border-b border-line", !first && "border-t border-t-ink")}>
-      <div className="flex items-center gap-3 px-3.5 py-2.5">
+      <div className="flex items-center gap-3 px-4 py-2">
         <EditCover label={`Edit the cover of ${releaseName(release)}`} onClick={() => actions.onEditRelease(release.id)} className="size-9">
           <Cover url={release.art_url} className="size-full" />
         </EditCover>
@@ -409,7 +409,7 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
             {checks.filter(inFacts).map((c, i) => (
               <Fragment key={c.id}>
                 {facts.length + i > 0 && <span className="text-faint">//</span>}
-                <span className="flex items-center gap-1.5 text-ink" {...help(c.text)}>
+                <span className="flex items-center gap-1 text-ink" {...help(c.text)}>
                   <Icon name="alert" className="size-3.5 text-accent-ink" />{c.about === "genre" ? "No genre" : "No cover"}
                 </span>
                 {c.about === "genre" && track && release.genre_ideas.map((g) => (
@@ -430,7 +430,7 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
         </button>
       </div>
       {checks.filter((c) => !inFacts(c)).map((c) => (
-        <div key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line px-3.5 py-2 text-sm">
+        <div key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-sm">
           <span className="flex min-w-0 flex-[1_1_18rem] items-start gap-2">
             <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />{said(c, plan.tracks)}
           </span>
@@ -438,9 +438,9 @@ function ReleaseHeading({ plan, release, first, open, jobId, checks, actions }: 
         </div>
       ))}
       {open && track && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-hover px-3.5 py-3">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 bg-hover px-4 py-3">
           <ReleaseCover jobId={jobId} release={release} onCover={actions.onCover} />
-          <div className="grid min-w-0 flex-[1_1_20rem] grid-cols-2 gap-x-3.5 gap-y-2.5 @2xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_4.5rem_minmax(0,1fr)]">
+          <div className="grid min-w-0 flex-[1_1_20rem] grid-cols-2 gap-x-4 gap-y-2.5 @2xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_68px_minmax(0,1fr)]">
             {([["Artist", "album_artist", release.artist], ["Album", "album", release.album], ["Year", "year", release.year],
               ["Genre", "genre", release.genre]] as const).map(([label, key, value]) => (
               <Field key={key} label={label} value={value} onCommit={(v) => actions.onSave(track.index, { [key]: v }, { [key]: value })} />
@@ -465,13 +465,13 @@ export function Notes({ notes }: { notes: string[] }) {
   return (
     <details className="group border-t border-ink">
       {/* (The whole bar opens it: it's tinted under the pointer, so it looks it.) */}
-      <summary className="flex h-control list-none items-center gap-2.5 px-3.5 text-sm transition-colors hover:bg-hover">
+      <summary className="flex h-control list-none items-center gap-2 px-4 text-sm transition-colors hover:bg-hover">
         <span aria-hidden className="inline-block w-2.5">
           <span className="group-open:hidden">▸</span><span className="hidden group-open:inline">▾</span>
         </span>
         Notes <span className="tabular text-mute">({notes.length})</span>
       </summary>
-      <ol className="space-y-1.5 px-3.5 pt-1 pb-3 text-sm">
+      <ol className="space-y-1 px-4 pt-1 pb-3 text-sm">
         {notes.map((n, i) => (
           <li key={i} className="flex gap-3">
             <span className="tabular shrink-0 text-mute">{String(i + 1).padStart(2, "0")}</span>

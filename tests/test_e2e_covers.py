@@ -303,7 +303,8 @@ def test_a_cover_s_image_is_where_its_dither_is_in_the_browser(server, tmp_path,
         expect(page.locator(".cover:not([data-dither=done])")).to_have_count(0)
         expect(page.locator(".cover:not(:has(canvas))")).to_have_count(0)
         shown = page.evaluate(COVER_CANVASES, covers.element_handles())
-        assert any(c["exact"] % 1 for c in shown), shown          # (some of them a fraction of a pixel in size)
+        # (Some in the grid are a fraction of a pixel in size. A rip's page has only whole ones: a size there is in px.)
+        assert any(c["exact"] % 1 for c in shown) == (where == "#/rips"), shown
         for c in shown:
             lined_up(c)
 

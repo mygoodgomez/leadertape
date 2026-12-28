@@ -90,9 +90,9 @@ export function IDing({ job, events }: { job: Job; events: ProgressEvent[] }) {
           <span role="status" className="font-bold">{idingLine(steps(job, events), found?.tracks.length ?? null, down)}</span>
           <span className="text-mute"><KeepsGoing kind="review" /></span>
         </p>
-        <Button variant="quiet" small aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide the steps" : "Show the steps"}</Button>
+        <Button variant="quiet" className="-my-1 -mr-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide the steps" : "Show the steps"}</Button>
       </>,
-      under: open && <div className="px-[18px] pb-4"><StepList job={job} events={events} /></div>,
+      under: open && <div className="px-5 pb-4"><StepList job={job} events={events} /></div>,
     }} />
   );
 }
@@ -164,8 +164,8 @@ export function Log({ events, failed = false, startOpen = false }: { events: Pro
   const lines = logged(events);
   if (!lines.length) return null;
   return (
-    <div className="mt-4">
-      <Button variant="quiet" small className="-ml-1.5" aria-expanded={open} onClick={() => { pressed.current = !open; setOpen(!open); }}>
+    <div className="mt-2">
+      <Button variant="quiet" className="-ml-1.5" aria-expanded={open} onClick={() => { pressed.current = !open; setOpen(!open); }}>
         {open ? `Hide ${what}` : `Show ${what}`}
       </Button>
       {open && (

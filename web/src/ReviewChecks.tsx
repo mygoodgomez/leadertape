@@ -76,7 +76,7 @@ export function RecordingChecks({ checks, plan, onShowAt, onCleanup, onFix, onDi
   return (
     <ul aria-label="To check about the recording" className="mb-4 border border-ink bg-panel text-sm">
       {checks.map((c) => (
-        <li key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-b border-line px-3.5 py-3 last:border-b-0">
+        <li key={c.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 border-b border-line px-4 py-3 last:border-b-0">
           <span className="flex w-32 shrink-0 items-start gap-2 font-medium">
             <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-accent-ink" />
             <Tip tip={meaning(c)}>{KINDS[c.kind][0]}</Tip>

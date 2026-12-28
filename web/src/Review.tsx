@@ -416,7 +416,7 @@ export function Review({ job, plan, editor, bar }: { job: Job; plan: Plan; edito
         </div>
         {/* Playing it, under the waveform: play, where the playhead is and what to hear; the zoom and the close-ups at
             the right, on a line of their own where there isn't room. */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-ink px-2.5 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-t border-ink px-3 py-2">
           <span className="relative">
             <button type="button" aria-label={playerState.playing ? "Pause" : "Play"} {...help(`${playerState.playing ? "Pause" : "Play"} (Space)`)}
               onClick={playOrPause}
@@ -536,7 +536,7 @@ function Timecode({ tracks }: { tracks: PlanTrack[] }) {
           {trackNumber(track)} {inTrack < 0 ? "−" : ""}{clock(Math.abs(inTrack))}
         </span>
       ) : <Tag>Pos</Tag>}
-      <span {...help("Where the playhead is in the whole recording", true)} className="grid min-w-[4.25rem] place-items-center px-1.5">{clock(t, 1)}</span>
+      <span {...help("Where the playhead is in the whole recording", true)} className="grid min-w-16 place-items-center px-1.5">{clock(t, 1)}</span>
     </div>
   );
 }
@@ -596,7 +596,7 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
           <Icon name="close" className="size-3.5" />
         </button>
       </div>
-      <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
+      <dl className="grid grid-cols-[96px_1fr] gap-x-3 gap-y-1.5">
         {SHORTCUTS.map(([k, what]) => (
           <div key={k} className="contents">
             <dt className="font-bold"><kbd className="font-sans">{k}</kbd></dt>
