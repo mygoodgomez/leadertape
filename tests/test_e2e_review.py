@@ -128,6 +128,65 @@ def test_make_waits_for_the_title_in_the_browser(server, page):
     assert ID3(file)["TIT2"].text == ["Final title"]
 
 
+@pytest.mark.parametrize("change", ["name", "cover", "EQ"])
+def test_make_waits_for_the_inspector_or_cover_in_the_browser(server, page, tmp_path, change):
+    """A name is checked and a cover uploaded before the edit. The EQ wheel waits for a pause. Make must
+    wait for the whole change in each case."""
+    from mutagen.id3 import ID3
+    from playwright.sync_api import expect
+    from test_covers import image
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    make = page.get_by_role("button", name="Make 2 MP3s")
+    page.evaluate("""end => {
+        const real = window.fetch;
+        const hold = new Promise(resolve => { window.releaseSave = resolve; });
+        window.makes = 0;
+        window.fetch = async (url, options) => {
+            if (url.endsWith("/render")) window.makes++;
+            if (url.endsWith(end) && ["POST", "PATCH"].includes(options?.method)) {
+                window.held = true;
+                await hold;
+            }
+            return real(url, options);
+        };
+    }""", {"name": "/names/example", "cover": "/covers", "EQ": "/plan"}[change])
+    if change == "name":
+        out = page.locator("#output")
+        out.get_by_role("button", name=re.compile("^Output")).click()
+        out.get_by_role("button", name="Names and folder").click()
+        out.get_by_role("group", name="File name").get_by_role("button", name="Take out Artist").click()
+    elif change == "cover":
+        page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").click()
+        cover = image(tmp_path / "TEST sleeve.png", 300, 200)
+        page.get_by_label("Choose a cover image").set_input_files(cover)
+    else:
+        graph = page.get_by_label(re.compile("^EQ: drag a dot"))
+        graph.scroll_into_view_if_needed()
+        # Scroll over the bell at 3 kHz, 0 dB, doubling its Q.
+        graph.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            el.dispatchEvent(new WheelEvent("wheel", {clientX: r.x + r.width * Math.log(3000/20) / Math.log(20000/20),
+                clientY: r.y + 47, deltaY: 400, bubbles: true, cancelable: true}));
+        }""")
+    make.click()
+    expect(make).to_be_disabled()
+    page.wait_for_function("!!window.held")
+    assert page.evaluate("window.makes") == 0
+    page.evaluate("window.releaseSave()")
+    until(page, server, job, "done", timeout=60)
+    assert page.evaluate("window.makes") == 1
+    made = live_jobs(server).made_plan(job)
+    file = made.items[0].file
+    if change == "name":
+        assert file.name == "First.mp3"
+    elif change == "cover":
+        assert ID3(file).getall("APIC")[0].data == cover.read_bytes()
+    else:
+        assert made.options.eq.bell_q == 2
+        assert page.request.get(url).json()["settings"]["eq"]["bell_q"] == 2
+
+
 def test_review_by_keyboard_in_the_browser(server, page):
     """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
     while its save is on its way; J and K go through the in and out points."""

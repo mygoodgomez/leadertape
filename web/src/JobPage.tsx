@@ -205,6 +205,7 @@ export function JobPage({ id }: { id: string }) {
       {shown === "files" && plan && rows && (
         <>
           {stopped && <div className="mt-5"><StoppedNote job={job} rows={rows.rows} kept={plan.kept.length} /></div>}
+          {stopped && editor.error && <Warn alert className="mt-2">{editor.error}</Warn>}
           {job.status === "queued" && <div className="mt-5"><Waiting job={job} /></div>}
           {job.status === "done"
             ? <FilesBox job={job} plan={plan} onReveal={reveal} onShow={showFiles} onReview={() => setView("review")} />

@@ -67,7 +67,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
   const [count, setCount] = useState<number | null>();                 // another count of tracks to ID (undefined: the one there is)
   const [heard, setHeard] = useState<EdgeRef | null>(null);            // the start or end last asked to be heard
   const [closeUps, setCloseUps] = useCloseUpsOpen();
-  const nudge = useRef<{ at: EdgeAt; cancel?: () => void } | null>(null);
+  const nudge = useRef<{ at: EdgeAt; cancel?: () => void; firstTry?: () => void } | null>(null);
   const playerState = usePlayer();
   const [shortcuts, setShortcuts] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
@@ -76,14 +76,23 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
   const listenAfter = useRef<number | null>(null);                    // a mark to listen to once it's found
   const versionOf = (v: Variant) => cleanupKey(plan, v);
 
-  // The page goes by a track's place in the list, which a split or a join changes: what was open, selected or heard is
-  // still so. (Before anything's drawn of the new list.)
-  const [listed, setListed] = useState(plan.tracks);
   const dropNudge = () => {
     nudge.current?.cancel?.();
     nudge.current = null;
     setDraft(null);
   };
+  // Leaving Review sends a nudge still waiting for the keys to rest. Only this Review can retry a
+  // refused one, even if the refusal comes after it's closed.
+  useEffect(() => () => {
+    const last = nudge.current;
+    last?.cancel?.();
+    last?.firstTry?.();
+    nudge.current = null;
+  }, []);
+
+  // The page goes by a track's place in the list, which a split or a join changes: what was open, selected or heard is
+  // still so. (Before anything's drawn of the new list.)
+  const [listed, setListed] = useState(plan.tracks);
   if (listed !== plan.tracks) {
     setListed(plan.tracks);
     if (listed.map((t) => t.id).join("\n") !== plan.tracks.map((t) => t.id).join("\n")) {
@@ -252,12 +261,12 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
     const save = () => {
       nudge.current = { at: next };
       void saveTrim(next.track, next.edge, next.t).then((ok) => {
-        if (nudge.current?.at !== next) return;     // already moved again
+        if (nudge.current?.at !== next) return;     // already moved again or left Review
         if (ok) dropNudge();
         else nudge.current.cancel = editor.saves.later(save);
       });
     };
-    nudge.current = { at: next, cancel: editor.saves.later(save, 500) };
+    nudge.current = { at: next, cancel: editor.saves.later(save, 500), firstTry: save };
   };
 
   const playRange = (a: number, b: number, from = a, as: Variant = playing) => {
