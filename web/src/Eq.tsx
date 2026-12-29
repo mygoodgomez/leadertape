@@ -3,10 +3,11 @@
 // or narrower. It's heard at once (the player runs the same filters ffmpeg will) and saved when you let
 // go; it's applied to every track when the files are made.
 
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { EqSettings } from "./api";
 import { CANVAS_FONT, colours } from "./canvas";
 import { FLAT, player } from "./player";
+import { Saves } from "./reviewSaves";
 import { BRACKETED, Brackets, cx, Group, help, Switch, Tip } from "./ui";
 
 const F_LO = 20, F_HI = 20000;          // the graph's frequency range (logarithmic)
@@ -312,10 +313,11 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
   // as React's wheel events can't stop the page scrolling.)
   const latest = useRef({ draft, on, bandAt, hear, save, onListen });
   latest.current = { draft, on, bandAt, hear, save, onListen };
+  const saves = useContext(Saves)!;
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
-    let timer = 0;
+    let cancel: (() => void) | undefined;
     const wheel = (e: WheelEvent) => {
       const { draft: d, bandAt: at, hear: h } = latest.current;
       if (at(e, el) !== "bell") return;
@@ -326,8 +328,8 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
       setDraft(next);
       setWheeling(true);
       h(next);
-      clearTimeout(timer);
-      timer = window.setTimeout(() => {
+      cancel?.();
+      cancel = saves.later(() => {
         setWheeling(false);
         latest.current.save(latest.current.draft);
       }, 400);
@@ -335,9 +337,9 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
     el.addEventListener("wheel", wheel, { passive: false });
     return () => {
       el.removeEventListener("wheel", wheel);
-      clearTimeout(timer);
+      cancel?.();
     };
-  }, [width]);
+  }, [width, saves]);
 
   const active = dragging ?? hover;
   const changed = ORDER.some((b) => draft[BANDS[b].hz] !== START[BANDS[b].hz] || draft[BANDS[b].db] !== START[BANDS[b].db])

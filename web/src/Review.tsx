@@ -67,7 +67,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
   const [count, setCount] = useState<number | null>();                 // another count of tracks to ID (undefined: the one there is)
   const [heard, setHeard] = useState<EdgeRef | null>(null);            // the start or end last asked to be heard
   const [closeUps, setCloseUps] = useCloseUpsOpen();
-  const nudge = useRef<number | null>(null);
+  const nudge = useRef<{ at: EdgeAt; cancel?: () => void } | null>(null);
   const playerState = usePlayer();
   const [shortcuts, setShortcuts] = useState(false);
   const [variant, setVariant] = useState<Variant>("original");
@@ -79,6 +79,11 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
   // The page goes by a track's place in the list, which a split or a join changes: what was open, selected or heard is
   // still so. (Before anything's drawn of the new list.)
   const [listed, setListed] = useState(plan.tracks);
+  const dropNudge = () => {
+    nudge.current?.cancel?.();
+    nudge.current = null;
+    setDraft(null);
+  };
   if (listed !== plan.tracks) {
     setListed(plan.tracks);
     if (listed.map((t) => t.id).join("\n") !== plan.tracks.map((t) => t.id).join("\n")) {
@@ -86,7 +91,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
       setEditing((i) => (i === null ? null : follow(listed, plan.tracks, i)));
       setSelected(now);
       setHeard(now);
-      setDraft(null);
+      dropNudge();
     }
   }
 
@@ -154,6 +159,11 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
   /** Set where track i starts or ends (recording time), or null for the automatic point. Undoable. */
   const setTrim = (track: number, which: Edge, t: number | null): Promise<boolean> => {
     const { track: i, edge } = theEdge(plan.tracks, { track, edge: which });
+    // Typing or dragging the same point supersedes a nudge still waiting to be saved.
+    if (nudge.current?.at.track === i && nudge.current.at.edge === edge) dropNudge();
+    return saveTrim(i, edge, t);
+  };
+  const saveTrim = (i: number, edge: Edge, t: number | null): Promise<boolean> => {
     const was = (tr: PlanTrack, e: Edge) => e === "start" ? (tr.start_set ? tr.starts_at : null) : (tr.end_set ? tr.ends_at : null);
     const trims: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: t === null ? null : round3(t) } };
     const before: NonNullable<PlanEdit["trims"]> = { [i]: { [edge]: was(plan.tracks[i], edge) } };
@@ -238,11 +248,16 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
     const next = { ...selected, t: Math.min(Math.max(from + delta, lo), hi) };
     setDraft(next);
     if (view && (next.t < view.t0 || next.t > view.t1)) setView(around(next.t, view.t1 - view.t0, plan.duration));
-    if (nudge.current) clearTimeout(nudge.current);
-    nudge.current = window.setTimeout(() => {
-      nudge.current = null;
-      setTrim(next.track, next.edge, next.t).finally(() => setDraft(null));
-    }, 500);
+    nudge.current?.cancel?.();
+    const save = () => {
+      nudge.current = { at: next };
+      void saveTrim(next.track, next.edge, next.t).then((ok) => {
+        if (nudge.current?.at !== next) return;     // already moved again
+        if (ok) dropNudge();
+        else nudge.current.cancel = editor.saves.later(save);
+      });
+    };
+    nudge.current = { at: next, cancel: editor.saves.later(save, 500) };
   };
 
   const playRange = (a: number, b: number, from = a, as: Variant = playing) => {
@@ -336,11 +351,9 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
 
   /** ⌘Z, or Edit › Undo in the Mac app. */
   const undoHere = () => {
-    if (nudge.current) {
+    if (nudge.current?.cancel) {
       // A nudge not yet sent to be saved: undoing it is not sending it.
-      clearTimeout(nudge.current);
-      nudge.current = null;
-      setDraft(null);
+      dropNudge();
     } else {
       undo();
     }
@@ -583,7 +596,8 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
           {bar.next && (
             <span {...help(none ? "Every track is left out. Tick Make on one to make it." : undefined)}>
               {/* (While another release is being picked, ID tracks is what the page is for.) */}
-              <Button variant={changed || toId ? "secondary" : "primary"} onClick={bar.next.run} busy={bar.next.busy} disabled={none}>{bar.next.label}</Button>
+              <Button variant={changed || toId ? "secondary" : "primary"} onClick={bar.next.run} busy={bar.next.busy}
+                disabled={none || bar.next.busy}>{bar.next.label}</Button>
             </span>
           )}
         </>} />

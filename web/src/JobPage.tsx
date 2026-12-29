@@ -11,6 +11,7 @@ import { FilesBox, MakingBox, StoppedNote } from "./Files";
 import { duration, fileName, folderOf, pathText } from "./format";
 import { Modal } from "./Modal";
 import { usePlanEdits } from "./planEdits";
+import { Saves } from "./reviewSaves";
 import { ReportModal } from "./Report";
 import { Review } from "./Review";
 import { refreshActivity, useActivity, watchRip } from "./activity";
@@ -116,12 +117,17 @@ export function JobPage({ id }: { id: string }) {
   // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
   // the person says so (asked now, on disk; not about those the stopped make wrote itself).
   const start = (name: string, request: typeof api.render, replace = false) =>
-    act(name, () => request(id, replace).catch((e) => {
-      const there = filesThere(e);
-      if (!there) throw e;
-      setReplacing({ there, go: () => start(name, request, true) });
-      return null;
-    }), (started) => { if (started) reconnect(); });
+    act(name, async () => {
+      if (!await editor.saves.flush()) return null;
+      try {
+        return await request(id, replace);
+      } catch (e) {
+        const there = filesThere(e);
+        if (!there) throw e;
+        setReplacing({ there, go: () => start(name, request, true) });
+        return null;
+      }
+    }, (started) => { if (started) reconnect(); });
   const make = () => start("render", api.render);
   const retry = () => start("retry", api.retry);
   // Opened by “Try again” on Rips.
@@ -227,14 +233,16 @@ export function JobPage({ id }: { id: string }) {
       {reviewing && plan && job.again && ["failed", "stopped"].includes(job.again.state) && (
         <div className="mb-4"><NotIddAgain again={job.again} events={events} actions={again} /></div>
       )}
-      {reviewing && plan && <Review job={job} plan={plan} editor={editor} again={again} recordings={recordings} recordNext={recordNext || null} bar={{
+      {reviewing && plan && <Saves value={editor.saves}>
+        <Review job={job} plan={plan} editor={editor} again={again} recordings={recordings} recordNext={recordNext || null} bar={{
           deleting: busy === "delete", onDelete: remove,
           // A make that stopped: back to where it got to, and on with it.
           onBack: madeStop ? () => setView("files") : undefined,
           next: job.status === "review" || job.status === "done" ? { label: <>{`Make ${count}`} <span aria-hidden>→</span></>, busy: busy === "render", run: make }
             : madeStop ? { label: goOn, busy: busy === "retry", run: retry }
             : undefined,
-        }} />}
+        }} />
+      </Saves>}
 
       {/* Before the tracks are ID'd, once the recording's in, BeforeTracks has the bar; the review has its own. */}
       {job.status !== "recording" && !reviewing && !(before && job.status !== "new") && <ActionBar

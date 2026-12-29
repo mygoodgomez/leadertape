@@ -52,6 +52,82 @@ def test_a_rip_in_review_once_the_cache_is_emptied_in_the_browser(server, tmp_pa
     assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
 
 
+def test_make_takes_the_last_nudge_in_the_browser(server, page):
+    """A run of nudges is one change to undo. Make takes the last move even before the keys have rested."""
+    from playwright.sync_api import expect
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    first = lambda: page.request.get(url).json()["tracks"][0]["starts_at"]
+    edit = lambda r: r.request.method == "PATCH" and r.url == url
+    assert first() == pytest.approx(0.78)
+    with page.expect_response(edit):
+        page.keyboard.press("Shift+ArrowLeft")
+        page.keyboard.press("Shift+ArrowLeft")
+    saved = page.get_by_text("Saved · Undo with ⌘Z")
+    expect(saved).to_be_visible()
+    assert first() == pytest.approx(0.58)
+    with page.expect_response(edit):
+        page.keyboard.press("Meta+z")
+    expect(page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))).to_be_visible()
+    assert first() == pytest.approx(0.78)
+
+    with page.expect_response(edit):
+        page.keyboard.press("Shift+ArrowLeft")
+    expect(saved).to_be_visible()
+    assert first() == pytest.approx(0.68)
+    page.keyboard.press("Shift+ArrowLeft")
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    until(page, server, job, "done", timeout=60)
+    assert live_jobs(server).made_plan(job).items[0].segment.cut_start == pytest.approx(0.58)
+    assert first() == pytest.approx(0.58)
+
+
+def test_make_waits_for_the_title_in_the_browser(server, page):
+    """Hold the change on its way to the server. A refusal keeps the title here to correct. Once saved, the
+    file has the new name and tag."""
+    from mutagen.id3 import ID3
+    from playwright.sync_api import expect
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    page.get_by_role("button", name="Track 2: Second").click()
+    title = page.get_by_label("Title", exact=True)
+    make = page.get_by_role("button", name="Make 2 MP3s")
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.makes = 0;
+        window.fetch = async (url, options) => {
+            if (url.endsWith("/render")) window.makes++;
+            if (options?.method === "PATCH") {
+                const save = await new Promise(resolve => { window.answer = resolve; });
+                window.answer = null;
+                if (!save) return new Response(JSON.stringify({detail: "The title could not be saved."}), {status: 400});
+            }
+            return real(url, options);
+        };
+    }""")
+    for save, text in [(False, "Second try"), (True, "Final title")]:
+        title.fill(text)
+        if not save:                         # once sent already, once sent by leaving the field for Make
+            title.press("Enter")
+            page.wait_for_function("!!window.answer")
+        make.click()
+        expect(make).to_be_disabled()
+        page.wait_for_function("!!window.answer")
+        assert page.evaluate("window.makes") == 0
+        page.evaluate("save => window.answer(save)", save)
+        if not save:
+            expect(page.get_by_role("alert")).to_have_text("The title could not be saved.")
+            expect(make).to_be_enabled()
+            expect(title).to_have_value(text)
+            assert page.evaluate("window.makes") == 0
+            assert live_jobs(server).get(job).status == "review"
+    until(page, server, job, "done", timeout=60)
+    assert page.evaluate("window.makes") == 1
+    file = live_jobs(server).made_plan(job).items[1].file
+    assert file.name == "TEST Artist - Final title.mp3"
+    assert ID3(file)["TIT2"].text == ["Final title"]
+
+
 def test_review_by_keyboard_in_the_browser(server, page):
     """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
     while its save is on its way; J and K go through the in and out points."""
