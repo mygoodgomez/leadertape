@@ -42,6 +42,35 @@ def test_rip_in_the_browser(server, tmp_path, page):
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
 
 
+@pytest.mark.looks("Home.tsx")
+def test_choose_a_file_stays_put_as_the_recordings_folder_appears_in_the_browser(server, tmp_path, page):
+    """The folder's path can take several lines. A click already started must still open the file dialog."""
+    from playwright.sync_api import expect
+    settings = page.request.get(server + "api/settings").json()
+    folder = tmp_path / ("A long folder name " * 10 + "for recordings")
+    settings["recordings_folder"] = str(folder)
+    held = []
+    page.route("**/api/settings", held.append)
+    page.goto(server)
+    button = page.get_by_role("button", name="Choose a file")
+    expect(page.get_by_text("The file is copied into the folder for recordings.")).to_be_visible()
+    page.evaluate("document.fonts.ready")
+    box = at_rest(button)
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    pressed = at_rest(button)
+    assert held
+    for route in held:
+        route.fulfill(json=settings)
+    page.unroute("**/api/settings")
+    expect(page.get_by_text(" › ".join(folder.parts[1:]))).to_be_visible()
+    assert at_rest(button)["y"] == pressed["y"]
+    with page.expect_file_chooser() as dialog:
+        page.mouse.up()
+    dialog.value.set_files(tmp_path / "inbox" / RECORDING)
+    expect(page).to_have_url(re.compile(r"#/rip/"))
+
+
 def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browser(server, tmp_path, page):
     """New rip says where a file's copied to; the cue sheet, turned on in the review, goes beside that copy, and the
     page says so once the files are made. Deleting says what goes to the Trash: the copy does, a recording that was
