@@ -44,6 +44,7 @@ def test_record_waits_for_the_level_check_without_a_flicker_in_the_browser(serve
       }).observe(document, { subtree: true, childList: true, attributes: true });
     """)
     page.goto(server)
+    until_listening(page, server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # the check listening
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     assert page.evaluate("window.recordWas") == ["greyed", "pressable"]
@@ -524,6 +525,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     expect(monitor).to_have_attribute("aria-pressed", "true")
     expect(page.get_by_text("Monitor", exact=True)).to_have_count(1)                # only the button
     expect(page.get_by_role("switch", name=re.compile("Monitor"))).to_have_count(0)
+    until_listening(page, record_server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     page.mouse.move(*AWAY)
     shoot(page, "5b-settings-recording-monitor")
