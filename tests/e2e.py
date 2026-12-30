@@ -498,6 +498,13 @@ def choose(page, path) -> None:
     dialog.value.set_files(path)
 
 
+def choose_recording(page, path) -> None:
+    """Choose a single recording and wait for its upload to make a rip, before checking the page it opens."""
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/jobs")) as made:
+        choose(page, path)
+    assert made.value.ok, made.value.text()
+
+
 def until(page, server, job: str, status: str, timeout: float) -> None:
     """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
     deadline = time.monotonic() + timeout

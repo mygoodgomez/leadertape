@@ -9,7 +9,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
-from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, cursor,
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, choose_recording, cursor,
                  files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle, until_true)
 
 
@@ -18,7 +18,7 @@ def test_rip_in_the_browser(server, tmp_path, page):
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
+    choose_recording(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):

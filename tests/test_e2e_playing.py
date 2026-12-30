@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot
+from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, choose_recording, cursor, files_box, made, shoot
 
 
 @pytest.mark.looks("Files.tsx", "Review.tsx", "ReviewTracks.tsx", "playhead.ts")
@@ -143,7 +143,7 @@ def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path,
     as a made file's does; under the pointer, the pause it is. No bars with motion reduced, or once it's paused."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)
+    choose_recording(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
     play = recording.get_by_role("button", name="Play")
