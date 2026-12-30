@@ -336,7 +336,7 @@ def pytest_collection_modifyitems(config, items):
 EVERY_PAGE = ("main.tsx", "index.css", "ui.tsx", "Balloons.tsx", "Cover.tsx", "Menu.tsx", "Modal.tsx", "Select.tsx", "StatusChip.tsx",
               "canvas.ts", "format.ts")
 ALL_LOOKS = re.compile(rf"web/src/({'|'.join(map(re.escape, EVERY_PAGE))})|web/[^/]+"
-                       r"|tests/(conftest|e2e)\.py|pyproject\.toml|checks\.sh|\.github/.*")
+                       r"|tests/(conftest|e2e)\.py|pyproject\.toml|checks\.sh|scripts/checks/.*|\.github/.*")
 
 
 def leave_out_looks(config, items):
