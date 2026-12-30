@@ -7,8 +7,8 @@ import shutil
 import pytest
 
 from conftest import make_recording
-from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
-                 pick, shoot, until, until_true)
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, at_rest, files_box, found, in_review,
+                 live_jobs, pick, shoot, until, until_true)
 
 
 def canvas_inks(page):
@@ -1205,6 +1205,27 @@ def test_changing_the_release_is_cancelled_stopped_or_fails_in_the_browser(serve
     failed.get_by_role("button", name="Dismiss").click()
     expect(failed).to_have_count(0)
     assert plan() == before and waiting() is None
+
+
+def test_a_scroll_from_before_the_title_menu_opened_leaves_it_open_in_the_browser(server, page):
+    """Opening a track scrolls it into view. Its scroll event can reach the menu after the click on the arrow."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()
+    page.get_by_role("button", name="Track 2: Second").click()
+    name = "Which of the release's tracks it is"
+    arrow = page.get_by_role("button", name=name)
+    at_rest(arrow)
+    arrow.click()
+    menu = page.get_by_role("menu", name=name)
+    expect(menu).to_be_visible()
+
+    main = page.get_by_role("main")
+    main.dispatch_event("scroll")                       # the earlier scroll, delivered late
+    at_rest(arrow)
+    expect(menu.get_by_role("menuitemradio", name="Second")).to_be_focused()
+    main.evaluate("el => el.scrollTop += el.scrollTop > 0 ? -40 : 40")
+    expect(menu).to_be_hidden()
 
 
 def test_which_of_the_releases_tracks_a_track_is_in_the_browser(server, page):
