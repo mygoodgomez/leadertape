@@ -15,8 +15,10 @@ from the checkout.
 | `./checks.sh --all 245` | Repeat even the steps that passed on this commit | Posts a commit status |
 
 Omit the number for the open PR of the checked-out branch. For PR commands, configure `origin` and
-authenticate the GitHub CLI (`gh`). Publishing requires permission to write commit statuses. For a
-local check, Git needs a checkout with a commit but no remote or GitHub credentials. The first setup
+authenticate the GitHub CLI (`gh`). Publishing requires permission to write commit statuses. If GitHub
+refuses the pending status, the checks still run on the chosen commit. The script reports the result
+locally and exits with code 2 when it cannot publish the final status. Use the log or PR description to
+share those counts. For a local check, Git needs a checkout with a commit but no remote or GitHub credentials. The first setup
 may download packages. Local runs always rerun the selected checks.
 
 ## Setup

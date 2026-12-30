@@ -199,7 +199,7 @@ export LEADERTAPE_HOME=$WORK/home LEADERTAPE_CACHE=$WORK/cache LEADERTAPE_ENV=$W
 PASSED=$WORK/passed
 
 status() {   # state, description (GitHub keeps 140 characters of it)
-  [ "$mode" = pr ] || return 0
+  [ "$mode" = pr ] && [ "$publish" = true ] || return 0
   gh api -X POST "repos/{owner}/{repo}/statuses/$SHA" -f state="$1" -f context="$CONTEXT" \
     -f description="${2:0:140}" > /dev/null
 }
@@ -217,13 +217,14 @@ stop_ibtoold() {
   done
 }
 
+publish=true
 posted=""
 STEPS=()                  # the process groups of the steps running side by side
 finish() {
   local code=$?
-  if [ "$mode" = pr ] && [ -z "$posted" ]; then
+  if [ "$mode" = pr ] && [ "$publish" = true ] && [ -z "$posted" ]; then
     status error "Stopped before the end (exit $code): see $(basename "$LOG") on $OS" || true
-    echo "checks.sh: stopped before the end; the status says so. Log: $LOG" >&2
+    echo "checks.sh: stopped before the end. Log: $LOG" >&2
   fi
   local p
   for p in ${STEPS[@]+"${STEPS[@]}"}; do kill -TERM -- "-$p" 2> /dev/null || true; done     # what still runs beside it
@@ -240,8 +241,11 @@ trap finish EXIT
 trap 'exit 130' INT TERM
 
 echo "Log: $LOG"
-status pending "$CONTEXT started at $(date '+%H:%M')"
 exec > >(tee "$LOG") 2>&1
+if ! status pending "$CONTEXT started at $(date '+%H:%M')"; then
+  echo "Could not post the pending status. Running the checks without publishing." >&2
+  publish=false
+fi
 echo "$CONTEXT, $PR, $SHA"
 if [ -n "$BASE" ]; then echo "Changed:"; sed 's/^/  /' <<<"$CHANGED"; fi
 platform_plan
@@ -400,15 +404,16 @@ results=(${failures[@]+"${failures[@]}"} ${results[@]+"${results[@]}"})
 summary=$(printf '%s; ' "${results[@]}"); summary=${summary%; }
 echo; echo "== $summary"
 if [ "$mode" = local ]; then exit "$failed"; fi
-if [ $failed = 0 ]; then
-  status success "$summary"
-else
-  status failure "$summary"
-fi
-posted=1
-echo "Posted \"$CONTEXT\" on ${SHA:0:12}: $([ $failed = 0 ] && echo success || echo failure). Log: $LOG"
 now=$(gh pr view "$PR" --json headRefOid --jq .headRefOid || true)
 if [ -n "$now" ] && [ "$now" != "$SHA" ]; then
   echo "#$PR has moved on to ${now:0:12} since this run began: this was ${SHA:0:12}'s. Run it again for the new one."
 fi
+state=success
+if [ "$failed" != 0 ]; then state=failure; fi
+posted=1
+if [ "$publish" = false ] || ! status "$state" "$summary"; then
+  echo "$CONTEXT on ${SHA:0:12}: $state. No final status posted. Check gh commit status permissions. Log: $LOG" >&2
+  exit 2
+fi
+echo "Posted \"$CONTEXT\" on ${SHA:0:12}: $state. Log: $LOG"
 exit $failed

@@ -187,7 +187,7 @@ test ! -f "$CHECK_TEST/fail"
 case "$*" in
   *headRefOid*) git rev-parse site-test ;;
   *headRefName*) printf 'OPEN\tsite-test\ttest/repo\tfalse\n' ;;
-  api*) echo "$*" >> "$CHECK_TEST/statuses" ;;
+  api*) test ! -f "$CHECK_TEST/read-only"; echo "$*" >> "$CHECK_TEST/statuses" ;;
   *) exit 99 ;;
 esac
 ''')
@@ -197,9 +197,9 @@ esac
     monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
     monkeypatch.delenv("LEADERTAPE_CHECK_WORKERS", raising=False)
 
-    def run(*args, ok=True):
+    def run(*args, code=0):
         result = subprocess.run([ROOT / "checks.sh", *args], cwd=repo, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        assert result.returncode == (0 if ok else 1), result.stdout
+        assert result.returncode == code, result.stdout
         return result.stdout
 
     return run, git
@@ -226,7 +226,7 @@ def test_results_belong_to_the_platform_and_commit(check_pr, tmp_path, monkeypat
     assert all(f"/statuses/{first}" in line and "context=Checks on Linux" in line for line in lines)
     assert "state=pending" in lines[0] and "state=success" in lines[1]
     (tmp_path / "fail").touch()
-    assert "site: FAILED" in run("--all", "1", ok=False)
+    assert "site: FAILED" in run("--all", "1", code=1)
     assert "state=failure" in (tmp_path / "statuses").read_text().splitlines()[-1]
     (tmp_path / "fail").unlink()
     assert "site: ok" in run("1")  # the previous success was invalidated by --all
@@ -253,6 +253,16 @@ def test_an_unavailable_mac_check_cant_pass(check_pr, tmp_path, monkeypatch):
         tool = tmp_path / "bin" / name
         tool.write_text("#!/bin/bash\nexit 1\n")
         tool.chmod(0o755)
-    assert "require Apple silicon" in run("1", ok=False)
+    assert "require Apple silicon" in run("1", code=1)
     assert "state=error" in (tmp_path / "statuses").read_text().splitlines()[-1]
     assert not (tmp_path / "runs").exists()
+
+
+def test_a_read_only_github_login_still_checks_the_exact_commit(check_pr, tmp_path):
+    run, git = check_pr
+    (tmp_path / "read-only").touch()
+    log = run("1", code=2)
+    assert "site: ok" in log and "No final status posted" in log
+    assert git("rev-parse", "HEAD") in log
+    assert not (tmp_path / "statuses").exists()
+    assert not Path((tmp_path / "runs").read_text().strip()).exists()
