@@ -9,8 +9,9 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
-from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, choose_recording, cursor,
-                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle, until_true)
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, cursor,
+                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, starting_rip, tail_at, until,
+                 until_idle, until_true)
 
 
 def test_rip_in_the_browser(server, tmp_path, page):
@@ -18,7 +19,8 @@ def test_rip_in_the_browser(server, tmp_path, page):
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose_recording(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
@@ -157,7 +159,8 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     from playwright.sync_api import expect
     page.goto(server)
     # A recording ripped with the box empty is a rip at once, asking what it was.
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
@@ -940,7 +943,8 @@ def test_what_a_new_rip_will_make_in_the_browser(server, tmp_path, page):
     page.keyboard.press("Enter")
     expect(volume).to_have_text("VolumeAs recorded")
     was = page.request.get(server + "api/settings").json()
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     job = page.request.get(f"{server}api/jobs/{page.url.split('/')[-1]}").json()
     assert (job["settings"]["clean"], job["settings"]["loud"], job["settings"]["output"]["level"]) == ("light", False, "as-recorded")

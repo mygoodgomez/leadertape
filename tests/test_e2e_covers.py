@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from e2e import BACK_TAB, ON_A_RUNNER, PAGE, RECORDING, TAB, analysed, analysis_held, choose, choose_recording, in_review, shoot, until
+from e2e import BACK_TAB, ON_A_RUNNER, PAGE, RECORDING, TAB, analysed, analysis_held, choose, in_review, shoot, starting_rip, until
 
 
 @pytest.mark.cold_cache
@@ -27,7 +27,8 @@ def test_cover_in_the_browser(server, tmp_path, page, monkeypatch):
     choose(page, tmp_path / "TEST tracklist.txt")
     expect(page.get_by_label("Release info")).to_have_value(PAGE)
     go_on = analysis_held(monkeypatch)
-    choose_recording(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page.get_by_text("Reading the release info")).to_be_visible()
     header = page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP")
     expect(header).to_have_count(0)                     # nothing to open yet
