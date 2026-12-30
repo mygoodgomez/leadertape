@@ -29,6 +29,7 @@ def what(*files: str) -> str:
     (["CHANGELOG.md"], "release"),
     (["site/src/index.ts"], "site"),
     (["checks.sh"], ALL),
+    (["scripts/checks/setup.sh"], ALL),
     (["tests/conftest.py"], ALL),
     ([".github/workflows/checks.yml"], ALL),
     (["pyproject.toml"], ALL),
@@ -115,3 +116,138 @@ def test_what_is_named_by_hand_is_there():
     looks += next(ast.literal_eval(node.value) for node in ast.parse((ROOT / "tests/conftest.py").read_text()).body
                   if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "EVERY_PAGE")
     assert looks and [f for f in looks if not (ROOT / "web/src" / f).is_file()] == []
+
+
+@pytest.mark.parametrize("quota, available, expected", [
+    ("max 100000", 8, 8), ("400000 100000", 24, 4), ("50000 100000", 6, 1), ("400000 100000", 2, 2),
+])
+def test_workers_respect_the_cpu_quota_and_affinity(tmp_path, quota, available, expected):
+    import runpy
+    workers = runpy.run_path(str(ROOT / "scripts/checks/workers.py"))["workers"]
+    assert workers(tmp_path, available) == available
+    (tmp_path / "cpu.max").write_text(quota)
+    assert workers(tmp_path, available) == expected
+
+
+def test_plan_for_the_host():
+    """The same change asks for the app on a Mac. On Linux the release tests report their own skips."""
+    script = (ROOT / "checks.sh").read_text()
+    functions = "\n".join(re.search(rf"^{name}\(\) {{.*?^}}$", script, re.M | re.S)[0]
+                          for name in ("choose", "what", "platform_plan"))
+    for os_name in ("Darwin", "Linux"):
+        command = functions + '\nOS=$1 CONTEXT=checks; choose mac/build.sh; platform_plan; echo "app=$app"'
+        output = subprocess.check_output(["bash", "-c", command, "-", os_name], text=True)
+        assert "release" in output
+        if os_name == "Linux":
+            assert "Mac only: app and swift; mac/check.sh" in output
+            assert output.endswith("app=false\n")
+        else:
+            assert "Mac only" not in output and output.endswith("app=true\n")
+
+
+@pytest.fixture
+def check_pr(tmp_path, monkeypatch):
+    """A local Git remote and a stand-in for gh. Only a test of the site to run, so no downloads."""
+    import os
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+
+    def executable(file, body):
+        file.write_text("#!/bin/bash\nset -eu\n" + body)
+        file.chmod(0o755)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    git("commit", "--allow-empty", "-qm", "First")
+    git("remote", "add", "origin", str(repo))
+    git("switch", "-qc", "site-test")
+    (repo / "site").mkdir()
+    executable(repo / "site/check.sh", """
+echo "$PWD" >> "$CHECK_TEST/runs"
+test "$LEADERTAPE_HOME" != "$HOME"
+test ! -f "$CHECK_TEST/fail"
+""")
+    git("add", "site/check.sh")
+    git("commit", "-qm", "Site")
+    executable(tools / "pgrep", "exit 1\n")
+    executable(tools / "uname", 'echo "$CHECK_OS"\n')
+    executable(tools / "gh", r'''
+case "$*" in
+  *headRefOid*) git rev-parse site-test ;;
+  *headRefName*) printf 'OPEN\tsite-test\ttest/repo\tfalse\n' ;;
+  api*) echo "$*" >> "$CHECK_TEST/statuses" ;;
+  *) exit 99 ;;
+esac
+''')
+    monkeypatch.setenv("CHECK_TEST", str(tmp_path))
+    monkeypatch.setenv("CHECK_OS", "Linux")
+    monkeypatch.setenv("LEADERTAPE_CHECKS_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    monkeypatch.delenv("LEADERTAPE_CHECK_WORKERS", raising=False)
+
+    def run(*args, ok=True):
+        result = subprocess.run([ROOT / "checks.sh", *args], cwd=repo, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert result.returncode == (0 if ok else 1), result.stdout
+        return result.stdout
+
+    return run, git
+
+
+def test_a_plan_and_local_check_never_post(check_pr, tmp_path):
+    run, git = check_pr
+    assert "Checks on Linux: site" in run("--plan", "1")
+    assert not (tmp_path / "runs").exists()
+    assert "site: ok" in run("--local", "main")
+    assert (tmp_path / "runs").read_text().strip() == str((tmp_path / "repo").resolve())
+    assert not (tmp_path / "statuses").exists()
+    assert git("status", "--porcelain") == ""
+
+
+def test_results_belong_to_the_platform_and_commit(check_pr, tmp_path, monkeypatch):
+    run, git = check_pr
+    first = git("rev-parse", "HEAD")
+    assert "site: ok" in run("1")
+    assert "site passed on this commit before" in run("1")
+    assert len((tmp_path / "runs").read_text().splitlines()) == 1
+    lines = (tmp_path / "statuses").read_text().splitlines()
+    assert len(lines) == 4
+    assert all(f"/statuses/{first}" in line and "context=Checks on Linux" in line for line in lines)
+    assert "state=pending" in lines[0] and "state=success" in lines[1]
+    (tmp_path / "fail").touch()
+    assert "site: FAILED" in run("--all", "1", ok=False)
+    assert "state=failure" in (tmp_path / "statuses").read_text().splitlines()[-1]
+    (tmp_path / "fail").unlink()
+    assert "site: ok" in run("1")  # the previous success was invalidated by --all
+    git("commit", "--allow-empty", "-qm", "Next")
+    assert "site: ok" in run("1")
+    monkeypatch.setenv("CHECK_OS", "Darwin")
+    assert "site: ok" in run("1")
+    last = (tmp_path / "statuses").read_text().splitlines()[-1]
+    assert "context=Checks on a Mac" in last and git("rev-parse", "HEAD") in last
+    assert not any(Path(p).exists() for p in (tmp_path / "runs").read_text().splitlines())
+
+
+def test_an_unavailable_mac_check_cant_pass(check_pr, tmp_path, monkeypatch):
+    run, git = check_pr
+    repo = tmp_path / "repo"
+    (repo / "mac").mkdir()
+    (repo / "mac/build.sh").write_text("# test only\n")
+    git("add", "mac/build.sh")
+    git("commit", "-qm", "App")
+    monkeypatch.setenv("CHECK_OS", "Darwin")
+    # uname in this fixture always answers Darwin, including for the machine architecture.
+    for name in ("swift", "hdiutil", "codesign"):
+        tool = tmp_path / "bin" / name
+        tool.write_text("#!/bin/bash\nexit 1\n")
+        tool.chmod(0o755)
+    assert "require Apple silicon" in run("1", ok=False)
+    assert "state=error" in (tmp_path / "statuses").read_text().splitlines()[-1]
+    assert not (tmp_path / "runs").exists()

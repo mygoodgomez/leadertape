@@ -26,6 +26,8 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 
 ## Setting up
 
+- **Checks on Linux or Mac.** `./checks.sh --setup` prepares this checkout. See [docs/checks.md](docs/checks.md)
+  for Linux dependencies, including setup without administrator access, and for the hosted Mac workflow.
 - **Python 3.13 by name.** `"$(brew --prefix)/bin/python3.13" -m venv .venv`, then `.venv/bin/pip install -e '.[dev]'`
   (installing builds the page too, with Node.js). Homebrew's plain `python3` may be newer than Leadertape is tested
   on.
@@ -56,8 +58,12 @@ need:
 | the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
 | `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
 
-- **Before a pull request merges, `./checks.sh <number>` runs its checks on a Mac** and posts the result on its head
-  commit as the "Checks on a Mac" status, which is required to merge. It checks out that commit in a temporary
+- **For a local run**, `./checks.sh --local` checks the current checkout without publishing. `./checks.sh --plan <number>`
+  shows what the pull request needs here. On Linux, `./checks.sh <number>` posts the advisory "Checks on Linux"
+  status. Include skipped native coverage and unresolved failures in the pull request.
+- **Before a pull request merges, it needs "Checks on a Mac" on its head commit.** Run `./checks.sh <number>` on a
+  Mac, or manually run **Check a PR on a Mac** from `main` for an open branch here targeting `main`. The hosted run
+  uses the script from `main` and links to the run log. The local PR command checks out that commit in a temporary
   worktree with its own venv, runs what the pull request's changes need, side by side, and puts the counts in the
   status, or first what failed, by name. Run it again after every push: a status belongs to one commit. Run again on
   the same commit, it repeats only what didn't pass (`--all`: everything).
@@ -66,10 +72,10 @@ need:
   the page does; the browser tests, when only `mac/`, the engine's tests or `src/leadertape/sound/cleanup/` do; and the
   browser tests marked `looks` (how something looks or moves, or that playback never stands still), unless one of the
   files they name does, or they do. `./checks.sh --what FILE...` says what a change to those files runs. A change to
-  `.github/`, `checks.sh`, `pyproject.toml` or `tests/conftest.py` runs every part. A new test of how something looks is
-  marked with the files in `web/src` it's of; a new test file of the audio goes in `tests/sound/`, under a name no other
-  test file has, and is listed nowhere (it has `tests/conftest.py`, and no other). What the page shows or says goes
-  outside `sound/cleanup/`.
+  `.github/`, `checks.sh`, `scripts/checks/`, `pyproject.toml` or `tests/conftest.py` runs every applicable part.
+  A new test of how something looks is marked with the files in `web/src` it's of. A new test file of the audio
+  goes in `tests/sound/`, under a name no other test file has, and is listed nowhere (it has `tests/conftest.py`,
+  and no other). What the page shows or says goes outside `sound/cleanup/`.
 - **`mac/check.sh` needs the screen unlocked and no Leadertape open.** `checks.sh` asks first, and stops at once if not.
 - **`checks.sh` signs the app it builds ad hoc,** even where `LEADERTAPE_SIGN_IDENTITY` is set. `mac/build.sh` and
   `mac/check.sh` run by hand use that identity if it's there: unset it first, unless you're the maintainer.

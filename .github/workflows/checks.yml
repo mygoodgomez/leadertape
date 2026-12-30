@@ -1,10 +1,9 @@
 # The checks AGENTS.md asks for ("Checking a change"), on GitHub's runners, by hand only: Actions, Checks, Run workflow. A
-# pull request's are run on the developer Mac by checks.sh, which posts "Checks on a Mac", the status the ruleset on main
-# requires: a run here is what a clean machine makes of a branch, with the ffmpeg the app ships. For main before a
+# pull request gets "Checks on a Mac" from checks.sh on a Mac or the separate pr-on-mac.yml workflow. This workflow
+# checks a branch on a clean machine with the ffmpeg the app ships. For main before a
 # release (docs/releasing.md), and for a pull request that isn't to be run on the Mac (pushed to a branch here). A
-# failed job fails the run, which shows on the commit it ran on. What no runner can do stays on the developer Mac: what's
-# looked at by eye, a real interface, mac/check.sh until it's reliable here, and everything to do with signing and
-# releasing. No secrets: nothing here signs, releases or asks Discogs.
+# failed job fails the run, which shows on the commit it ran on. Visual checks, real interfaces and releases stay
+# on the developer Mac. A native window check needs a working desktop. No release credentials are used here.
 #
 # Not on every push to main: a free repo's few macOS runners often had no Mac to give, and a run failed though no test
 # did, so a failure said nothing.
