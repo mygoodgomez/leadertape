@@ -12,7 +12,7 @@ from leadertape.server.app import create_app
 import takes as T
 from api_client import BOTH_SIDES, SIDE_A
 from conftest import offline
-from e2e import STARTS, host_calls, in_review, resize, serve, shoot, until
+from e2e import STARTS, host_calls, in_review, preview_loaded, resize, serve, shoot, until
 
 ROW = "Recorded one side at a time? Add the next side to this rip: the release is fitted across the recordings, in order. Or drop a file here."
 
@@ -69,13 +69,19 @@ def test_the_next_side_is_added_in_the_browser(app_server, side_files, page):
     row.get_by_role("button", name="Choose a file").click()
     panel = page.get_by_role("dialog", name="Choose a recording")
     panel.get_by_role("textbox", name="Path").fill(str(b))
-    panel.get_by_role("button", name="Choose").click()
+    peaks = f"{app_server}api/jobs/{rip}/peaks?n="
+    with page.expect_response(peaks + "0") as first, page.expect_response(peaks + "1") as second:
+        panel.get_by_role("button", name="Choose").click()
+    for drawing in (first.value, second.value):
+        assert drawing.ok, (drawing.url, drawing.status)
+        assert drawing.finished() is None
     expect(page.get_by_role("heading", name="Recordings", exact=True)).to_be_visible()
     expect(page.get_by_text("2 recordings // 2:52")).to_be_visible()
     listed = page.get_by_role("list", name="Recordings").get_by_role("listitem")
     expect(listed).to_have_text([re.compile(r"Recording 11:27TEST side A\.aif"), re.compile(r"Recording 21:25TEST side B\.aif")])
     expect(says).to_have_text(ROW)
     expect(page.get_by_text("Drawing the waveform")).to_have_count(0)
+    expect(page.get_by_text("No waveform", exact=False)).to_have_count(0)
     shoot(page, "99-two-recordings")
 
     # Each plays, by itself.
@@ -190,7 +196,8 @@ def test_a_missing_side_is_said_by_name_in_the_browser(app_server, side_files, t
     expect(page.get_by_text("Can't find “TEST side B.aif”.")).to_be_visible(timeout=15_000)
     expect(page.get_by_text("Can't find “TEST side A.aif”.")).to_have_count(0)
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()                     # (the review's open)
-    page.keyboard.press("Space")
+    with preview_loaded(page, app_server):
+        page.keyboard.press("Space")
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()                    # side A still plays
     page.get_by_role("button", name="Locate…").click()
     panel = page.get_by_role("dialog", name="Locate the recording")

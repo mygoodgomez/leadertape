@@ -12,7 +12,7 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import (AUDIO, PAGE, RECORDING, STARTS, files_box, host_calls, host_send, host_told, in_review, made, serve,
+from e2e import (AUDIO, PAGE, RECORDING, STARTS, files_box, host_calls, host_send, host_told, in_review, made, preview_loaded, serve,
                  shoot, shown_in_finder, their_recording)
 
 SHELL_TOKEN = "TEST-token-the-shell-made"
@@ -84,7 +84,8 @@ def test_the_page_in_the_app_is_given_the_token_by_the_shell_in_the_browser(shel
     # The recording, played through the page's audio, and a cover chosen and shown.
     page.get_by_role("button", name="Back to review").click()
     play = page.get_by_role("button", name="Play", exact=True)
-    play.click()
+    with preview_loaded(page, server):
+        play.click()
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()
     page.keyboard.press("Space")
     cover = tmp_path / "TEST sleeve.png"

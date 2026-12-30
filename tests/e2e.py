@@ -22,6 +22,7 @@ import shutil
 import signal
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -588,6 +589,17 @@ def shown_in_finder(page, shown, want):
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
+
+
+@contextmanager
+def preview_loaded(page, server):
+    """Wait for the open rip's audio to arrive before checking what the player does with it."""
+    job = page.url.split("/")[-1]
+    audio = f"{server}api/jobs/{job}/audio?"
+    with page.expect_response(lambda r: r.request.method == "GET" and r.url.startswith(audio)) as preview:
+        yield
+    assert preview.value.ok, preview.value.status
+    assert preview.value.finished() is None
 
 
 def cursor(button) -> str:
