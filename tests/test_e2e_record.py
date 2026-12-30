@@ -509,6 +509,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     page.goto(record_server)
     monitor = page.get_by_role("button", name="Monitor", exact=True)
+    until_listening(page, record_server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(monitor).to_have_attribute("aria-pressed", "false")
     expect(monitor.locator("xpath=..")).to_have_attribute("aria-description", re.compile(r"direct monitoring"))
