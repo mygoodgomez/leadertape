@@ -103,11 +103,18 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     assert client.post(f"/api/jobs/{job_id}/render").json()["files"] == [first.name, second.name]
 
 
+@pytest.fixture(scope="module")
+def cleaned_pair(tmp_path_factory):
+    """The two tracks cleaned once per worker. Each stopped make gets a private copy of the cache."""
+    return tmp_path_factory.mktemp("cleaned-pair")
+
+
 @pytest.fixture
-def stopped_make(client, monkeypatch, tmp_path):
+def stopped_make(client, monkeypatch, tmp_path, cleaned_pair):
     """A make stopped once its first track (of two) is made: the client, the rip's id, its tracks' files, and which
     tracks have been encoded since, by title (a list, filled in as they are)."""
     from leadertape.rip import encoding
+    from leadertape.sound.cleanup import clean
     from conftest import make_recording
     real, go_on, encoded = encoding.encode_track, threading.Event(), []
     second = threading.Event()
@@ -122,14 +129,24 @@ def stopped_make(client, monkeypatch, tmp_path):
         return real(it, *a, **k)
     monkeypatch.setattr(encoding, "encode_track", held)
     jobs = client.app.state.jobs
-    # Short tracks so that even with several makes cleaning at once, the second reaches the encoder in time.
-    rec = make_recording(tmp_path / "inbox" / "TEST short.aif", ((1, 0.0005, 0), (12, 0.3, 220), (3, 0.0001, 0),
-                                                                 (10, 0.3, 330), (2, 0.0005, 0)))
-    job_id = start(client, recording=rec.name, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:12\nA2  Second  0:10\n")
+    # Two short tracks with the gap quieter than the end of the recording.
+    rec = make_recording(tmp_path / "inbox" / "TEST short.aif", ((1, 0.0005, 0), (6, 0.3, 220), (3, 0.0001, 0),
+                                                                 (6, 0.3, 330), (2, 0.0005, 0)))
+    job_id = start(client, recording=rec.name, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:06\nA2  Second  0:06\n")
     assert (now := wait(client, job_id, ("review", "failed")))["status"] == "review", now["error"]
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"declick": "normal", "dehiss": 6},
                                                            "output": {"formats": ["mp3", "flac"]}})
     assert r.status_code == 200, r.text
+
+    # Get the real declick and dehiss out of the timed wait for the encoder. Keep their counts for the report.
+    plan = jobs.plan_to_make(job_id)
+    on, = plan.sources
+    by = plan.cleaning_of(on)
+    cleaner = clean.Cleaner(on.path, cleaned_pair, by.stages, by.gap, [], by.noise)
+    for it in plan.items:
+        cleaner.span(on.own(it.segment.cut_start), on.own(it.segment.cut_end))
+    shutil.copytree(cleaned_pair, on.cache, dirs_exist_ok=True)
+
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     deadline = time.monotonic() + 60
     while not second.wait(0.02):
@@ -181,7 +198,7 @@ def test_a_stopped_make_goes_on_with_the_tracks_left(stopped_make):
 
 @pytest.mark.parametrize("change", [
     {"tags": {"0": {"title": "First (Edit)"}}}, {"tags": {"1": {"title": "Second (Edit)"}}}, {"eq": {"bell_db": 2.0}},
-    {"trims": {"1": {"start": 16.5}}}, {"output": {"formats": ["mp3", "flac"], "mp3": "256"}},
+    {"trims": {"1": {"start": 10.5}}}, {"output": {"formats": ["mp3", "flac"], "mp3": "256"}},
 ], ids=["its title", "the other's title", "the EQ", "a start", "the bitrate"])
 def test_a_stopped_make_is_made_whole_once_the_review_changes(stopped_make, change):
     client, job_id, _, encoded = stopped_make
