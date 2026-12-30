@@ -104,30 +104,39 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
 
 
 @pytest.fixture
-def stopped_make(client, monkeypatch):
+def stopped_make(client, monkeypatch, tmp_path):
     """A make stopped once its first track (of two) is made: the client, the rip's id, its tracks' files, and which
     tracks have been encoded since, by title (a list, filled in as they are)."""
     from leadertape.rip import encoding
+    from conftest import make_recording
     real, go_on, encoded = encoding.encode_track, threading.Event(), []
+    second = threading.Event()
 
     def held(it, *a, **k):
-        deadline = time.monotonic() + 60
-        while it.out_title.startswith("Second") and not go_on.wait(0.02) and time.monotonic() < deadline:
-            events.checkpoint()
+        if it.out_title.startswith("Second"):
+            second.set()
+            deadline = time.monotonic() + 60
+            while not go_on.wait(0.02) and time.monotonic() < deadline:
+                events.checkpoint()
         encoded.append(it.out_title)
         return real(it, *a, **k)
     monkeypatch.setattr(encoding, "encode_track", held)
     jobs = client.app.state.jobs
-    job_id = start(client)
+    # Short tracks so that even with several makes cleaning at once, the second reaches the encoder in time.
+    rec = make_recording(tmp_path / "inbox" / "TEST short.aif", ((1, 0.0005, 0), (12, 0.3, 220), (3, 0.0001, 0),
+                                                                 (10, 0.3, 330), (2, 0.0005, 0)))
+    job_id = start(client, recording=rec.name, tracklist_text="Artist: TEST Artist\nAlbum: TEST EP\n\nA1  First   0:12\nA2  Second  0:10\n")
     assert (now := wait(client, job_id, ("review", "failed")))["status"] == "review", now["error"]
     r = client.patch(f"/api/jobs/{job_id}/plan", json={"cleanup": {"declick": "normal", "dehiss": 6},
                                                            "output": {"formats": ["mp3", "flac"]}})
     assert r.status_code == 200, r.text
     assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
     deadline = time.monotonic() + 60
-    while (now := jobs.get(job_id)).track != 2 or now.step != "encode":
+    while not second.wait(0.02):
+        now = jobs.get(job_id)
         assert now.status in ("queued", "rendering") and time.monotonic() < deadline, now
-        time.sleep(0.02)
+    now = jobs.get(job_id)
+    assert now.track == 2 and now.step == "encode", now
     client.post(f"/api/jobs/{job_id}/cancel")
     assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
     go_on.set()
@@ -172,7 +181,7 @@ def test_a_stopped_make_goes_on_with_the_tracks_left(stopped_make):
 
 @pytest.mark.parametrize("change", [
     {"tags": {"0": {"title": "First (Edit)"}}}, {"tags": {"1": {"title": "Second (Edit)"}}}, {"eq": {"bell_db": 2.0}},
-    {"trims": {"1": {"start": 39.5}}}, {"output": {"formats": ["mp3", "flac"], "mp3": "256"}},
+    {"trims": {"1": {"start": 16.5}}}, {"output": {"formats": ["mp3", "flac"], "mp3": "256"}},
 ], ids=["its title", "the other's title", "the EQ", "a start", "the bitrate"])
 def test_a_stopped_make_is_made_whole_once_the_review_changes(stopped_make, change):
     client, job_id, _, encoded = stopped_make
