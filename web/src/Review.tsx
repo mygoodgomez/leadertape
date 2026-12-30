@@ -34,7 +34,7 @@ import { countsText, releaseEnd, trackNumber, wellOff } from "./tracks";
 import {
   BRACKETED, Brackets, Button, cx, help, Icon, Segmented, showAndFlash, Spinner, Tag, TitleBar, Warn,
 } from "./ui";
-import { Waveform, type HandMark } from "./Waveform";
+import { Waveform, waveformHeight, type HandMark } from "./Waveform";
 
 const SPAN = 20;   // seconds shown around a track change
 // C while playing looks for the click just heard from this long before it was heard to this long after (a person
@@ -469,7 +469,8 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
               busy={playerState.loading ? loadingText(playing) : null} />
           ) : (
             // Made again if the cache was emptied, which for a long recording takes a while.
-            <div className="flex h-[220px] items-center justify-center gap-2 text-sm text-mute">
+            <div className="flex items-center justify-center gap-2 text-sm text-mute"
+              style={{ height: waveformHeight(plan.recordings.length) }}>
               {noPeaks ?? <><Spinner /> Drawing the waveform</>}
             </div>
           )}
@@ -518,7 +519,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
             </div>
           )}
         </div>
-        {closeUps && peaks && (
+        {closeUps && (
           <CloseUps peaks={peaks} duration={plan.duration} tracks={plan.tracks} joins={joined} selected={selected} draft={draft}
             problems={problems} onPick={hear} />
         )}

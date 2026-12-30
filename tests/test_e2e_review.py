@@ -837,6 +837,33 @@ def test_the_waveforms_menu_splits_joins_and_leaves_out_a_track_in_the_browser(s
     assert plan()["tracks"] == before
 
 
+@pytest.mark.looks("Review.tsx", "Waveform.tsx", "CloseUps.tsx")
+@pytest.mark.parametrize("folded", [False, True])
+def test_the_tracks_stay_put_as_the_waveform_appears_in_the_browser(server, page, folded):
+    """A click started on a track while the waveform is being drawn still opens that track."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    if folded:
+        page.add_init_script("localStorage.setItem('leadertape.close-ups', 'folded')")
+    held = []
+    page.route(f"{server}api/jobs/{job}/peaks", held.append)
+    with page.expect_request(f"{server}api/jobs/{job}/peaks"):
+        page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_role("button", name="Zoom out")).to_be_visible()
+    expect(page.get_by_text("Drawing the waveform")).to_be_visible()
+    track = page.get_by_role("button", name="Track 1: First")
+    track.scroll_into_view_if_needed()
+    box = track.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    for route in held:
+        route.continue_()
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()
+    assert track.bounding_box()["y"] == box["y"]
+    page.mouse.up()
+    expect(page.get_by_role("button", name="Which of the release's tracks it is")).to_be_visible()
+
+
 def test_a_track_too_long_is_split_at_its_gap_in_the_browser(server, page):
     """The release has one track, and the recording something after it: beside "End it at the gap", which leaves that out
     of every file, "Split at the gap", which gives it one of its own."""
