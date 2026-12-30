@@ -55,7 +55,15 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(record_server).text())[1]
     kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
+    checks = []
+
+    def started(request):
+        if request.url == record_server + "api/record" and request.method == "POST" and request.post_data_json["mode"] == "check":
+            checks.append(request.post_data_json)
+
+    page.on("request", started)
     for where in ("#/settings/recording", "#/"):
+        checks.clear()
         r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                              data={"record_device": None, "record_hostapi": None})
         assert r.ok, r.text()
@@ -72,6 +80,7 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # still listening
         page.goto(record_server + "#/rips")                       # left: it stops
         until_idle(page, record_server, 4)
+        assert len(checks) == 1, checks                          # saving didn't restart it
 
 
 def test_a_recording_makes_what_was_chosen_for_it_in_the_browser(record_server, page):

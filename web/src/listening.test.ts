@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
-import { stoppedAtOnce } from "./listening";
+import { checkKey, stoppedAtOnce } from "./listening";
+
+test("keeping the default input leaves the check alone, changing the interface or inputs starts another", () => {
+  const dev = { name: "Test input", hostapi: "Test" };
+  const implicit = { device: null, hostapi: null, first: 1 };
+  const kept = { device: dev.name, hostapi: dev.hostapi, first: 1 };
+  const key = checkKey(dev, implicit);
+  expect(checkKey(dev, kept)).toBe(key);
+  expect(checkKey({ ...dev, name: "Other" }, implicit)).not.toBe(key);
+  expect(checkKey({ ...dev, hostapi: "Other" }, implicit)).not.toBe(key);
+  expect(checkKey(dev, { ...kept, first: 3 })).not.toBe(key);
+});
 
 const error = "The interface, “Test input”, stopped at 0:00: was it unplugged or switched off, or did the Mac go to sleep?";
 

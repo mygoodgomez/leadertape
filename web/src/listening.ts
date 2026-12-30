@@ -13,6 +13,11 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { api, problem, type InputDevice, type RecordStatus } from "./api";
 import type { InputChoice } from "./interfaces";
 
+/** Keeping the default interface by name leaves the same check running on the same pair of inputs. */
+export function checkKey(dev: Pick<InputDevice, "name" | "hostapi">, choice: InputChoice): string {
+  return JSON.stringify([dev.name, dev.hostapi, choice.first]);
+}
+
 /** Whether a check running is on `dev` as this page would start one: its name, its own rate, its channels. */
 export function checkIsOn(status: RecordStatus, dev: InputDevice): boolean {
   return status.device === dev.name && status.rate === dev.default_rate && status.channels === Math.min(2, dev.channels);
@@ -54,7 +59,7 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
   const latest = useRef(status);
   latest.current = status;
   // (Not the rate: a check listens at the interface's own.)
-  const key = dev && choice ? JSON.stringify([choice.device, choice.hostapi, choice.first]) : null;
+  const key = dev && choice ? checkKey(dev, choice) : null;
   const phase = status?.phase, mode = status?.mode;
   const ours = !!status && !!dev && mode === "check" && phase === "checking" && mine.current && status.device === dev.name;
   const elsewhere = status && dev && mode === "check" && phase === "checking" && status.device !== dev.name && !mine.current
