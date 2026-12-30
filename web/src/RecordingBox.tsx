@@ -216,7 +216,7 @@ function useWave(job: Job, { n, length, working, joins = [] }: { n?: number; len
           style={working.line === "looking" ? undefined : { left: `${working.line * 100}%` }} />
       )}
       {!peaks && (
-        <span className="absolute inset-0 flex items-center justify-center gap-2 px-6 text-center text-sm text-mute">
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-6 text-center text-sm text-mute">
           {failed ? "No waveform: the recording can't be read." : <><Spinner /> Drawing the waveform</>}
         </span>
       )}
