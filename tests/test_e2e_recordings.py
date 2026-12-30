@@ -151,7 +151,9 @@ def test_two_recordings_are_one_timeline_in_the_review_in_the_browser(app_server
 
     # The strip: each across its part, over the tracks' numbers, on it.
     strip = page.get_by_role("group", name="Recordings")
-    first, second = strip.get_by_role("button").all()
+    buttons = strip.get_by_role("button")
+    expect(buttons).to_have_count(2)
+    first, second = buttons.nth(0), buttons.nth(1)
     expect(first).to_have_text("RECORDING 1 TEST side A.aif")
     expect(second).to_have_text("RECORDING 2 TEST side B.aif")
     one, two = first.bounding_box(), second.bounding_box()
