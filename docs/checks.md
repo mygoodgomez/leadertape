@@ -75,6 +75,7 @@ Logs and successful-step records live under `~/Library/Logs/leadertape-checks` o
 `$XDG_STATE_HOME/leadertape-checks` (normally `~/.local/state/leadertape-checks`) on Linux.
 `LEADERTAPE_CHECKS_DIR` overrides the directory. On Linux, it also provides a writable cache root
 unless you set your own cache paths. Temporary worktrees and test data are removed when the script exits.
+Linux puts pytest's scratch files inside the run directory and frees passing tests' audio as it goes.
 
 Linux limits numerical libraries to one thread per worker. The suite uses the smaller of the process
 CPU allowance and the container quota, rounded down to at least one worker. Set

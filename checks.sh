@@ -192,6 +192,9 @@ LOG="$LOGS/$PR-${SHA:0:12}-$(date +%Y%m%d-%H%M%S)-$$.log"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/leadertape-checks.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
 TREE=$WORK/leadertape
+# A full suite can leave over 14 GB of synthetic audio in pytest's last three sessions.
+# Keep Linux check files inside this run, away from other pytest sessions on the host.
+if [ "$OS" = Linux ]; then export TMPDIR=$WORK; fi
 export LEADERTAPE_HOME=$WORK/home LEADERTAPE_CACHE=$WORK/cache LEADERTAPE_ENV=$WORK/.env
 PASSED=$WORK/passed
 
@@ -312,6 +315,7 @@ step() {     # name, command...: beside the rest, unless it passed before
 export LEADERTAPE_REQUIRE_E2E=1
 if [ -n "$BASE" ]; then export LEADERTAPE_CHANGED_SINCE=$BASE; fi
 SUITE=(.venv/bin/pytest -q -rfEs --ignore=tests/test_release.py)
+if [ "$OS" = Linux ]; then SUITE+=(-o tmp_path_retention_policy=failed); fi
 workers=${LEADERTAPE_CHECK_WORKERS:-}
 if [ "$OS" = Linux ] && [ -z "$workers" ] && [ "$suite" = true ]; then
   need python3.13

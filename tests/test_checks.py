@@ -173,6 +173,10 @@ def check_pr(tmp_path, monkeypatch):
     executable(repo / "site/check.sh", """
 echo "$PWD" >> "$CHECK_TEST/runs"
 test "$LEADERTAPE_HOME" != "$HOME"
+if [ "$CHECK_OS" = Linux ]; then
+  test "$TMPDIR/home" = "$LEADERTAPE_HOME"
+  echo "$TMPDIR" >> "$CHECK_TEST/temp"
+fi
 test ! -f "$CHECK_TEST/fail"
 """)
     git("add", "site/check.sh")
@@ -233,6 +237,7 @@ def test_results_belong_to_the_platform_and_commit(check_pr, tmp_path, monkeypat
     last = (tmp_path / "statuses").read_text().splitlines()[-1]
     assert "context=Checks on a Mac" in last and git("rev-parse", "HEAD") in last
     assert not any(Path(p).exists() for p in (tmp_path / "runs").read_text().splitlines())
+    assert not any(Path(p).exists() for p in (tmp_path / "temp").read_text().splitlines())
 
 
 def test_an_unavailable_mac_check_cant_pass(check_pr, tmp_path, monkeypatch):
