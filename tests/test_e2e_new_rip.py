@@ -67,7 +67,9 @@ def test_choose_a_file_stays_put_as_the_recordings_folder_appears_in_the_browser
     assert at_rest(button)["y"] == pressed["y"]
     with page.expect_file_chooser() as dialog:
         page.mouse.up()
-    dialog.value.set_files(tmp_path / "inbox" / RECORDING)
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/jobs")) as made:
+        dialog.value.set_files(tmp_path / "inbox" / RECORDING)
+    assert made.value.ok, made.value.text()
     expect(page).to_have_url(re.compile(r"#/rip/"))
 
 
