@@ -218,8 +218,11 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(box).to_have_value("Artist: TEST Name\nA1 First 0:35\nB1 Second 0:20")
     expect(question).to_be_hidden()
     expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
-    with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
+    url = f"{server}api/jobs/{page.url.split('/')[-1]}/tracklist"
+    with page.expect_response(lambda r: r.url == url and r.request.method == "PUT"
+                              and r.request.post_data_json.get("text") == PAGE) as saved:
         box.fill(PAGE)                                            # saved a moment after it's typed
+    assert saved.value.ok, saved.value.text()
     expect(find).to_be_enabled()
     shoot(page, "1c-what-was-it")
     page.reload()                                                 # kept on the rip as it's typed
@@ -232,6 +235,53 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
+
+
+def test_an_earlier_read_cant_clear_the_release_info_just_saved_in_the_browser(server, page):
+    """An empty tracklist asked for before the edit arrives after the save. A later edit elsewhere still shows."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    headers = {"x-leadertape-token": token}
+    made = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert made.ok, made.text()
+    job = made.json()["id"]
+    url = f"{server}api/jobs/{job}/tracklist"
+    page.goto(f"{server}#/rip/{job}")
+    box = page.get_by_label("Release info")
+    expect(box).to_be_editable()
+    find = page.get_by_role("button", name="ID tracks", exact=True)
+    expect(find).to_be_disabled()
+    held = []
+
+    def hold_read(route):
+        if route.request.method == "GET":
+            held.append(route)
+            page.evaluate("window.readHeld = true")
+        else:
+            route.continue_()
+
+    page.route(url, hold_read)
+    poll = "document.dispatchEvent(new Event('visibilitychange'))"
+    page.evaluate(poll)
+    page.wait_for_function("window.readHeld")
+    old = held[0].fetch()
+    assert old.ok and not old.json()["text"]
+    with page.expect_response(lambda r: r.url == url and r.request.method == "PUT") as saved:
+        box.fill(PAGE)
+    assert saved.value.ok, saved.value.text()
+    expect(find).to_be_enabled()
+    with page.expect_response(url) as read:
+        held[0].fulfill(response=old)
+    read.value.finished()
+    at_rest(box)
+    assert box.input_value() == PAGE and find.is_enabled()
+
+    later = PAGE.replace("TEST EP", "TEST LP")
+    edited = page.request.put(url, headers=headers, data={"text": later})
+    assert edited.ok, edited.text()
+    page.unroute(url)
+    page.evaluate(poll)
+    expect(box).to_have_value(later)
 
 
 def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page):
