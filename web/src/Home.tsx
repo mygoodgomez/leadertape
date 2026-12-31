@@ -191,7 +191,7 @@ export function NewRipPage() {
           {notice && <p className="mb-4 text-xs text-ink-2">{notice}</p>}
           <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-label="Choose a file"
             onChange={(e) => { add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-          <div className="flex flex-1 flex-col items-center justify-center border border-dashed border-line-strong px-3 py-4 text-center">
+          <div className="flex flex-1 flex-col items-center justify-start border border-dashed border-line-strong px-3 py-4 text-center">
             <Icon name="folder" className="size-5" />
             <p className="mt-2 text-sm font-bold">Drop a recording here</p>
             <p className="mt-1 text-sm text-mute">WAV, AIFF, FLAC or MP3, one at a time</p>

@@ -61,7 +61,12 @@ const RIGHT_CLICK_MIN = 0.01;                 // ...and at least this far (s)
 // The flag where one recording ends and the next begins, along the bottom too.
 const NEXT = "NEXT RECORDING";
 // The overview: the waveform alone. Where each track starts and ends is the boxes over it (Names, below).
-const OVER_H = 43;
+const OVER_H = 43, AXIS_H = 18, ROW_H = 18;
+
+/** Leave the tracks where they are when the drawing arrives, including the strip over the names if there's one. */
+export function waveformHeight(recordings: number): number {
+  return (recordings > 1 ? 2 : 1) * ROW_H + OVER_H + DETAIL_H + AXIS_H;
+}
 
 function niceStep(span: number, width: number) {
   const target = span / Math.max(1, width / 90);
@@ -93,7 +98,6 @@ export function Waveform(props: Props) {
     return () => clearTimeout(t);
   }, [trimDrag?.saving]);
   const panning = useRef(false);
-  const AXIS_H = 18;
 
   // The tracks as drawn: with a start or end being dragged (or nudged) where it's been taken to. Past where
   // this track's file can end (or start), the other track's edge goes along if it's in the way.
@@ -529,7 +533,7 @@ const HATCH = "repeating-linear-gradient(-45deg, var(--line-strong) 0 1px, trans
 /** Over the tracks, which recording is which, each across its part of the timeline. One brings where it starts into view. */
 function Strip({ recordings, duration, onPick }: { recordings: PlanRecording[]; duration: number; onPick: (r: PlanRecording) => void }) {
   return (
-    <div role="group" aria-label="Recordings" className="relative h-[18px] overflow-hidden border-b border-ink text-scale">
+    <div role="group" aria-label="Recordings" className="relative overflow-hidden border-b border-ink text-scale" style={{ height: ROW_H }}>
       {recordings.map((r, i) => {
         const end = recordings[i + 1]?.at ?? duration;
         return (
@@ -559,7 +563,7 @@ function Names({ tracks, duration, current, onPick }: {
   }
   if (from < duration) gaps.push([from, duration]);
   return (
-    <div className="relative h-[18px] overflow-hidden border-b border-ink text-scale">
+    <div className="relative overflow-hidden border-b border-ink text-scale" style={{ height: ROW_H }}>
       {gaps.map(([a, b]) => (
         <span key={a} aria-hidden className="absolute inset-y-0" style={{ left: at(a), width: span(a, b), backgroundImage: HATCH }} />
       ))}
