@@ -254,7 +254,7 @@ const FLOURISH_EVERY_MS = 5000;         // and again, while it's up
 
 /** Over Done's files: the check in an ink square, what was made ("4 MP3s made", "24:12 // 58 MB"), and at the right the
  * folder it's in (one for each release, with several), which shows it in the Finder. From the check, a flourish runs out
- * across the dots (Paper.tsx), one of the five picked when this appears, the same one again every five seconds from
+ * across the dots (Paper.tsx), one picked when this appears, the same one again every five seconds from
  * wherever the check is then, until it goes. None under Reduce motion. */
 function Made({ plan, onReveal }: { plan: Plan; onReveal: (file?: string) => void }) {
   const check = useRef<HTMLSpanElement>(null);

@@ -51,8 +51,10 @@ const mix = ([calm, lively], energy) => calm + (lively - calm) * energy;
 // leading edge, then +, then ·. Burst: sixteen straight rays, each a comet with a bright head and a fading tail.
 // Groove: a record's spiral groove unwinding outward, bright where it's got to, the groove behind it faint. Pinwheel:
 // sixteen comets on gently curving arms, a pinwheel given one spin. Sparks: Burst made irregular, sparks at scattered
-// angles, speeds and times, a few at a time; the quietest of the five.
-export const FLOURISHES = /** @type {const} */ (["ripple", "burst", "groove", "pinwheel", "sparks"]);
+// angles, speeds and times, a few at a time. The other six are described with their shapes below.
+export const FLOURISHES = /** @type {const} */ ([
+  "ripple", "burst", "groove", "pinwheel", "sparks", "shutter", "rosette", "patch-bay", "encore", "bloom", "stereo",
+]);
 /** @typedef {typeof FLOURISHES[number]} Flourish */
 const FLOURISH_FPS = 40;
 const FROM = 24;                // px from its point that a flourish starts: the success screen's check is 48 px square
@@ -89,6 +91,12 @@ function shapeOf(kind, seed) {
       return d < 260 ? 1 - (0.8 * d) / 260 : 0.12;
     } };
   }
+  if (kind === "shutter") return { life: 2.4, at: shutter };
+  if (kind === "rosette") return { life: 2.4, at: rosette };
+  if (kind === "patch-bay") return { life: 2.4, at: patchBay };
+  if (kind === "encore") return { life: 2.4, at: encore() };
+  if (kind === "bloom") return { life: 2.4, at: bloom };
+  if (kind === "stereo") return { life: 2.4, at: stereo };
   // Sparks: 28, in six goes up to 1.1 s apart, each at its own angle and speed (550 to 1300 px a second), a comet
   // with a short tail, fading out over its second.
   const sparks = Array.from({ length: 28 }, (_, k) => {
@@ -126,6 +134,103 @@ function rays(turn, bend, width, speed, tail) {
     const d = from + speed * t - arc(r);
     return d < 0 || d >= tail ? 0 : 1 - d / tail;
   };
+}
+
+/** Strength along a trail, d px behind its head. @param {number} d @param {number} length */
+function trail(d, length) {
+  return d < 0 ? 0 : Math.max(0, 1 - d / length);
+}
+
+/** A line with a bright centre and softer edges. @param {number} d @param {number} halfWidth */
+function band(d, halfWidth) {
+  return Math.max(0, Math.min(1, (halfWidth - Math.abs(d)) / (0.62 * halfWidth)));
+}
+
+/** Angle from the nearest of the evenly spaced arms. @param {number} angle @param {number} step */
+function offset(angle, step) {
+  return angle - step * Math.round(angle / step);
+}
+
+/** Shutter: rings 64 px apart, each broken into eight arcs, neighbouring rings turning opposite ways.
+ * @param {number} x @param {number} y @param {number} t */
+function shutter(x, y, t) {
+  const r = Math.hypot(x, y), ring = Math.round(r / 64);
+  const strength = trail(30 + 330 * t - r, 330) * band(r - 64 * ring, 20);
+  if (!strength) return 0;
+  const angle = Math.atan2(y, x) + (ring % 2 ? 1 : -1) * 0.88 * t;
+  return strength * (Math.abs(offset(angle, TAU / 8)) < 0.24 ? 1 : 0.08);
+}
+
+/** Rosette: ten overlapping circles, moving out and growing as they turn. Only the nearest circle and
+ * its neighbours can reach the dot. @param {number} x @param {number} y @param {number} t */
+function rosette(x, y, t) {
+  const r = Math.hypot(x, y), centre = 18 + 177 * t, radius = 0.68 * centre;
+  if (Math.abs(r - centre) > radius + 18) return 0;
+  const step = TAU / 10, angle = offset(Math.atan2(y, x) - 0.56 * t, step);
+  /** @param {number} a */
+  const circle = (a) => band(Math.hypot(r * Math.cos(a) - centre, r * Math.sin(a)) - radius, 18);
+  return Math.max(circle(angle), 0.94 * circle(angle - step), 0.94 * circle(angle + step),
+                  0.53 * circle(Math.abs(angle) - 2 * step));
+}
+
+/** Patch bay: five paths in each quarter, branching off the same line at right angles. Two pulses follow
+ * each path, starting a little later on each successive one. @param {number} x @param {number} y @param {number} t */
+function patchBay(x, y, t) {
+  const u = Math.abs(x), v = Math.abs(y);
+  let most = 0;
+  for (let i = 0; i < 5; i++) {
+    const first = 48 * (i + 1), across = 48 * (5 - i), last = 320 + 48 * i;
+    if ((u <= first && v < 10) || (Math.abs(u - first) < 10 && v <= across) ||
+        (Math.abs(v - across) < 10 && u >= first && u <= last) || (Math.abs(u - last) < 10 && v >= across)) {
+      const d = 530 * t - (u + v + 28 * i);
+      most = Math.max(most, trail(d + 32, 196), 0.9 * trail(d - 245, 126));
+    }
+  }
+  return most;
+}
+
+/** Encore: nine sparks that burst into smaller stars, falling in the spark's own coordinates.
+ * Work out the directions just once per flourish, as for Sparks. */
+function encore() {
+  const sparks = Array.from({ length: 9 }, (_, i) => {
+    const angle = TAU * i / 9 - 0.29;
+    return { dx: Math.cos(angle), dy: Math.sin(angle), length: 154 + 48 * (i % 4), turn: i };
+  });
+  /** @param {number} x @param {number} y @param {number} t */
+  return (x, y, t) => {
+    let most = 0;
+    for (const s of sparks) {
+      const along = x * s.dx + y * s.dy, across = y * s.dx - x * s.dy;
+      if (along >= 0 && along <= s.length) {
+        most = Math.max(most, trail(560 * t - along, 146) * band(across, 15));
+      }
+      const d = 560 * t - s.length;
+      if (d < 0 || d > 620) continue;
+      const u = along - s.length, v = across - 0.00054 * d * d, r = Math.hypot(u, v);
+      const strength = trail(8 + 0.52 * d - r, 87);
+      if (!strength) continue;
+      const off = r * Math.sin(offset(Math.atan2(v, u) - s.turn, TAU / 8));
+      most = Math.max(most, band(off, 14) * strength * Math.min(1, (620 - d) / 340));
+    }
+    return most;
+  };
+}
+
+/** Bloom: three waves with six petals each, turning slowly as they open.
+ * @param {number} x @param {number} y @param {number} t */
+function bloom(x, y, t) {
+  const edge = 1 + 0.23 * Math.cos(6 * Math.atan2(y, x) - 1.6 * t);
+  const d = FROM + 335 * t - Math.hypot(x, y) / edge;
+  return Math.max(trail(d, 76), 0.95 * trail(d - 115, 52), 0.6 * trail(d - 194, 43));
+}
+
+/** Stereo: two sets of rings, brighter where they cross, their centres moving apart.
+ * @param {number} x @param {number} y @param {number} t */
+function stereo(x, y, t) {
+  const shift = 162 * t, radius = 22 + 248 * t;
+  /** @param {number} d */
+  const rings = (d) => Math.max(trail(d, 60), 0.94 * trail(d - 88, 47), 0.65 * trail(d - 166, 40));
+  return Math.min(1, rings(radius - Math.hypot(x - shift, y)) + rings(radius - Math.hypot(x + shift, y)));
 }
 
 /** A steady pseudo-random number in [0, 1) for three whole numbers (Screens.swift's `hash` is the same).
