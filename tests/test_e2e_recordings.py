@@ -265,12 +265,15 @@ def test_side_b_is_recorded_again_in_the_browser(side_b_clips, page):
     """Side B clips: “Start side B again” keeps side A, and its rip has the box to record side B in at once. Recorded, it's
     the next side: the page says it's side B, and both sides' tracks are ID'd at Stop."""
     from playwright.sync_api import expect
+    from e2e import until_idle, until_listening
     server, side_b_as_it_should_be = side_b_clips
     resize(page, 1320, 840)
     page.goto(server)
     page.get_by_label("Release info").fill(FOUR)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    # The warning belongs to side B. Its tracks appear as soon as side A ends and stay up while B plays.
+    expect(page.get_by_role("list", name="Side B's tracks")).to_be_visible(timeout=40_000)
     again = page.get_by_role("button", name="Start side B again")
     expect(again).to_be_visible(timeout=40_000)
     expect(again).to_have_attribute("aria-description", re.compile("^The rip keeps what was recorded before this side"))
@@ -283,8 +286,11 @@ def test_side_b_is_recorded_again_in_the_browser(side_b_clips, page):
     assert job["status"] == "recorded" and len(job["recordings"]) == 1 and 140 < job["length"] < 147
     expect(page.get_by_role("button", name="Record the next side")).to_be_disabled()                 # (its box is open)
     shoot(page, "99-record-the-next-side")
+    # Let the level check start and release the input before opening a fresh one.
+    until_listening(page, server)
     page.get_by_role("button", name="Cancel", exact=True).click()
     expect(page.get_by_role("heading", name="Record the next side", exact=True)).to_have_count(0)
+    until_idle(page, server, 5)
     page.get_by_role("button", name="Record the next side").click()
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled(timeout=STARTS)
