@@ -2,11 +2,12 @@
 // anything to check about it is written at its row's end. A row opens on what can be done about that, the track's
 // tags, and its start and end; a heading, on the release's tags and cover.
 
-import { Fragment, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type Plan, type PlanCheck, type PlanRelease, type PlanTrack } from "./api";
 import { Cover } from "./Cover";
 import { clock, duration, signed } from "./format";
 import { CheckActions, KINDS, type Destination } from "./ReviewChecks";
+import { Saves } from "./reviewSaves";
 import { cleansTrack } from "./Cleanup";
 import { joining, partNumber, splitsAt, type TrackCommand } from "./arranging";
 import { edgeAt, edgeRange, runsInto, theEdge, type Edge, type EdgeRef } from "./edges";
@@ -225,12 +226,21 @@ function Field({ label, value, onCommit, className, inset }: {
   inset?: boolean;                                            // room at its end for a button
 }) {
   const [v, setV] = useState(value);
+  const saves = useContext(Saves);
+  const [refused, setRefused] = useState(false);
   useEffect(() => setV(value), [value]);
+  const commit = () => {
+    setRefused(false);
+    if (v.trim() !== value) void onCommit(v.trim())?.then((ok) => setRefused(!ok));
+  };
+  // Keep a refused title in the field to correct. Make can try it again without another keystroke.
+  useEffect(() => {
+    if (refused) return saves?.later(commit);
+  }, [refused, saves, v, value, onCommit]);
   return (
     <label className={cx("block min-w-0", className)}>
       <span className="text-xs text-mute">{label}</span>
-      <input value={v} onChange={(e) => setV(e.target.value)}
-        onBlur={() => v.trim() !== value && putBackIfRefused(onCommit(v.trim()), () => setV(value))}
+      <input value={v} onChange={(e) => setV(e.target.value)} onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           if (e.key === "Escape") { setV(value); (e.target as HTMLInputElement).blur(); }

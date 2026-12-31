@@ -22,6 +22,7 @@ import shutil
 import signal
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -153,7 +154,7 @@ def still_running(thing) -> bool:
 
 
 @pytest.fixture
-def browser():
+def browser_session():
     """A browser for each test, on a Playwright of its own, so nothing of one test's can reach the next. (One
     shared by a worker's tests was tried. An answer that came late for one test's page, closed by then, arrived
     during the next test and ended Playwright's loop there.) Started and stopped here, on the thread the tests run
@@ -161,7 +162,7 @@ def browser():
     ever: the driver's process is stopped instead, and the browser goes with it."""
     pw = playwright.sync_playwright().start()
     try:
-        yield getattr(pw, ENGINE).launch()
+        yield pw
     finally:
         if still_running(pw):
             pw.stop()                              # closes the browser too
@@ -170,6 +171,11 @@ def browser():
                 os.kill(pw._impl_obj._connection._transport._proc.pid, signal.SIGKILL)
             except Exception:  # noqa: BLE001  (Playwright's insides, which may change: it goes when the run ends)
                 pass
+
+
+@pytest.fixture
+def browser(browser_session):
+    return getattr(browser_session, ENGINE).launch()
 
 
 def timeouts_stop_the_test():
@@ -222,8 +228,8 @@ def new_context(browser, request):
         page.on("pageerror", threw)
         page.on("console", lambda m: console.append(f"page {n} {m.type}: {m.text}"))
 
-    def make(**options):
-        context = browser.new_context(**options)
+    def make(*, using=browser, **options):
+        context = using.new_context(**options)
         context.add_init_script(QUIET)
         context.on("page", watch)
         if folder:
@@ -498,6 +504,14 @@ def choose(page, path) -> None:
     dialog.value.set_files(path)
 
 
+@contextmanager
+def starting_rip(page):
+    """Choosing a file hands it to the page. Wait for the upload to make a rip before checking its page."""
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/jobs")) as made:
+        yield
+    assert made.value.ok, made.value.text()
+
+
 def until(page, server, job: str, status: str, timeout: float) -> None:
     """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
     deadline = time.monotonic() + timeout
@@ -588,6 +602,17 @@ def shown_in_finder(page, shown, want):
 
 
 AUDIO = "document.querySelector('audio[data-file]')"
+
+
+@contextmanager
+def preview_loaded(page, server):
+    """Wait for the open rip's audio to arrive before checking what the player does with it."""
+    job = page.url.split("/")[-1]
+    audio = f"{server}api/jobs/{job}/audio?"
+    with page.expect_response(lambda r: r.request.method == "GET" and r.url.startswith(audio)) as preview:
+        yield
+    assert preview.value.ok, preview.value.status
+    assert preview.value.finished() is None
 
 
 def cursor(button) -> str:

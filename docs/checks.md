@@ -29,10 +29,16 @@ xmllint. On a Mac the script prefers Homebrew's Python 3.13. For native checks s
 what it needs. Setup uses `.venv` and the project's development dependencies. If Python lacks
 `ensurepip`, install `uv` or the distribution's Python 3.13 venv package.
 
-On Linux install PortAudio and WebKit's system dependencies. On Debian or Ubuntu, the packages
+On Linux install PortAudio and the browser dependencies. On Debian or Ubuntu, the packages
 `libportaudio2`, `libxml2-utils` and `ffmpeg` provide the audio library, xmllint and ffmpeg tools.
-Playwright's `.venv/bin/playwright install-deps webkit` installs browser dependencies on supported
+Playwright's `.venv/bin/playwright install-deps webkit chromium` installs browser dependencies on supported
 distributions and may require administrator access. The checks never invoke sudo.
+
+Linux still runs the browser suite in WebKit. If a plain textarea in that browser has no working
+resize handle, the Release info test checks the field's sizing and scrolling in WebKit and requires
+a real mouse drag in Chromium. Setup uses `chromium` on the path or installs the Playwright headless
+shell. For a manual setup without system Chromium, run `.venv/bin/playwright install --only-shell chromium`.
+On a Mac the test always uses the original WebKit gesture.
 
 ### A Linux workspace without administrator access
 

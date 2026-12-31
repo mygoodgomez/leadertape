@@ -984,6 +984,8 @@ ok "“Quit and open Applications”: quit before the engine started, nothing le
 #   Sparkle, with N's rip, and its recording, as they were.
 # - Quitting while that update waits (N in the temporary folder again): asked as ever, and once Leadertape has quit,
 #   Sparkle installs N+1 without opening it. What was recorded is kept, and N+1 opened next has it.
+# open passes on checks.sh's folders ahead of LSEnvironment. Use the same folders as Sparkle's relaunch.
+export LEADERTAPE_HOME="$T/home" LEADERTAPE_CACHE="$T/cache" LEADERTAPE_ENV="$T/home/.env"
 U=$T/update
 UAPP=$U/Apps/Leadertape.app
 SPARKLE_DIR=$(./sparkle.sh)

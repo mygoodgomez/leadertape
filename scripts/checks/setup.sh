@@ -66,6 +66,8 @@ prepare() {
   if [ "$browsers" = true ]; then
     .venv/bin/playwright install webkit
     if [ "$OS" = Linux ]; then
+      # WebKit for Linux can lack a draggable textarea corner. The gesture still runs in Chromium.
+      if ! command -v chromium >/dev/null; then .venv/bin/playwright install --only-shell chromium; fi
       .venv/bin/python "$HERE/scripts/checks/playback.py"
     fi
   fi

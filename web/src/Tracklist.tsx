@@ -398,12 +398,20 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void, change
   const [text, setText] = useState<string | null>(null);         // null until it's loaded
   const [error, setError] = useState<string | null>(null);
   const saved = useRef<string | null>(null);
+  const revision = useRef(0);
+  const writing = useRef(0);
   const check = useCheck(text ?? "");
 
   useEffect(() => {
-    let live = true;
-    const load = () => api.tracklist(id).then((t) => {
-      if (!live) return;
+    let live = true, reading = false;
+    const load = async () => {
+      // A poll can return the old file after a save. Read one at a time, and only between saves.
+      if (reading || writing.current) return;
+      const before = revision.current;
+      reading = true;
+      const t = await api.tracklist(id).catch(() => null);
+      reading = false;
+      if (!live || !t || before !== revision.current) return;
       const server = (change ? t.waiting : t.text) ?? "";
       if (change) {
         setText((now) => now ?? t.waiting ?? change(t.text));
@@ -412,10 +420,11 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void, change
       }
       // The server keeps it as a file, ending in a newline: what's shown stays as it is when that's all that differs,
       // or the box would grow a line by itself a moment after a pick.
+      const prior = saved.current;
       setText((now) => (now === null ? server
-        : same(now, saved.current) && !same(now, server) ? server : now));
+        : same(now, prior) && !same(now, server) ? server : now));
       saved.current = server;
-    }).catch(() => {});
+    };
     load();
     const stop = change ? () => {} : everyWhileShown(load, 5000);
     return () => { live = false; stop(); };
@@ -425,6 +434,8 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void, change
 
   async function flush() {
     if (waiting === null) return;
+    ++revision.current;
+    ++writing.current;
     saved.current = waiting;
     setError(null);
     try {
@@ -432,6 +443,8 @@ export function useRipTracklist(id: string, onSaved?: (job: Job) => void, change
       onSaved?.(job);
     } catch (e) {
       setError(problem(e));                      // not sent again until it's changed
+    } finally {
+      --writing.current;
     }
   }
 

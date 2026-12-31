@@ -1,11 +1,12 @@
 // What the files and their folders are called, as blocks (nameBlocks.ts): for new rips in Settings, and for one rip in its
 // review's inspector. A change is saved as it's made, unless the engine says it can't be: then why is under it.
 
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { api, type NameExampleResult, type OutputSettings } from "./api";
 import { pathParts, pathText } from "./format";
 import { blockName, isField, marksFor, moved, offered, readName, withBlock, withMark, without, withText, writeName, type Block, type Name } from "./nameBlocks";
 import { Select } from "./Select";
+import { Saves } from "./reviewSaves";
 import { cx, help, Icon, Label, Row, Tip } from "./ui";
 
 const TIP = "Side and number is A1; Track number, 01; Date recorded, the recording's. One with nothing to say, such as a "
@@ -66,6 +67,7 @@ function LooksLike({ path, from }: { path: string; from: string }) {
  * is read again only when it isn't what was asked for (an undo, or a default the server filled in), so the answer to one
  * save never puts back what's been changed since. `refused`: why a name can't be saved. */
 function useNames(value: OutputSettings, onChange: (next: OutputSettings) => Promise<boolean>, refused: (why: NameExampleResult) => void) {
+  const saves = useContext(Saves);
   const [name, setName] = useState(() => readName(value.name, false));
   const [folder, setFolder] = useState(() => readName(value.folder, true));
   const latest = useRef(value);
@@ -81,10 +83,15 @@ function useNames(value: OutputSettings, onChange: (next: OutputSettings) => Pro
     asked.current = { name: value.name, folder: value.folder };
   }, [value.name, value.folder, answered]);
   /** Saves them, if they can be. Left empty, a name goes back to the default (the server fills it in). */
-  const save = async (change: { name?: Name; folder?: Name }) => {
+  const save = (change: { name?: Name; folder?: Name }) => {
     next.current = { name: writeName(change.name ?? name).trim(), folder: writeName(change.folder ?? folder).trim() };
     if (going.current) return;
+    const saving = send();
+    saves?.track(saving);   // Make waits for the name check too, before the save itself.
+  };
+  const send = async () => {
     going.current = true;
+    let saved = true;
     while (next.current) {
       const names: { name: string; folder: string } = next.current, before = asked.current;
       next.current = null;
@@ -92,12 +99,14 @@ function useNames(value: OutputSettings, onChange: (next: OutputSettings) => Pro
       const to = { ...latest.current, ...names };
       const now = await api.nameExample(to).catch(() => null);
       if (next.current) continue;                                                            // changed again meanwhile
-      if (now?.problem) { refused(now); continue; }
+      if (now?.problem) { refused(now); saved = false; continue; }
       asked.current = names;
-      if (!await onChange(to)) asked.current = before;
+      saved = await onChange(to);
+      if (!saved) asked.current = before;
     }
     going.current = false;
     setAnswered((n) => n + 1);
+    return saved;
   };
   return { name, setName, folder, setFolder, save };
 }

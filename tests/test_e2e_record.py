@@ -44,6 +44,7 @@ def test_record_waits_for_the_level_check_without_a_flicker_in_the_browser(serve
       }).observe(document, { subtree: true, childList: true, attributes: true });
     """)
     page.goto(server)
+    until_listening(page, server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # the check listening
     expect(page.get_by_role("button", name="Record", exact=True)).to_be_enabled()
     assert page.evaluate("window.recordWas") == ["greyed", "pressable"]
@@ -55,7 +56,15 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(record_server).text())[1]
     kept = lambda: page.request.get(record_server + "api/settings").json()["record_device"]
+    checks = []
+
+    def started(request):
+        if request.url == record_server + "api/record" and request.method == "POST" and request.post_data_json["mode"] == "check":
+            checks.append(request.post_data_json)
+
+    page.on("request", started)
     for where in ("#/settings/recording", "#/"):
+        checks.clear()
         r = page.request.put(record_server + "api/settings", headers={"x-leadertape-token": token},
                              data={"record_device": None, "record_hostapi": None})
         assert r.ok, r.text()
@@ -72,6 +81,7 @@ def test_keeping_the_macs_default_interface_in_the_browser(record_server, page):
         expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)   # still listening
         page.goto(record_server + "#/rips")                       # left: it stops
         until_idle(page, record_server, 4)
+        assert len(checks) == 1, checks                          # saving didn't restart it
 
 
 def test_a_recording_makes_what_was_chosen_for_it_in_the_browser(record_server, page):
@@ -387,10 +397,11 @@ def test_setting_splits_while_it_records_in_the_browser(record_server, page):
 
 # How a turning record turns: each running animation's name, length (ms), steps (a CSS animation's timing function
 # is its keyframes') and how many times it goes round.
-TURNS = """els => els.map((el) => el.getAnimations().map((a) => {
+TURNS = """els => Promise.all(els.map(el => Promise.all(el.getAnimations().map(async a => {
+    await a.ready;    // The tile can be present before WebKit has resolved the keyframes.
     const t = a.effect.getComputedTiming();
     return [a.animationName, a.playState, t.duration, a.effect.getKeyframes()[0].easing, t.iterations];
-}))"""
+}))))"""
 
 # Each record's turn: whether it's running, how far it's got (ms), and the angle it's drawn at. Read once a pause
 # has taken effect (a CSS pause lands on the next frame, and the turn's time runs on until it does).
@@ -508,6 +519,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     from playwright.sync_api import expect
     page.goto(record_server)
     monitor = page.get_by_role("button", name="Monitor", exact=True)
+    until_listening(page, record_server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     expect(monitor).to_have_attribute("aria-pressed", "false")
     expect(monitor.locator("xpath=..")).to_have_attribute("aria-description", re.compile(r"direct monitoring"))
@@ -524,6 +536,7 @@ def test_the_monitor_button_in_the_browser(record_server, page):
     expect(monitor).to_have_attribute("aria-pressed", "true")
     expect(page.get_by_text("Monitor", exact=True)).to_have_count(1)                # only the button
     expect(page.get_by_role("switch", name=re.compile("Monitor"))).to_have_count(0)
+    until_listening(page, record_server)
     expect(page.get_by_role("button", name="Measure again")).to_be_visible(timeout=15_000)
     page.mouse.move(*AWAY)
     shoot(page, "5b-settings-recording-monitor")

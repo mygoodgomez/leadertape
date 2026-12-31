@@ -3,6 +3,7 @@ being found. (The interface and recording are test_e2e_record.py's.)"""
 
 import re
 import shutil
+import sys
 
 import pytest
 
@@ -10,7 +11,8 @@ from leadertape.server.app import create_app
 
 from conftest import make_recording, offline
 from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, PAGE, RECORDING, WAITING_FOR_RIP, analysis_held, at_rest, choose, cursor,
-                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, tail_at, until, until_idle, until_true)
+                 files_box, found, held_at, in_review, live_jobs, notice_look, resize, serve, shoot, starting_rip, tail_at, until,
+                 until_idle, until_true)
 
 
 def test_rip_in_the_browser(server, tmp_path, page):
@@ -18,7 +20,8 @@ def test_rip_in_the_browser(server, tmp_path, page):
     The tests after this one go through each part in detail, each starting where it needs to (got to by the API)."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)              # (already in the Recordings folder: that one is used)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
@@ -40,6 +43,37 @@ def test_rip_in_the_browser(server, tmp_path, page):
     # Where they are is the way there: the folder, not a "Show in Finder" button.
     expect(page.get_by_role("button", name=re.compile(r"› out › TEST Artist - TEST EP$"))).to_be_visible()
     expect(page.get_by_role("button", name="Show in Finder")).to_have_count(0)
+
+
+@pytest.mark.looks("Home.tsx")
+def test_choose_a_file_stays_put_as_the_recordings_folder_appears_in_the_browser(server, tmp_path, page):
+    """The folder's path can take several lines. A click already started must still open the file dialog."""
+    from playwright.sync_api import expect
+    settings = page.request.get(server + "api/settings").json()
+    folder = tmp_path / ("A long folder name " * 10 + "for recordings")
+    settings["recordings_folder"] = str(folder)
+    held = []
+    page.route("**/api/settings", held.append)
+    page.goto(server)
+    button = page.get_by_role("button", name="Choose a file")
+    expect(page.get_by_text("The file is copied into the folder for recordings.")).to_be_visible()
+    page.evaluate("document.fonts.ready")
+    box = at_rest(button)
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    pressed = at_rest(button)
+    assert held
+    for route in held:
+        route.fulfill(json=settings)
+    page.unroute("**/api/settings")
+    expect(page.get_by_text(" › ".join(folder.parts[1:]))).to_be_visible()
+    assert at_rest(button)["y"] == pressed["y"]
+    with page.expect_file_chooser() as dialog:
+        page.mouse.up()
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/jobs")) as made:
+        dialog.value.set_files(tmp_path / "inbox" / RECORDING)
+    assert made.value.ok, made.value.text()
+    expect(page).to_have_url(re.compile(r"#/rip/"))
 
 
 def test_a_recording_is_copied_in_and_its_cue_sheet_goes_beside_it_in_the_browser(server, tmp_path, page):
@@ -157,7 +191,8 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     from playwright.sync_api import expect
     page.goto(server)
     # A recording ripped with the box empty is a rip at once, asking what it was.
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("heading", name="Release info", exact=True)).to_be_visible()
     recent = page.get_by_role("navigation", name="Sidebar").get_by_role("list", name="Recent").get_by_role("listitem")
@@ -218,8 +253,11 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(box).to_have_value("Artist: TEST Name\nA1 First 0:35\nB1 Second 0:20")
     expect(question).to_be_hidden()
     expect(page.get_by_text("read as 2 tracks", exact=True)).to_be_visible()
-    with page.expect_response(lambda r: r.url.endswith("/tracklist") and r.request.method == "PUT"):
+    url = f"{server}api/jobs/{page.url.split('/')[-1]}/tracklist"
+    with page.expect_response(lambda r: r.url == url and r.request.method == "PUT"
+                              and r.request.post_data_json.get("text") == PAGE) as saved:
         box.fill(PAGE)                                            # saved a moment after it's typed
+    assert saved.value.ok, saved.value.text()
     expect(find).to_be_enabled()
     shoot(page, "1c-what-was-it")
     page.reload()                                                 # kept on the rip as it's typed
@@ -232,6 +270,53 @@ def test_a_rip_with_no_tracklist_asks_what_it_was_in_the_browser(server, tmp_pat
     expect(in_review(page)).to_be_visible(timeout=60_000)
     expect(page.get_by_text("TEST Artist – TEST EP").first).to_be_visible()
     shoot(page, "2-review")
+
+
+def test_an_earlier_read_cant_clear_the_release_info_just_saved_in_the_browser(server, page):
+    """An empty tracklist asked for before the edit arrives after the save. A later edit elsewhere still shows."""
+    from playwright.sync_api import expect
+    token = re.search(r'name="leadertape-token" content="([^"]+)"', page.request.get(server).text())[1]
+    headers = {"x-leadertape-token": token}
+    made = page.request.post(server + "api/jobs", headers=headers, data={"recording": RECORDING})
+    assert made.ok, made.text()
+    job = made.json()["id"]
+    url = f"{server}api/jobs/{job}/tracklist"
+    page.goto(f"{server}#/rip/{job}")
+    box = page.get_by_label("Release info")
+    expect(box).to_be_editable()
+    find = page.get_by_role("button", name="ID tracks", exact=True)
+    expect(find).to_be_disabled()
+    held = []
+
+    def hold_read(route):
+        if route.request.method == "GET":
+            held.append(route)
+            page.evaluate("window.readHeld = true")
+        else:
+            route.continue_()
+
+    page.route(url, hold_read)
+    poll = "document.dispatchEvent(new Event('visibilitychange'))"
+    page.evaluate(poll)
+    page.wait_for_function("window.readHeld")
+    old = held[0].fetch()
+    assert old.ok and not old.json()["text"]
+    with page.expect_response(lambda r: r.url == url and r.request.method == "PUT") as saved:
+        box.fill(PAGE)
+    assert saved.value.ok, saved.value.text()
+    expect(find).to_be_enabled()
+    with page.expect_response(url) as read:
+        held[0].fulfill(response=old)
+    read.value.finished()
+    at_rest(box)
+    assert box.input_value() == PAGE and find.is_enabled()
+
+    later = PAGE.replace("TEST EP", "TEST LP")
+    edited = page.request.put(url, headers=headers, data={"text": later})
+    assert edited.ok, edited.text()
+    page.unroute(url)
+    page.evaluate(poll)
+    expect(box).to_have_value(later)
 
 
 def test_cancel_while_waiting_to_id_in_the_browser(record_server, tmp_path, page):
@@ -522,29 +607,58 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
     assert page.evaluate("window.said") is False
 
 
-def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page):
+def drag_corner(page, box, by):
+    at = box.bounding_box()
+    x, y = at["x"] + at["width"] - 3, at["y"] + at["height"] - 3
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + by, steps=10)
+    page.mouse.up()
+
+
+def has_resize_corner(page):
+    """Probe a plain textarea, independent of the app. Linux WebKit can lack a native resize handle."""
+    page.set_content('<textarea style="resize:vertical;height:40px"></textarea>')
+    box = page.locator("textarea")
+    before = box.bounding_box()["height"]
+    drag_corner(page, box, 60)
+    return box.bounding_box()["height"] > before
+
+
+def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page, browser_session, new_context):
     """The box's corner dragged up as far as it goes, empty or with three lines in it: it stays a line tall at least,
     as it is empty, and dragged down again it grows."""
+    if sys.platform == "linux" and page.context.browser.browser_type.name == "webkit" and not has_resize_corner(page):
+        # Check the actual field's CSS constraints in WebKit too. The gesture itself must
+        # still work in a browser with a handle. Never fall back on failure in the app.
+        check_release_box(server, page, native=False)
+        page.close()
+        chromium = browser_session.chromium.launch(executable_path=shutil.which("chromium"))
+        page = new_context(using=chromium, viewport={"width": 1200, "height": 900}).new_page()
+    check_release_box(server, page, native=True)
+
+
+def check_release_box(server, page, *, native):
     from playwright.sync_api import expect
     page.goto(server)
     # (The interface, once it's listed, makes the box above taller, and moves this one down.)
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     box = page.get_by_label("Release info")
-    one = box.bounding_box()["height"]
+    expect(box).to_have_css("resize", "vertical")
+    one = at_rest(box)["height"]
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
 
-    def drag(by):
-        at = box.bounding_box()
-        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3)      # the resize corner
-        page.mouse.down()
-        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3 + by, steps=10)
-        page.mouse.up()
+    def resize_by(by):
+        if native:
+            drag_corner(page, box, by)
+        else:
+            box.evaluate("(b, dy) => b.style.height = Math.max(0, b.offsetHeight + dy) + 'px'", by)
         return box.bounding_box()["height"]
 
-    assert drag(3 * line) > one + 2 * line                     # (the corner is where it's dragged from)
-    assert abs(drag(-6 * line) - one) < 1
+    assert resize_by(3 * line) > one + 2 * line
+    assert abs(resize_by(-6 * line) - one) < 1
     box.fill("one\ntwo\nthree")
-    assert abs(drag(-6 * line) - one) < 1
+    assert abs(resize_by(-6 * line) - one) < 1
     assert box.evaluate("b => b.scrollHeight > b.clientHeight")    # (the rest scrolls)
 
 
@@ -940,7 +1054,8 @@ def test_what_a_new_rip_will_make_in_the_browser(server, tmp_path, page):
     page.keyboard.press("Enter")
     expect(volume).to_have_text("VolumeAs recorded")
     was = page.request.get(server + "api/settings").json()
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     job = page.request.get(f"{server}api/jobs/{page.url.split('/')[-1]}").json()
     assert (job["settings"]["clean"], job["settings"]["loud"], job["settings"]["output"]["level"]) == ("light", False, "as-recorded")

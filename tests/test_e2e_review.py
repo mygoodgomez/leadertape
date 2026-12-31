@@ -3,12 +3,13 @@
 import os
 import re
 import shutil
+import sys
 
 import pytest
 
 from conftest import make_recording
-from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, files_box, found, in_review, live_jobs,
-                 pick, shoot, until, until_true)
+from e2e import (AWAY, DARK_INK, INKS, LIGHT_INK, ON_A_RUNNER, RECORDING, analysed, at_rest, files_box, found, in_review,
+                 live_jobs, pick, shoot, until, until_true)
 
 
 def canvas_inks(page):
@@ -52,10 +53,152 @@ def test_a_rip_in_review_once_the_cache_is_emptied_in_the_browser(server, tmp_pa
     assert page.request.get(plan_url).json()["tracks"][1]["starts_at"] == pytest.approx(before + 0.5, abs=0.002)
 
 
+def test_make_takes_the_last_nudge_in_the_browser(server, page):
+    """A run of nudges is one change to undo. Make takes the last move even before the keys have rested."""
+    from playwright.sync_api import expect
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    first = lambda: page.request.get(url).json()["tracks"][0]["starts_at"]
+    edit = lambda r: r.request.method == "PATCH" and r.url == url
+    assert first() == pytest.approx(0.78)
+    with page.expect_response(edit):
+        page.keyboard.press("Shift+ArrowLeft")
+        page.keyboard.press("Shift+ArrowLeft")
+    saved = page.get_by_text("Saved · Undo with ⌘Z")
+    expect(saved).to_be_visible()
+    assert first() == pytest.approx(0.58)
+    with page.expect_response(edit):
+        page.keyboard.press("Meta+z")
+    expect(page.get_by_text(re.compile(r"^\d+:\d\d // [\d.]+ kHz$"))).to_be_visible()
+    assert first() == pytest.approx(0.78)
+
+    with page.expect_response(edit):
+        page.keyboard.press("Shift+ArrowLeft")
+    expect(saved).to_be_visible()
+    assert first() == pytest.approx(0.68)
+    page.keyboard.press("Shift+ArrowLeft")
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    until(page, server, job, "done", timeout=60)
+    assert live_jobs(server).made_plan(job).items[0].segment.cut_start == pytest.approx(0.58)
+    assert first() == pytest.approx(0.58)
+
+
+def test_make_waits_for_the_title_in_the_browser(server, page):
+    """Hold the change on its way to the server. A refusal keeps the title here to correct. Once saved, the
+    file has the new name and tag."""
+    from mutagen.id3 import ID3
+    from playwright.sync_api import expect
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    page.get_by_role("button", name="Track 2: Second").click()
+    title = page.get_by_label("Title", exact=True)
+    make = page.get_by_role("button", name="Make 2 MP3s")
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.makes = 0;
+        window.fetch = async (url, options) => {
+            if (url.endsWith("/render")) window.makes++;
+            if (options?.method === "PATCH") {
+                const save = await new Promise(resolve => { window.answer = resolve; });
+                window.answer = null;
+                if (!save) return new Response(JSON.stringify({detail: "The title could not be saved."}), {status: 400});
+            }
+            return real(url, options);
+        };
+    }""")
+    for save, text in [(False, "Second try"), (True, "Final title")]:
+        title.fill(text)
+        if not save:                         # once sent already, once sent by leaving the field for Make
+            title.press("Enter")
+            page.wait_for_function("!!window.answer")
+        make.click()
+        expect(make).to_be_disabled()
+        page.wait_for_function("!!window.answer")
+        assert page.evaluate("window.makes") == 0
+        page.evaluate("save => window.answer(save)", save)
+        if not save:
+            expect(page.get_by_role("alert")).to_have_text("The title could not be saved.")
+            expect(make).to_be_enabled()
+            expect(title).to_have_value(text)
+            assert page.evaluate("window.makes") == 0
+            assert live_jobs(server).get(job).status == "review"
+    until(page, server, job, "done", timeout=60)
+    assert page.evaluate("window.makes") == 1
+    file = live_jobs(server).made_plan(job).items[1].file
+    assert file.name == "TEST Artist - Final title.mp3"
+    assert ID3(file)["TIT2"].text == ["Final title"]
+
+
+@pytest.mark.parametrize("change", ["name", "cover", "EQ"])
+def test_make_waits_for_the_inspector_or_cover_in_the_browser(server, page, tmp_path, change):
+    """A name is checked and a cover uploaded before the edit. The EQ wheel waits for a pause. Make must
+    wait for the whole change in each case."""
+    from mutagen.id3 import ID3
+    from playwright.sync_api import expect
+    from test_covers import image
+    url = analysed(page, server)
+    job = url.split("/")[-2]
+    make = page.get_by_role("button", name="Make 2 MP3s")
+    page.evaluate("""end => {
+        const real = window.fetch;
+        const hold = new Promise(resolve => { window.releaseSave = resolve; });
+        window.makes = 0;
+        window.fetch = async (url, options) => {
+            if (url.endsWith("/render")) window.makes++;
+            if (url.endsWith(end) && ["POST", "PATCH"].includes(options?.method)) {
+                window.held = true;
+                await hold;
+            }
+            return real(url, options);
+        };
+    }""", {"name": "/names/example", "cover": "/covers", "EQ": "/plan"}[change])
+    if change == "name":
+        out = page.locator("#output")
+        out.get_by_role("button", name=re.compile("^Output")).click()
+        out.get_by_role("button", name="Names and folder").click()
+        out.get_by_role("group", name="File name").get_by_role("button", name="Take out Artist").click()
+    elif change == "cover":
+        page.get_by_role("button", name="Edit the cover of TEST Artist – TEST EP").click()
+        cover = image(tmp_path / "TEST sleeve.png", 300, 200)
+        page.get_by_label("Choose a cover image").set_input_files(cover)
+    else:
+        graph = page.get_by_label(re.compile("^EQ: drag a dot"))
+        graph.scroll_into_view_if_needed()
+        # Scroll over the bell at 3 kHz, 0 dB, doubling its Q.
+        graph.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            el.dispatchEvent(new WheelEvent("wheel", {clientX: r.x + r.width * Math.log(3000/20) / Math.log(20000/20),
+                clientY: r.y + 47, deltaY: 400, bubbles: true, cancelable: true}));
+        }""")
+    make.click()
+    expect(make).to_be_disabled()
+    page.wait_for_function("!!window.held")
+    assert page.evaluate("window.makes") == 0
+    page.evaluate("window.releaseSave()")
+    until(page, server, job, "done", timeout=60)
+    assert page.evaluate("window.makes") == 1
+    made = live_jobs(server).made_plan(job)
+    file = made.items[0].file
+    if change == "name":
+        assert file.name == "First.mp3"
+    elif change == "cover":
+        assert ID3(file).getall("APIC")[0].data == cover.read_bytes()
+    else:
+        assert made.options.eq.bell_q == 2
+        assert page.request.get(url).json()["settings"]["eq"]["bell_q"] == 2
+
+
 def test_review_by_keyboard_in_the_browser(server, page):
     """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
     while its save is on its way; J and K go through the in and out points."""
     from playwright.sync_api import expect
+    # The selected flag draws paper-coloured text on ink. An antialiased letter can have
+    # exactly the other theme's ink colour. Use a distinct paper for this probe so any
+    # opposite ink still fails, down to one pixel. Both ink colours come from the real CSS.
+    if sys.platform == "linux":
+        page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.style.setProperty('--paper', 'var(--mute)');
+        })""")
     plan_url = analysed(page, server)
     first = lambda: page.request.get(plan_url).json()["tracks"][0]
     before = first()["starts_at"]
@@ -71,6 +214,9 @@ def test_review_by_keyboard_in_the_browser(server, page):
     page.wait_for_function(f"""(inks) => ({INKS})(inks).filter((c) => c.light || c.dark).every((c) => c.dark && !c.light)""",
                            arg=[LIGHT_INK, DARK_INK], polling=100, timeout=5_000)
     assert redrawn()
+    assert sum(c["dark"] for c in canvas_inks(page)) >= len(drawn)
+    if sys.platform == "linux":
+        page.evaluate("document.documentElement.style.removeProperty('--paper')")
     page.emulate_media(color_scheme="light")
 
     # With no track change to check, it opens on the first track's in point, 20 seconds around it and
@@ -837,6 +983,33 @@ def test_the_waveforms_menu_splits_joins_and_leaves_out_a_track_in_the_browser(s
     assert plan()["tracks"] == before
 
 
+@pytest.mark.looks("Review.tsx", "Waveform.tsx", "CloseUps.tsx")
+@pytest.mark.parametrize("folded", [False, True])
+def test_the_tracks_stay_put_as_the_waveform_appears_in_the_browser(server, page, folded):
+    """A click started on a track while the waveform is being drawn still opens that track."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    if folded:
+        page.add_init_script("localStorage.setItem('leadertape.close-ups', 'folded')")
+    held = []
+    page.route(f"{server}api/jobs/{job}/peaks", held.append)
+    with page.expect_request(f"{server}api/jobs/{job}/peaks"):
+        page.goto(f"{server}#/rip/{job}")
+    expect(page.get_by_role("button", name="Zoom out")).to_be_visible()
+    expect(page.get_by_text("Drawing the waveform")).to_be_visible()
+    track = page.get_by_role("button", name="Track 1: First")
+    track.scroll_into_view_if_needed()
+    box = track.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    for route in held:
+        route.continue_()
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()
+    assert track.bounding_box()["y"] == box["y"]
+    page.mouse.up()
+    expect(page.get_by_role("button", name="Which of the release's tracks it is")).to_be_visible()
+
+
 def test_a_track_too_long_is_split_at_its_gap_in_the_browser(server, page):
     """The release has one track, and the recording something after it: beside "End it at the gap", which leaves that out
     of every file, "Split at the gap", which gives it one of its own."""
@@ -909,7 +1082,8 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     nothing = page.get_by_text("Pick the release, paste its link or type its tracks. Nothing changes until “ID tracks”.")
     expect(nothing).to_be_visible()
     expect(find).to_be_disabled()
-    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") != solid      # (ID tracks is the solid one)
+    expect(make).to_be_visible()
+    expect(make).not_to_have_css("background-color", solid)      # (ID tracks is the solid one)
     expect(page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")).to_have_count(3)
     shoot(page, "review-change-search")
     box.fill("halden ross night shift")                         # (the remixes too)
@@ -933,7 +1107,7 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     expect(main.get_by_text("It kept the start/end points you set and the tracks you left out.", exact=True)).to_be_visible()
     expect(heading).to_contain_text("Halden Ross – Night Shift (Remixes)")
     expect(make).to_be_visible()                                # (the second's still left out)
-    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") == solid
+    expect(make).to_have_css("background-color", solid)
     expect(find).to_have_count(0)
     now = plan()["tracks"]
     assert (now[0]["starts_at"], now[0]["ends_at"], now[1]["make"]) == (1.5, 34.5, False)
@@ -1205,6 +1379,27 @@ def test_changing_the_release_is_cancelled_stopped_or_fails_in_the_browser(serve
     failed.get_by_role("button", name="Dismiss").click()
     expect(failed).to_have_count(0)
     assert plan() == before and waiting() is None
+
+
+def test_a_scroll_from_before_the_title_menu_opened_leaves_it_open_in_the_browser(server, page):
+    """Opening a track scrolls it into view. Its scroll event can reach the menu after the click on the arrow."""
+    from playwright.sync_api import expect
+    analysed(page, server)
+    expect(page.get_by_label(re.compile("^Zoomed view"))).to_be_visible()
+    page.get_by_role("button", name="Track 2: Second").click()
+    name = "Which of the release's tracks it is"
+    arrow = page.get_by_role("button", name=name)
+    at_rest(arrow)
+    arrow.click()
+    menu = page.get_by_role("menu", name=name)
+    expect(menu).to_be_visible()
+
+    main = page.get_by_role("main")
+    main.dispatch_event("scroll")                       # the earlier scroll, delivered late
+    at_rest(arrow)
+    expect(menu.get_by_role("menuitemradio", name="Second")).to_be_focused()
+    main.evaluate("el => el.scrollTop += el.scrollTop > 0 ? -40 : 40")
+    expect(menu).to_be_hidden()
 
 
 def test_which_of_the_releases_tracks_a_track_is_in_the_browser(server, page):

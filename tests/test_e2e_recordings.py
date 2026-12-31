@@ -12,7 +12,7 @@ from leadertape.server.app import create_app
 import takes as T
 from api_client import BOTH_SIDES, SIDE_A
 from conftest import offline
-from e2e import STARTS, host_calls, in_review, resize, serve, shoot, until
+from e2e import STARTS, host_calls, in_review, preview_loaded, resize, serve, shoot, until
 
 ROW = "Recorded one side at a time? Add the next side to this rip: the release is fitted across the recordings, in order. Or drop a file here."
 
@@ -69,13 +69,19 @@ def test_the_next_side_is_added_in_the_browser(app_server, side_files, page):
     row.get_by_role("button", name="Choose a file").click()
     panel = page.get_by_role("dialog", name="Choose a recording")
     panel.get_by_role("textbox", name="Path").fill(str(b))
-    panel.get_by_role("button", name="Choose").click()
+    peaks = f"{app_server}api/jobs/{rip}/peaks?n="
+    with page.expect_response(peaks + "0") as first, page.expect_response(peaks + "1") as second:
+        panel.get_by_role("button", name="Choose").click()
+    for drawing in (first.value, second.value):
+        assert drawing.ok, (drawing.url, drawing.status)
+        assert drawing.finished() is None
     expect(page.get_by_role("heading", name="Recordings", exact=True)).to_be_visible()
     expect(page.get_by_text("2 recordings // 2:52")).to_be_visible()
     listed = page.get_by_role("list", name="Recordings").get_by_role("listitem")
     expect(listed).to_have_text([re.compile(r"Recording 11:27TEST side A\.aif"), re.compile(r"Recording 21:25TEST side B\.aif")])
     expect(says).to_have_text(ROW)
     expect(page.get_by_text("Drawing the waveform")).to_have_count(0)
+    expect(page.get_by_text("No waveform", exact=False)).to_have_count(0)
     shoot(page, "99-two-recordings")
 
     # Each plays, by itself.
@@ -113,10 +119,16 @@ def test_a_side_added_in_a_browser_is_copied_in(server, side_files, tmp_path, pa
     page.goto(server)
     token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
     r = page.request.post(f"{server}api/jobs", headers={"x-leadertape-token": token}, data={"recording": str(side_files[0])})
-    page.goto(f"{server}#/rip/{r.json()['id']}")
+    assert r.ok, r.text()
+    rip = r.json()["id"]
+    page.goto(f"{server}#/rip/{rip}")
     with page.expect_file_chooser() as dialog:
         page.get_by_role("button", name="Choose a file").click()
-    dialog.value.set_files(side_files[1])
+    # The browser copies the file to the inbox before asking to add it to this rip.
+    recordings = f"{server}api/jobs/{rip}/recordings"
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url == recordings) as added:
+        dialog.value.set_files(side_files[1])
+    assert added.value.ok, added.value.text()
     expect(page.get_by_role("list", name="Recordings").get_by_role("listitem")).to_have_count(2)
     assert (tmp_path / "inbox" / "TEST side B.aif").is_file()
 
@@ -151,7 +163,9 @@ def test_two_recordings_are_one_timeline_in_the_review_in_the_browser(app_server
 
     # The strip: each across its part, over the tracks' numbers, on it.
     strip = page.get_by_role("group", name="Recordings")
-    first, second = strip.get_by_role("button").all()
+    buttons = strip.get_by_role("button")
+    expect(buttons).to_have_count(2)
+    first, second = buttons.nth(0), buttons.nth(1)
     expect(first).to_have_text("RECORDING 1 TEST side A.aif")
     expect(second).to_have_text("RECORDING 2 TEST side B.aif")
     one, two = first.bounding_box(), second.bounding_box()
@@ -190,7 +204,8 @@ def test_a_missing_side_is_said_by_name_in_the_browser(app_server, side_files, t
     expect(page.get_by_text("Can't find “TEST side B.aif”.")).to_be_visible(timeout=15_000)
     expect(page.get_by_text("Can't find “TEST side A.aif”.")).to_have_count(0)
     expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()                     # (the review's open)
-    page.keyboard.press("Space")
+    with preview_loaded(page, app_server):
+        page.keyboard.press("Space")
     expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible()                    # side A still plays
     page.get_by_role("button", name="Locate…").click()
     panel = page.get_by_role("dialog", name="Locate the recording")
@@ -252,12 +267,15 @@ def test_side_b_is_recorded_again_in_the_browser(side_b_clips, page):
     """Side B clips: “Start side B again” keeps side A, and its rip has the box to record side B in at once. Recorded, it's
     the next side: the page says it's side B, and both sides' tracks are ID'd at Stop."""
     from playwright.sync_api import expect
+    from e2e import until_idle, until_listening
     server, side_b_as_it_should_be = side_b_clips
     resize(page, 1320, 840)
     page.goto(server)
     page.get_by_label("Release info").fill(FOUR)
     page.get_by_role("button", name="Record", exact=True).click()
     expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    # The warning belongs to side B. Its tracks appear as soon as side A ends and stay up while B plays.
+    expect(page.get_by_role("list", name="Side B's tracks")).to_be_visible(timeout=40_000)
     again = page.get_by_role("button", name="Start side B again")
     expect(again).to_be_visible(timeout=40_000)
     expect(again).to_have_attribute("aria-description", re.compile("^The rip keeps what was recorded before this side"))
@@ -270,8 +288,11 @@ def test_side_b_is_recorded_again_in_the_browser(side_b_clips, page):
     assert job["status"] == "recorded" and len(job["recordings"]) == 1 and 140 < job["length"] < 147
     expect(page.get_by_role("button", name="Record the next side")).to_be_disabled()                 # (its box is open)
     shoot(page, "99-record-the-next-side")
+    # Let the level check start and release the input before opening a fresh one.
+    until_listening(page, server)
     page.get_by_role("button", name="Cancel", exact=True).click()
     expect(page.get_by_role("heading", name="Record the next side", exact=True)).to_have_count(0)
+    until_idle(page, server, 5)
     page.get_by_role("button", name="Record the next side").click()
     record = page.get_by_role("button", name="Record", exact=True)
     expect(record).to_be_enabled(timeout=STARTS)
