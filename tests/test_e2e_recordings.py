@@ -119,10 +119,16 @@ def test_a_side_added_in_a_browser_is_copied_in(server, side_files, tmp_path, pa
     page.goto(server)
     token = page.locator('meta[name="leadertape-token"]').get_attribute("content")
     r = page.request.post(f"{server}api/jobs", headers={"x-leadertape-token": token}, data={"recording": str(side_files[0])})
-    page.goto(f"{server}#/rip/{r.json()['id']}")
+    assert r.ok, r.text()
+    rip = r.json()["id"]
+    page.goto(f"{server}#/rip/{rip}")
     with page.expect_file_chooser() as dialog:
         page.get_by_role("button", name="Choose a file").click()
-    dialog.value.set_files(side_files[1])
+    # The browser copies the file to the inbox before asking to add it to this rip.
+    recordings = f"{server}api/jobs/{rip}/recordings"
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url == recordings) as added:
+        dialog.value.set_files(side_files[1])
+    assert added.value.ok, added.value.text()
     expect(page.get_by_role("list", name="Recordings").get_by_role("listitem")).to_have_count(2)
     assert (tmp_path / "inbox" / "TEST side B.aif").is_file()
 
