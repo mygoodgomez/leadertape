@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot
+from e2e import AUDIO, AWAY, FRAMES_BY_TIMER, ON_A_RUNNER, RECORDING, analysed, choose, cursor, files_box, made, shoot, starting_rip
 
 
 @pytest.mark.looks("Files.tsx", "Review.tsx", "ReviewTracks.tsx", "playhead.ts")
@@ -143,7 +143,8 @@ def test_the_recording_s_play_button_is_a_meter_in_the_browser(server, tmp_path,
     as a made file's does; under the pointer, the pause it is. No bars with motion reduced, or once it's paused."""
     from playwright.sync_api import expect
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     recording = page.locator("section", has=page.get_by_role("heading", name="Recording", exact=True))
     play = recording.get_by_role("button", name="Play")
@@ -201,6 +202,41 @@ def plays_on(page, where: str) -> None:
     assert not stood, f"the playhead stood still from {stood[0]} ms (of {len(run)} samples: {run})"
 
 
+def test_a_click_as_the_recording_waveform_appears_in_the_browser(server, tmp_path, page):
+    """The drawing arrives between pressing and releasing the mouse. The click still plays from there."""
+    from urllib.parse import parse_qs, urlsplit
+    from playwright.sync_api import expect
+    held = []
+    page.route("**/api/jobs/*/peaks", held.append)
+    page.goto(server)
+    expect(page.get_by_role("region", name="This rip will make")).to_be_visible()
+    with page.expect_request("**/api/jobs/*/peaks"):
+        choose(page, tmp_path / "inbox" / RECORDING)
+    wave = page.get_by_test_id("recording-wave")
+    drawing = wave.get_by_text("Drawing the waveform")
+    expect(drawing).to_be_visible()
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_enabled()
+    box = wave.bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + 20)
+    page.mouse.down()
+    assert wave.locator("canvas").evaluate("""el => {
+        const b = el.parentElement.getBoundingClientRect();
+        return document.elementFromPoint(b.x + b.width * 0.3, b.y + 20) === el;
+    }""")
+    for route in held:
+        route.continue_()
+    expect(drawing).to_have_count(0)
+    with page.expect_response(lambda r: "/audio?" in r.url) as preview:
+        page.mouse.up()
+    assert preview.value.ok, preview.value.status
+    start = parse_qs(urlsplit(preview.value.url).query)["start"][0]
+    assert float(start) == pytest.approx(0.3 * 61, abs=0.1)
+    line = wave.locator("[aria-hidden]").first
+    expect(line).to_be_visible()
+    x = line.bounding_box()["x"]
+    page.wait_for_function("([line, x]) => line.getBoundingClientRect().x > x", arg=[line.element_handle(), x], timeout=10_000)
+
+
 @pytest.mark.looks("player.ts", "playhead.ts", "RecordingBox.tsx", "Review.tsx", "ReviewTracks.tsx", "Waveform.tsx",
                    "wave.ts")
 def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server, tmp_path, page):
@@ -211,7 +247,8 @@ def test_a_click_on_the_waveform_plays_on_without_stopping_in_the_browser(server
     from playwright.sync_api import expect
     page.add_init_script(FRAMES_BY_TIMER)
     page.goto(server)
-    choose(page, tmp_path / "inbox" / RECORDING)
+    with starting_rip(page):
+        choose(page, tmp_path / "inbox" / RECORDING)
     expect(page).to_have_url(re.compile(r"#/rip/"))
     expect(page.get_by_role("button", name="Play")).to_be_enabled(timeout=15_000)
     wave = page.get_by_test_id("recording-wave")

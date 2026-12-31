@@ -70,7 +70,17 @@ function MenuList({ label, items, at, onClose }: {
       shut.current(false);
     };
     const gone = () => shut.current(false);
-    const scrolled = (e: Event) => { if (!ref.current?.contains(e.target as Node)) gone(); };      // (a long one scrolls itself)
+    const scrolled = (e: Event) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t)) return;            // a long menu scrolls itself
+      // Scrolling the button into view can send its scroll event after the click that opened the menu.
+      // If the button is still where it was clicked, the menu is still in place.
+      if (at.under && at.from?.isConnected && t.contains(at.from)) {
+        const r = at.from.getBoundingClientRect();
+        if (r.right === at.x && r.bottom === at.y && r.top === at.under.top) return;
+      }
+      gone();
+    };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", gone);

@@ -504,6 +504,14 @@ def choose(page, path) -> None:
     dialog.value.set_files(path)
 
 
+@contextmanager
+def starting_rip(page):
+    """Choosing a file hands it to the page. Wait for the upload to make a rip before checking its page."""
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/jobs")) as made:
+        yield
+    assert made.value.ok, made.value.text()
+
+
 def until(page, server, job: str, status: str, timeout: float) -> None:
     """Wait, asking the API, until the rip is `status`. A rip that fails or stops on the way fails the test there."""
     deadline = time.monotonic() + timeout

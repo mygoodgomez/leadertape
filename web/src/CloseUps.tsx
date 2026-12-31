@@ -14,7 +14,7 @@ import { cx, help, Icon } from "./ui";
 import { drawGaps, drawWave } from "./wave";
 
 const KEY = "leadertape.close-ups";
-const HEIGHT = 54;
+const HEIGHT = 54, LABEL_H = 19;
 const START_W = 75, INTO_W = 35;                 // the least room each has: "A1 start", and as much more for "A10 into A11"
 
 function storedOpen(): boolean {
@@ -41,7 +41,7 @@ export function useCloseUpsOpen(): [boolean, (open: boolean) => void] {
 /** `problems`: the edges that a check is about. `draft`: one being nudged, not saved yet. `joins`: where one recording ends and
  * the next begins (s). */
 export function CloseUps({ peaks, duration, tracks, joins, selected, draft, problems, onPick }: {
-  peaks: Peaks; duration: number; tracks: PlanTrack[]; joins: number[]; selected: EdgeRef | null; draft: EdgeAt | null;
+  peaks: Peaks | null; duration: number; tracks: PlanTrack[]; joins: number[]; selected: EdgeRef | null; draft: EdgeAt | null;
   problems: EdgeRef[]; onPick: (e: EdgeRef) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -54,22 +54,23 @@ export function CloseUps({ peaks, duration, tracks, joins, selected, draft, prob
     const [a, b] = [box.getBoundingClientRect(), el.getBoundingClientRect()];
     if (b.left < a.left + 10) box.scrollBy({ left: b.left - a.left - 40 });
     else if (b.right > a.right - 10) box.scrollBy({ left: b.right - a.right + 40 });
-  }, [selected?.track, selected?.edge]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selected?.track, selected?.edge, peaks]); // eslint-disable-line react-hooks/exhaustive-deps
   const live = draft ? withEdgeAt(tracks, draft, draft.t) : tracks;
   const edges = edgesOf(tracks);
   return (
-    <div className="relative border-t border-ink bg-hover">
+    // Lay out the row while the drawing loads too, including its scrollbar, without offering any of its buttons.
+    <div className={cx("relative border-t border-ink bg-hover", !peaks && "invisible")} inert={!peaks}>
       <Key k="J" className="-top-2.5 left-1" />
       <Key k="K" className="-top-2.5 right-1" />
       <div ref={row} role="group" aria-label="Close-ups of each track's start and end" className="flex gap-2 overflow-x-auto px-3 py-2">
         {runs(tracks).map((run) => (
           <div key={run[0].index} className="flex border border-ink bg-panel"
             style={{ flex: `${run.length + 1} 0 ${run.length * (START_W + INTO_W) + START_W - INTO_W}px` }}>
-            {edges.filter((e) => run.some((t) => t.index === e.track)).map((e) => (
+            {peaks ? edges.filter((e) => run.some((t) => t.index === e.track)).map((e) => (
               <CloseUp key={`${e.track}-${e.edge}`} peaks={peaks} duration={duration} joins={joins} tracks={live} track={live[e.track]} edge={e.edge}
                 selected={selected?.track === e.track && selected.edge === e.edge}
                 problem={problems.some((p) => p.track === e.track && p.edge === e.edge)} onPick={() => onPick(e)} />
-            ))}
+            )) : <div style={{ height: HEIGHT + LABEL_H }} />}
           </div>
         ))}
       </div>
@@ -116,7 +117,7 @@ function CloseUp({ peaks, duration, joins, tracks, track, edge, selected, proble
       <span ref={box} className="relative block overflow-hidden border-b border-line" style={{ height: HEIGHT }}>
         <canvas ref={canvas} className="absolute inset-0" />
       </span>
-      <span className="flex h-[19px] items-center justify-center gap-1.5 whitespace-nowrap">
+      <span className="flex items-center justify-center gap-1.5 whitespace-nowrap" style={{ height: LABEL_H }}>
         {problem && <Icon name="alert" className="size-3 shrink-0 text-accent-ink" />}{name}
       </span>
     </button>
