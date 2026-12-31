@@ -269,6 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if unseen {
             window.alphaValue = 0
             window.ignoresMouseEvents = true
+            // If another window covers this one, WebKit pauses animation frames and the page stops polling for activity.
+            window.level = .floating
             window.orderFront(nil)
         } else if NSApp.isHidden {
             window.orderFront(nil)      // launched hidden (`open -j`, a login item set to hide): it stays hidden, and
