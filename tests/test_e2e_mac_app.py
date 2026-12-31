@@ -226,6 +226,7 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     app's events: going to a page, the sidebar, full screen (no room for the window's buttons). ⌘, and ⌃⌘S are the
     app's menus' keys there, so the page leaves them to the app."""
     from playwright.sync_api import expect
+    from e2e import at_rest
     page.goto(fake_host_server + "#/rips")
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
     host_told(page, "ready")
@@ -236,13 +237,17 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     # The title bar: 38px, with the sidebar toggle to click, and nothing where the window's buttons are. The title,
     # "Leadertape" in the middle, is the window's: no link, and in no hole, so a press there moves the window and a
     # double-click zooms it, as on the rest of the bar.
+    # The first titleBar can be in the fallback font. The page reports the new widths on a frame after the font loads.
+    page.wait_for_function("document.fonts.status === 'loaded'", timeout=5_000)
+    toggle = page.locator("#sidebar-toggle")
+    at_rest(toggle)
     place = host_calls(page, "titleBar")[-1]["args"][0]
     # (Each hole in whole pixels, as the page rounds them: within a pixel of the box Playwright measures.)
     near = lambda el, holes: any(all(abs(h - v) <= 1 for h, v in zip(hole, (el["x"], el["y"], el["width"], el["height"])))
                                  for hole in holes)
     inside = lambda x, y, holes: any(h[0] <= x <= h[0] + h[2] and h[1] <= y <= h[1] + h[3] for h in holes)  # noqa: E731
     assert place["height"] == 38
-    assert near(page.locator("#sidebar-toggle").bounding_box(), place["holes"])
+    assert near(toggle.bounding_box(), place["holes"])
     assert all(h[0] >= 78 for h in place["holes"])
     banner = page.get_by_role("banner")
     expect(banner.get_by_role("link", name="Leadertape")).to_have_count(0)
@@ -259,7 +264,7 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     told = len(host_calls(page, "titleBar"))
     host_send(page, "window", fullscreen=True)
     page.wait_for_function(f"window.leadertapeHostCalls.filter((c) => c.name === 'titleBar').length > {told}")
-    assert near(page.locator("#sidebar-toggle").bounding_box(), host_calls(page, "titleBar")[-1]["args"][0]["holes"])
+    assert near(toggle.bounding_box(), host_calls(page, "titleBar")[-1]["args"][0]["holes"])
     host_send(page, "window", fullscreen=False)
     expect(page.locator("[data-window-buttons]")).to_have_count(1)
 
