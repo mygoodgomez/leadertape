@@ -381,11 +381,12 @@ def test_a_rip_s_bar_says_whose_it_is_and_how_far_along_in_the_browser(server, p
     assert bar.bounding_box() == box
 
 
-def test_an_unnamed_rip_has_one_name_everywhere_in_the_browser(server, page, monkeypatch):
+def test_an_unnamed_rip_has_one_name_everywhere_in_the_browser(server, new_context, monkeypatch, regional_clock):
     """A rip with no release info is called by when it was recorded, the same in the sidebar, in its bar and in a
     notification about it, which the server names (notices.py)."""
     from playwright.sync_api import expect
     from leadertape.server.notices import rip_name
+    page = new_context(viewport={"width": 1200, "height": 900}, locale="en-US").new_page()
     monkeypatch.setattr("leadertape.clock.region", lambda: "en_US")                       # as the browser's
     html = page.request.get(server).text()
     headers = {"x-leadertape-token": re.search(r'name="leadertape-token" content="([^"]+)"', html)[1]}

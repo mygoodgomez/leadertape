@@ -3,6 +3,7 @@ being found. (The interface and recording are test_e2e_record.py's.)"""
 
 import re
 import shutil
+import sys
 
 import pytest
 
@@ -522,29 +523,58 @@ def test_a_pick_shows_at_once_and_says_nothing_wrong_meanwhile_in_the_browser(se
     assert page.evaluate("window.said") is False
 
 
-def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page):
+def drag_corner(page, box, by):
+    at = box.bounding_box()
+    x, y = at["x"] + at["width"] - 3, at["y"] + at["height"] - 3
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + by, steps=10)
+    page.mouse.up()
+
+
+def has_resize_corner(page):
+    """Probe a plain textarea, independent of the app. Linux WebKit can lack a native resize handle."""
+    page.set_content('<textarea style="resize:vertical;height:40px"></textarea>')
+    box = page.locator("textarea")
+    before = box.bounding_box()["height"]
+    drag_corner(page, box, 60)
+    return box.bounding_box()["height"] > before
+
+
+def test_the_release_info_box_is_dragged_no_shorter_than_one_line_in_the_browser(server, page, browser_session, new_context):
     """The box's corner dragged up as far as it goes, empty or with three lines in it: it stays a line tall at least,
     as it is empty, and dragged down again it grows."""
+    if sys.platform == "linux" and page.context.browser.browser_type.name == "webkit" and not has_resize_corner(page):
+        # Check the actual field's CSS constraints in WebKit too. The gesture itself must
+        # still work in a browser with a handle. Never fall back on failure in the app.
+        check_release_box(server, page, native=False)
+        page.close()
+        chromium = browser_session.chromium.launch(executable_path=shutil.which("chromium"))
+        page = new_context(using=chromium, viewport={"width": 1200, "height": 900}).new_page()
+    check_release_box(server, page, native=True)
+
+
+def check_release_box(server, page, *, native):
     from playwright.sync_api import expect
     page.goto(server)
     # (The interface, once it's listed, makes the box above taller, and moves this one down.)
     expect(page.get_by_role("combobox", name="Interface")).to_have_text("Test input")
     box = page.get_by_label("Release info")
-    one = box.bounding_box()["height"]
+    expect(box).to_have_css("resize", "vertical")
+    one = at_rest(box)["height"]
     line = box.evaluate("b => parseFloat(getComputedStyle(b).lineHeight)")
 
-    def drag(by):
-        at = box.bounding_box()
-        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3)      # the resize corner
-        page.mouse.down()
-        page.mouse.move(at["x"] + at["width"] - 3, at["y"] + at["height"] - 3 + by, steps=10)
-        page.mouse.up()
+    def resize_by(by):
+        if native:
+            drag_corner(page, box, by)
+        else:
+            box.evaluate("(b, dy) => b.style.height = Math.max(0, b.offsetHeight + dy) + 'px'", by)
         return box.bounding_box()["height"]
 
-    assert drag(3 * line) > one + 2 * line                     # (the corner is where it's dragged from)
-    assert abs(drag(-6 * line) - one) < 1
+    assert resize_by(3 * line) > one + 2 * line
+    assert abs(resize_by(-6 * line) - one) < 1
     box.fill("one\ntwo\nthree")
-    assert abs(drag(-6 * line) - one) < 1
+    assert abs(resize_by(-6 * line) - one) < 1
     assert box.evaluate("b => b.scrollHeight > b.clientHeight")    # (the rest scrolls)
 
 

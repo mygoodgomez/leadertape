@@ -387,10 +387,11 @@ def test_setting_splits_while_it_records_in_the_browser(record_server, page):
 
 # How a turning record turns: each running animation's name, length (ms), steps (a CSS animation's timing function
 # is its keyframes') and how many times it goes round.
-TURNS = """els => els.map((el) => el.getAnimations().map((a) => {
+TURNS = """els => Promise.all(els.map(el => Promise.all(el.getAnimations().map(async a => {
+    await a.ready;    // The tile can be present before WebKit has resolved the keyframes.
     const t = a.effect.getComputedTiming();
     return [a.animationName, a.playState, t.duration, a.effect.getKeyframes()[0].easing, t.iterations];
-}))"""
+}))))"""
 
 # Each record's turn: whether it's running, how far it's got (ms), and the angle it's drawn at. Read once a pause
 # has taken effect (a CSS pause lands on the next frame, and the turn's time runs on until it does).

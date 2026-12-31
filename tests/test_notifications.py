@@ -346,7 +346,7 @@ def _name(created: str) -> str:
 
 
 @pytest.mark.parametrize(("region", "time", "december"), [("en_US", "9:06 PM", "Dec 7"), ("en_GB", "21:06", "7 Dec")])
-def test_a_rip_with_no_release_is_named_after_when_it_was_recorded(monkeypatch, region, time, december):
+def test_a_rip_with_no_release_is_named_after_when_it_was_recorded(monkeypatch, regional_clock, region, time, december):
     """As the page names it, the time and the day written as the Mac's region writes them: "Today, 9:06 PM" and "Dec 7,
     9:06 PM" in the United States, "Today, 21:06" and "7 Dec, 21:06" in Britain; a title, once there is one, wins."""
     import datetime as dt
