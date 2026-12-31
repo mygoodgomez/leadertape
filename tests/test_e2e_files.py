@@ -322,6 +322,66 @@ def test_going_on_with_a_stopped_make_in_the_browser(server, page, monkeypatch):
     expect(files_box(page)).to_contain_text("Second (Edit)")
 
 
+@pytest.mark.parametrize("answer", ["refused", "refused after leaving", "saved"])
+def test_a_nudge_when_leaving_review_for_a_stopped_make_in_the_browser(server, page, answer):
+    """Leaving Review sends a waiting nudge. Only Review retries it. A late refusal still says why
+    Carry on stopped, and the next press goes on with the saved start."""
+    from playwright.sync_api import expect
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    jobs.update(job, status="interrupted", stage="render")
+    page.goto(f"{server}#/rip/{job}")
+    page.get_by_role("button", name="Back to review").click()
+    expect(page.get_by_role("button", name="1 start", exact=True)).to_be_visible()
+    back = page.get_by_role("button", name="Back to where it got to")
+    carry = page.get_by_role("button", name="Carry on", exact=True)
+    url = f"{server}api/jobs/{job}/plan"
+    edits, held = [], []
+
+    def save(route):
+        if route.request.method != "PATCH":
+            return route.continue_()
+        edits.append(route.request.post_data_json)
+        if answer == "refused after leaving" and len(edits) == 1:
+            held.append(route)
+        elif answer == "saved":
+            route.continue_()
+        else:
+            route.fulfill(status=400, json={"detail": "Start could not be saved."})
+
+    page.route(url, save)
+    edit = lambda r: r.method == "PATCH" and r.url == url
+    if answer == "refused":
+        page.keyboard.press("Shift+ArrowLeft")
+        expect(page.get_by_role("alert")).to_have_text("Start could not be saved.")
+        with page.expect_response(lambda r: edit(r.request)):
+            carry.click()                         # retry the nudge without pressing the arrow again
+        expect(carry).to_be_enabled()
+        assert len(edits) == 2 and edits[0] == edits[1]
+        back.click()
+    else:
+        with page.expect_request(edit):
+            page.keyboard.press("Shift+ArrowLeft")
+            back.click()
+    expect(in_review(page)).to_be_hidden()
+    if answer == "refused after leaving":
+        carry.click()                             # the save is still on its way
+        expect(carry).to_be_disabled()
+        held[0].fulfill(status=400, json={"detail": "Start could not be saved."})
+        expect(page.get_by_role("alert")).to_have_text("Start could not be saved.")
+        expect(carry).to_be_enabled()
+        assert jobs.get(job).status == "interrupted"
+
+    retry = f"{server}api/jobs/{job}/retry"
+    with page.expect_request(lambda r: edit(r) or r.url == retry) as sent:
+        carry.click()
+    assert sent.value.url == retry
+    assert sent.value.response().ok
+    until(page, server, job, "done", timeout=60)
+    assert len(edits) == (2 if answer == "refused" else 1)
+    assert jobs.made_plan(job).items[0].segment.cut_start == pytest.approx(0.68 if answer == "saved" else 0.78)
+
+
 def test_the_whole_rip_as_one_file_in_the_browser(server, page, monkeypatch):
     """Its switch, under Cue sheet, says where it goes, and the line at the foot that there's one. It's one more to make: on
     the button, in the rows as they're made, on Stop, and among the files, where it plays. New rips have the switch in

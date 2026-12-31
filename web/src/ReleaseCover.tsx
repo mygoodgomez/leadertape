@@ -1,12 +1,13 @@
 // A release's cover in Edit release info: the image its files are tagged with, and choosing another.
 
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { api, problem, type PlanRelease } from "./api";
 import { Disc } from "./Cover";
+import { Saves } from "./reviewSaves";
 import { BRACKETED, Brackets, cx, help, Spinner, Warn } from "./ui";
 
 /** Choose release `release`'s cover: one kept with `api.keepCover` (its name), or null for the release's own. */
-export type OnCover = (release: string, cover: string | null, before: string | null) => void;
+export type OnCover = (release: string, cover: string | null, before: string | null) => Promise<boolean>;
 
 /** The cover a release's files are tagged with, shown whole, with its size. Another is chosen with the file
  * dialog or by dropping an image on it: a JPEG or PNG is tagged as it is (not cropped or resized); another image
@@ -19,20 +20,25 @@ export function ReleaseCover({ jobId, release, onCover }: { jobId: string; relea
   const input = useRef<HTMLInputElement>(null);
   const url = release.art_full_url;
 
-  const take = async (files: FileList | null | undefined) => {
+  const saves = useContext(Saves)!;
+  const take = (files: FileList | null | undefined) => {
     if (busy) return;
     const file = files?.[0];
     if (!file) {
       setError("Drop the image file itself, from the Finder.");
       return;
     }
+    saves.track(upload(file));
+  };
+  const upload = async (file: File) => {
     setBusy(true);
     setError(null);
     try {
       const { name } = await api.keepCover(jobId, file);
-      if (name !== release.cover) onCover(release.id, name, release.cover);
+      return name === release.cover || await onCover(release.id, name, release.cover);
     } catch (e) {
       setError(problem(e));
+      return false;
     } finally {
       setBusy(false);
     }
