@@ -5,6 +5,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -96,6 +97,28 @@ MACOS = "27.2"
 @pytest.fixture(autouse=True)
 def one_macos(monkeypatch):
     monkeypatch.setenv("LEADERTAPE_MACOS", MACOS)
+
+
+@pytest.fixture
+def regional_clock(monkeypatch):
+    """Use the native formatter on macOS. Elsewhere use Node's Intl for the same individual
+    date and time fragments. The app still chooses the templates and assembles the name."""
+    from leadertape import clock
+
+    def written(d, template):
+        options = {clock.TIME: "hour: 'numeric', minute: '2-digit'",
+                   clock.DAY: "day: 'numeric', month: 'short'",
+                   clock.DAY_AND_YEAR: "day: 'numeric', month: 'short', year: 'numeric'"}
+        script = f"""
+            const [locale, iso] = process.argv.slice(1);
+            const format = new Intl.DateTimeFormat(locale, {{ {options[template]} }});
+            process.stdout.write(format.format(new Date(iso)));
+        """
+        return subprocess.check_output(["node", "-e", script, clock.region().replace("_", "-"), d.isoformat()],
+                                       text=True).replace("\u202f", " ")
+
+    if sys.platform != "darwin":
+        monkeypatch.setattr(clock, "written", written)
 
 
 @pytest.fixture(autouse=True)

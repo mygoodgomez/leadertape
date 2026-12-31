@@ -321,9 +321,12 @@ def test_the_files_are_made_of_what_was_split_and_joined(plan):
     from mutagen.mp3 import MP3
     made = sorted(folder.glob("*.mp3"))
     assert len(made) == 3
-    long = {p.name: audio.probe(p)["duration"] for p in made}
+    # Check the music after decoding. The MP3 container includes encoder delay and padding.
+    rates = {p: audio.probe(p)["sample_rate"] for p in made}
+    assert all(rate > 0 for rate in rates.values())
     first = next(p for p in made if "First" in p.name)
-    assert long[first.name] == pytest.approx(63.4, abs=0.1)
+    rate = rates[first]
+    assert len(audio.decode_mono(first, sr=rate)) / rate == pytest.approx(63.4, abs=0.1)
     tags = MP3(next(p for p in made if "B2" in p.name)).tags
     assert str(tags["TIT2"]) == "B2" and "TRCK" not in tags and str(MP3(first).tags["TRCK"]) == "1/3"
     report = plan.report_file.read_text()

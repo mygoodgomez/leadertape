@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import sys
 
 import pytest
 
@@ -56,6 +57,13 @@ def test_review_by_keyboard_in_the_browser(server, page):
     """The canvases follow the system into dark; Play and Space; a nudge and ⌘Z, also before the nudge is sent and
     while its save is on its way; J and K go through the in and out points."""
     from playwright.sync_api import expect
+    # The selected flag draws paper-coloured text on ink. An antialiased letter can have
+    # exactly the other theme's ink colour. Use a distinct paper for this probe so any
+    # opposite ink still fails, down to one pixel. Both ink colours come from the real CSS.
+    if sys.platform == "linux":
+        page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+            document.documentElement.style.setProperty('--paper', 'var(--mute)');
+        })""")
     plan_url = analysed(page, server)
     first = lambda: page.request.get(plan_url).json()["tracks"][0]
     before = first()["starts_at"]
@@ -71,6 +79,9 @@ def test_review_by_keyboard_in_the_browser(server, page):
     page.wait_for_function(f"""(inks) => ({INKS})(inks).filter((c) => c.light || c.dark).every((c) => c.dark && !c.light)""",
                            arg=[LIGHT_INK, DARK_INK], polling=100, timeout=5_000)
     assert redrawn()
+    assert sum(c["dark"] for c in canvas_inks(page)) >= len(drawn)
+    if sys.platform == "linux":
+        page.evaluate("document.documentElement.style.removeProperty('--paper')")
     page.emulate_media(color_scheme="light")
 
     # With no track change to check, it opens on the first track's in point, 20 seconds around it and
@@ -909,7 +920,8 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     nothing = page.get_by_text("Pick the release, paste its link or type its tracks. Nothing changes until “ID tracks”.")
     expect(nothing).to_be_visible()
     expect(find).to_be_disabled()
-    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") != solid      # (ID tracks is the solid one)
+    expect(make).to_be_visible()
+    expect(make).not_to_have_css("background-color", solid)      # (ID tracks is the solid one)
     expect(page.get_by_role("region", name="Night Shift EP // Halden Ross").get_by_role("listitem")).to_have_count(3)
     shoot(page, "review-change-search")
     box.fill("halden ross night shift")                         # (the remixes too)
@@ -933,7 +945,7 @@ def test_the_release_is_changed_and_the_tracks_idd_again_in_the_browser(search_s
     expect(main.get_by_text("It kept the start/end points you set and the tracks you left out.", exact=True)).to_be_visible()
     expect(heading).to_contain_text("Halden Ross – Night Shift (Remixes)")
     expect(make).to_be_visible()                                # (the second's still left out)
-    assert make.evaluate("(b) => getComputedStyle(b).backgroundColor") == solid
+    expect(make).to_have_css("background-color", solid)
     expect(find).to_have_count(0)
     now = plan()["tracks"]
     assert (now[0]["starts_at"], now[0]["ends_at"], now[1]["make"]) == (1.5, 34.5, False)
