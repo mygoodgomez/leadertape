@@ -7,8 +7,10 @@ about any others. Once the files are all made, they're the person's: it's forgot
 
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
+from .. import LeadertapeError
 from ..rip import one_file
 from ..rip.destinations import checked_tracks, would_write
 from ..rip.finished import Finished, Kept
@@ -18,16 +20,47 @@ from ..rip.plan import Plan
 WRITTEN = "written.json"
 ONE_FILE = "one-file.json"
 
-Stamp = list[int]           # a file as it was: its size and when it was written
+Stamp = list[int]           # JSON, with size and mtime first as in older saved makes
 
 
-def stamp(path: Path) -> Stamp | None:
-    """A file as it is now, to tell whether it's changed since. None: not there."""
+def stamp(path: Path, *, strict: bool = False) -> Stamp | None:
+    """A file as it is now. At approval and worker start, only a genuinely free name counts as absent."""
     try:
         s = path.stat()
-    except OSError:
+    except FileNotFoundError:
+        if strict and path.is_symlink():
+            raise LeadertapeError(f"“{path}” is a link to a missing file. Move the link and try again.")
         return None
-    return [s.st_size, s.st_mtime_ns]
+    except OSError as e:
+        if strict:
+            raise LeadertapeError(f"Couldn't check “{path}”: {e.strerror}.") from e
+        return None
+    return [s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino, s.st_ctime_ns]
+
+
+def unchanged(now: Stamp | None, saved: Stamp | None) -> bool:
+    return bool(now and saved and (now == saved or now[:2] == saved))
+
+
+@dataclass
+class Destinations:
+    """One make's names, including the free ones. The report is always written anew."""
+    root: Path
+    folders: tuple[Path, ...]
+    files: dict[Path, Stamp | None]
+
+    @classmethod
+    def read(cls, plan: Plan, recordings: Iterable[Path]) -> "Destinations":
+        tracks = checked_tracks(plan, recordings)
+        return cls(plan.options.out_root, tuple(plan.folders),
+                   {f: stamp(f, strict=True) for track in tracks for f in track})
+
+    def check_wait(self, current: "Destinations") -> None:
+        if self.root != current.root:
+            raise LeadertapeError(f"The folder for processed files changed to “{current.root}”. Try again for that folder.")
+        for path in dict.fromkeys([*self.files, *current.files]):
+            if path not in self.files or path not in current.files or self.files[path] != current.files[path]:
+                raise LeadertapeError(f"“{path}” changed while this rip was waiting. Check the files and try again.")
 
 
 def keep_one_file(folder: Path, plan: Plan) -> None:
@@ -80,7 +113,7 @@ class Written:
     def _changed(self, on: int | None) -> dict[str, Stamp]:
         """The files of the track the make was on (1 = first) that have changed since it started, as they are now."""
         before = self.tracks[on - 1] if on and on <= len(self.tracks) else {}
-        return {f: now for f, was in before.items() if (now := stamp(Path(f))) and now != was}
+        return {f: now for f, was in before.items() if (now := stamp(Path(f))) and not unchanged(now, was)}
 
     def own(self, on: int | None) -> dict[str, Stamp]:
         """The files the make that stopped wrote, as it left them. `on`: the track it was on."""
@@ -96,7 +129,7 @@ class Written:
         tracks = [(it.id if it.make else None) for it in plan.items]
         for i, files in zip([*tracks, one_file.ID], would_write(plan)[0]):
             figures = self.figures.get(i)
-            if figures and files and all((was := self.made.get(str(f))) and stamp(f) == was for f in files):
+            if figures and files and all((was := self.made.get(str(f))) and unchanged(stamp(f), was) for f in files):
                 if store.whole(one := Finished.from_dict(figures)):
                     out[i] = one
         return out

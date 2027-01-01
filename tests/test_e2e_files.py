@@ -937,3 +937,21 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatc
     made_in.click()
     shown_in_finder(page, shown, ["TEST Artist - TEST EP, TEST Artist - TEST LP"])
     shoot(page, "f3-4-two-releases-made")
+
+
+def test_replace_asks_again_if_another_file_appears(server, page):
+    from playwright.sync_api import expect
+    job = analysed(page, server).split("/")[-2]
+    ((first,), (second,)), _ = would_write(live_jobs(server).plan_to_make(job))
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first.write_bytes(b"original")
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    ask = page.get_by_role("dialog", name="Replace file", exact=True)
+    expect(ask.get_by_role("listitem")).to_have_text([first.name])
+    second.write_bytes(b"new")
+    ask.get_by_role("button", name="Replace", exact=True).click()
+    again = page.get_by_role("dialog", name="Replace files", exact=True)
+    expect(again.get_by_role("listitem")).to_have_text([first.name, second.name])
+    assert first.read_bytes() == b"original" and second.read_bytes() == b"new"
+    again.get_by_role("button", name="Replace", exact=True).click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)

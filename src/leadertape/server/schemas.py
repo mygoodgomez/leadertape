@@ -293,7 +293,7 @@ class NameExampleResult(Out):
 
 
 class Make(BaseModel):
-    replace: bool = False            # replace files of the same names already there (the page asks first)
+    confirmation: str | None = None  # from the FilesThere question being answered
 
 
 class Reveal(BaseModel):
@@ -308,6 +308,7 @@ class FilesThere(Out):
     detail: str
     path: str                        # the folder
     files: list[str]                 # their names, from that folder
+    confirmation: str                # valid only for this question
 
 
 class TracklistEdit(BaseModel):

@@ -43,14 +43,13 @@ from ..catalogs import tracklist as leadertape_tracklist
 from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..rip import archive, art, migrate
-from ..rip.destinations import checked_tracks
 from ..rip.finished import Finished
 from ..rip.plan import ALL_LEFT_OUT, Options, Plan, Recording
 from ..sound import audio
 from .job import ACTIVE, BEFORE_TAKE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
 from .left_alone import NOT_ONE, Scan, Unreadable, recordings_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
-from .written import Stamp, Written, keep_one_file, own_one_file, stamp
+from .written import Destinations, Stamp, Written, keep_one_file, own_one_file, unchanged
 
 MADE = "plan-made.json"     # the plan as it was when the files were made
 BEFORE = "plan-before.json"  # the plan as it was before its tracks were ID'd again (JobManager.find)
@@ -109,7 +108,8 @@ def cover_url(job_id: str, n: int, rel: metadata.Release, full: bool = False, ma
 class FilesThere(LeadertapeError):
     """Making the files would replace files already there: `files`, in `folder` (or in folders in it)."""
 
-    def __init__(self, folder: Path, files: list[Path]):
+    def __init__(self, folder: Path, files: list[Path], confirmation: str):
+        self.confirmation = confirmation
         self.folder, self.files = folder, files
         super().__init__(f"{len(files)} files with these names are already in {folder}." if len(files) != 1
                          else f"1 file with this name is already in {folder}.")
@@ -124,6 +124,8 @@ class JobManager:
         self.services = services or Services.default         # who the analysis asks, per rip
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.questions: dict[str, tuple[str, str, Destinations]] = {}   # rip → confirmation, action, files shown
+        self.queued_files: dict[str, Destinations] = {}
         self.cancels: dict[str, threading.Event] = {}
         self.todo: "queue.Queue[str | None]" = queue.Queue()
         self.running: str | None = None
@@ -338,6 +340,8 @@ class JobManager:
             # The recording first: if it can't go, the rip stays as it was, and the page says why.
             self._trash_recording(job)
             inputs.trash(self.folder(job_id))
+            self.questions.pop(job_id, None)
+            self.queued_files.pop(job_id, None)
             shutil.rmtree(paths.previews() / job_id, ignore_errors=True)
 
     def _trash_recording(self, job: Job) -> None:
@@ -923,9 +927,9 @@ class JobManager:
                         p.save(path)
             return job
 
-    def render(self, job_id: str, replace: bool = False) -> Job:
+    def render(self, job_id: str, confirmation: str | None = None) -> Job:
         """Make the files. Tracks' files of the same names already there (from an earlier make, or anything else)
-        are replaced only with `replace`; without it, `FilesThere` says which they are. Looked at now, on disk. The
+        are replaced only with a current confirmation; without it, `FilesThere` says which they are. Looked at now, on disk. The
         report is written anew either way (see `would_write`)."""
         with self.lock:
             job = self.get(job_id)
@@ -935,26 +939,34 @@ class JobManager:
                 raise LeadertapeError(ALL_LEFT_OUT)
             self.recording_there(job, self._made_from(job))
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
-            self._check_files(job, {}, replace)
+            self._check_files(job, {}, "render", confirmation)
             Written(self.folder(job_id)).forget()
             self.update(job_id, **self._changed(job_id))
             self._queue(job_id, "render")
             return self.get(job_id)
 
-    def _check_files(self, job: Job, own: dict[str, Stamp], replace: bool) -> None:
-        """Always protect recordings. Without Replace, raise `FilesThere` for files other than `own` as left, and other
-        than the whole rip as one file, as its last make left that.
-        Not the report: that's Leadertape's, written anew without asking (see `would_write`)."""
+    def _check_files(self, job: Job, own: dict[str, Stamp], action: str, confirmation: str | None) -> None:
+        """A fresh question invalidates the previous one. A reply can approve only the files shown
+        for this rip and action, exactly as they were then."""
         plan = self.plan_to_make(job.id)
         if plan is None:
-            return
-        tracks = checked_tracks(plan, job.files)
-        if replace:
-            return
+            raise LeadertapeError("ID tracks before making the files.")
+        previous = self.questions.pop(job.id, None)
+        current = Destinations.read(plan, job.files)
+        approved = False
+        if confirmation and previous and previous[:2] == (confirmation, action):
+            shown = previous[2]
+            if shown.root != current.root or shown.folders != current.folders:
+                again = "Try again" if action == "retry" else "Make"
+                raise LeadertapeError(f"The output folder changed to “{plan.folder}”. Press {again} for that folder.")
+            approved = shown == current
         own = own_one_file(self.folder(job.id)) | own
-        there = [f for files in tracks for f in files if (now := stamp(f)) and now != own.get(str(f))]
-        if there:
-            raise FilesThere(plan.folder, there)
+        there = [path for path, now in current.files.items() if now and not unchanged(now, own.get(str(path)))]
+        if there and not approved:
+            token = uuid.uuid4().hex
+            self.questions[job.id] = (token, action, current)
+            raise FilesThere(plan.folder, there, token)
+        self.queued_files[job.id] = current
 
     def finished_tracks(self, job_id: str) -> dict[str, Finished]:
         """The tracks the rip's make had finished when it stopped that trying it again doesn't make again, by id, each
@@ -962,7 +974,7 @@ class JobManager:
         plan = self.plan_to_make(job_id)
         return Written(self.folder(job_id)).finished(plan) if plan else {}
 
-    def retry(self, job_id: str, replace: bool = False) -> Job:
+    def retry(self, job_id: str, confirmation: str | None = None) -> Job:
         """Do again what failed or was stopped. A make makes the tracks it hadn't finished (see `finished_tracks`), and
         asks before replacing files, as `render` does, but not about those it wrote itself before it stopped."""
         with self.lock:
@@ -974,7 +986,7 @@ class JobManager:
                 self.update(job_id, **self._changed(job_id))
                 self.files.ready()
                 written = Written(self.folder(job_id))
-                self._check_files(job, written.own(job.track), replace)
+                self._check_files(job, written.own(job.track), "retry", confirmation)
                 written.again(job.track)
             self._queue(job_id, job.stage)
             return self.get(job_id)
@@ -985,6 +997,7 @@ class JobManager:
         with self.lock:
             job = self.get(job_id)
             if job.status == "queued":              # (the worker takes it up only from queued, with the lock)
+                self.queued_files.pop(job_id, None)
                 return self._ended(job_id, self._stopped(job))
             if job.status in ACTIVE and job_id in self.cancels:
                 self.cancels[job_id].set()
@@ -1157,6 +1170,8 @@ class JobManager:
 
     def _make_files(self, job: Job, written: Written) -> None:
         from ..rip.sound_code import pipeline
+        with self.lock:
+            queued = self.queued_files.pop(job.id)
         self.files.ready()               # (it may have waited its turn for a while)
         plan, folder = self.plan_to_make(job.id), self.folder(job.id)
         # A cached checksum can miss a change of the same size and date. Check every side before
@@ -1166,6 +1181,7 @@ class JobManager:
             if inputs.sha256(recording.path) != recording.checksum:
                 raise LeadertapeError(f"“{recording.path.name}” has changed since its tracks were ID'd. "
                                       "Restore the original recording and try again, or ID tracks again with the new recording.")
+        queued.check_wait(Destinations.read(plan, job.files))
         out = pipeline.render(plan, written.start(plan, job.files))
         plan.save(folder / "plan.json")
         self.write_plan(plan, folder / MADE)     # (the same, also all at once)

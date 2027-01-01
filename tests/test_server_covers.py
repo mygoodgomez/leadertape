@@ -7,7 +7,7 @@ import pytest
 
 from leadertape.rip import art
 
-from api_client import start, wait
+from api_client import approve_replacement, start, wait
 
 
 def make_image(path, w, h):
@@ -56,7 +56,7 @@ def test_choosing_a_cover(client, tmp_path):
     (tmp_path / "small.jpg").write_bytes(small.content)
     assert art.image_size(tmp_path / "small.jpg") == (400, 333)            # its shape kept, not cropped
 
-    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
+    assert approve_replacement(client, f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     made = client.app.state.jobs.plan(job_id)
     assert all(apic(it.file) == (png, "image/png") for it in made.items)

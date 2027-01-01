@@ -116,15 +116,15 @@ export function JobPage({ id }: { id: string }) {
 
   // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
   // the person says so (asked now, on disk; not about those the stopped make wrote itself).
-  const start = (name: string, request: typeof api.render, replace = false) =>
+  const start = (name: string, request: typeof api.render, confirmation?: string) =>
     act(name, async () => {
       if (!await editor.saves.flush()) return null;
       try {
-        return await request(id, replace);
+        return await request(id, confirmation);
       } catch (e) {
         const there = filesThere(e);
         if (!there) throw e;
-        setReplacing({ there, go: () => start(name, request, true) });
+        setReplacing({ there, go: () => start(name, request, there.confirmation) });
         return null;
       }
     }, (started) => { if (started) reconnect(); });
