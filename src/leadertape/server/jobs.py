@@ -43,13 +43,14 @@ from ..catalogs import tracklist as leadertape_tracklist
 from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..rip import archive, art, migrate
+from ..rip.destinations import checked_tracks
 from ..rip.finished import Finished
 from ..rip.plan import ALL_LEFT_OUT, Options, Plan, Recording
 from ..sound import audio
 from .job import ACTIVE, BEFORE_TAKE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
 from .left_alone import NOT_ONE, Scan, Unreadable, recordings_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
-from .written import Stamp, Written, keep_one_file, own_one_file, stamp, would_write
+from .written import Stamp, Written, keep_one_file, own_one_file, stamp
 
 MADE = "plan-made.json"     # the plan as it was when the files were made
 BEFORE = "plan-before.json"  # the plan as it was before its tracks were ID'd again (JobManager.find)
@@ -934,22 +935,23 @@ class JobManager:
                 raise LeadertapeError(ALL_LEFT_OUT)
             self.recording_there(job, self._made_from(job))
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
-            if not replace:
-                self._refuse_if_there(job_id, {})
+            self._check_files(job, {}, replace)
             Written(self.folder(job_id)).forget()
             self.update(job_id, **self._changed(job_id))
             self._queue(job_id, "render")
             return self.get(job_id)
 
-    def _refuse_if_there(self, job_id: str, own: dict[str, Stamp]) -> None:
-        """`FilesThere` if a make would replace tracks' files already there, other than `own` as they were left, and other
+    def _check_files(self, job: Job, own: dict[str, Stamp], replace: bool) -> None:
+        """Always protect recordings. Without Replace, raise `FilesThere` for files other than `own` as left, and other
         than the whole rip as one file, as its last make left that.
         Not the report: that's Leadertape's, written anew without asking (see `would_write`)."""
-        plan = self.plan_to_make(job_id)
+        plan = self.plan_to_make(job.id)
         if plan is None:
             return
-        tracks, _ = would_write(plan)
-        own = own_one_file(self.folder(job_id)) | own
+        tracks = checked_tracks(plan, job.files)
+        if replace:
+            return
+        own = own_one_file(self.folder(job.id)) | own
         there = [f for files in tracks for f in files if (now := stamp(f)) and now != own.get(str(f))]
         if there:
             raise FilesThere(plan.folder, there)
@@ -972,8 +974,7 @@ class JobManager:
                 self.update(job_id, **self._changed(job_id))
                 self.files.ready()
                 written = Written(self.folder(job_id))
-                if not replace:
-                    self._refuse_if_there(job_id, written.own(job.track))
+                self._check_files(job, written.own(job.track), replace)
                 written.again(job.track)
             self._queue(job_id, job.stage)
             return self.get(job_id)
@@ -1162,7 +1163,14 @@ class JobManager:
         from ..rip.sound_code import pipeline
         self.files.ready()               # (it may have waited its turn for a while)
         plan, folder = self.plan_to_make(job.id), self.folder(job.id)
-        out = pipeline.render(plan, written.start(plan))
+        # A cached checksum can miss a change of the same size and date. Check every side before
+        # Written.start decides which tracks to keep or changes the saved progress.
+        for recording in plan.recordings:
+            events.checkpoint()
+            if inputs.sha256(recording.path) != recording.checksum:
+                raise LeadertapeError(f"“{recording.path.name}” has changed since its tracks were ID'd. "
+                                      "Restore the original recording and try again, or ID tracks again with the new recording.")
+        out = pipeline.render(plan, written.start(plan, job.files))
         plan.save(folder / "plan.json")
         self.write_plan(plan, folder / MADE)     # (the same, also all at once)
         if plan.report_file.exists():

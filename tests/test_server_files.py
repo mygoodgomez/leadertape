@@ -865,3 +865,93 @@ def test_why_a_make_ended_is_in_its_log_by_the_time_it_has(client, monkeypatch, 
     client.post(f"/api/jobs/{job_id}/render")
     wait(client, job_id, ("done", "failed", "cancelled"))
     assert len(then) == 1 and says in then[0]
+
+
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_replace_cannot_write_through_a_link_to_the_recording(client, link):
+    from leadertape import inputs
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    assert client.patch(f"{url}/plan", json={"output": {"formats": ["aiff"]}, "eq": {"high_shelf_db": -3}}).status_code == 200
+    plan = client.app.state.jobs.plan_to_make(job_id)
+    (first,), (second,) = would_write(plan)[0]
+    second.parent.mkdir(parents=True, exist_ok=True)
+    if link == "symlink":
+        second.symlink_to(plan.recording)
+    else:
+        second.hardlink_to(plan.recording)
+    for replace in (False, True):
+        response = client.post(f"{url}/render", json={"replace": replace})
+        assert response.status_code == 400 and second.name in response.json()["detail"]
+        assert not first.exists() and second.samefile(plan.recording) and second.is_symlink() == (link == "symlink")
+        assert inputs.sha256(plan.recording) == plan.checksum
+
+
+def test_a_link_to_the_recording_appears_while_waiting(client):
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    plan = jobs.plan_to_make(job_id)
+    (first,), (second,) = would_write(plan)[0]
+    url = f"/api/jobs/{job_id}"
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"{url}/render").json()["status"] == "queued"
+        second.parent.mkdir(parents=True, exist_ok=True)
+        second.hardlink_to(plan.recording)
+    finally:
+        jobs.hold = lambda: False
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "failed" and second.name in job["error"]
+    assert client.post(f"{url}/retry", json={"replace": True}).status_code == 400
+    assert not first.exists() and second.samefile(plan.recording)
+
+
+def test_making_the_rest_needs_the_recording_that_was_reviewed(stopped_make):
+    from leadertape import inputs
+
+    client, job_id, (first, second), encoded = stopped_make
+    url = f"/api/jobs/{job_id}"
+    recording = client.app.state.jobs.plan(job_id).recording
+    original, when = recording.read_bytes(), recording.stat()
+    before = [inputs.sha256(f) for f in first]
+    at = len(original) // 2
+    recording.write_bytes(original[:at] + bytes([original[at] ^ 1]) + original[at + 1:])
+    os.utime(recording, ns=(when.st_atime_ns, when.st_mtime_ns))
+    assert client.post(f"{url}/retry", json={"replace": True}).status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "failed" and recording.name in job["error"]
+    assert encoded == [] and not any(f.exists() for f in second)
+    assert client.get(f"{url}/plan").json()["kept"] == [0]
+    assert [inputs.sha256(f) for f in first] == before
+    recording.write_bytes(original)
+    assert client.post(f"{url}/retry").status_code == 200
+    assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+    assert encoded == ["Second"] and [inputs.sha256(f) for f in first] == before
+
+
+def test_a_change_to_side_b_while_queued_stops_side_a_too(client, side_files, tmp_path, monkeypatch):
+    from api_client import BOTH_SIDES
+
+    a, b = [Path(shutil.copy(f, tmp_path / "inbox")) for f in side_files]
+    job_id = start(client, recording=a.name)
+    url = f"/api/jobs/{job_id}"
+    assert client.post(f"{url}/recordings", json={"recording": b.name}).status_code == 200
+    assert client.put(f"{url}/tracklist", json={"text": BOTH_SIDES}).status_code == 200
+    assert client.post(f"{url}/find").status_code == 200
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs = client.app.state.jobs
+    plan = jobs.plan_to_make(job_id)
+    encoded = []
+    monkeypatch.setattr("leadertape.rip.encoding.encode_track", lambda it, *a, **k: encoded.append(it.out_title))
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"{url}/render").json()["status"] == "queued"
+        shutil.copyfile(a, b)
+    finally:
+        jobs.hold = lambda: False
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "failed" and b.name in job["error"]
+    assert encoded == [] and not plan.out_dir.exists() and not plan.report_file.exists()
