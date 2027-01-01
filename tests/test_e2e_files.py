@@ -13,6 +13,36 @@ from e2e import (ASKED, AWAY, FLOURISHES, FLOURISHES_ASKED, FRAMES_BY_TIMER, REC
 from leadertape.server.written import would_write
 
 
+def test_waiting_rips_show_the_full_disk_until_the_queue_recovers(server, page, monkeypatch):
+    import errno
+    import threading
+    from playwright.sync_api import expect
+
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    save = jobs.save
+    full = threading.Event()
+    full.set()
+
+    def blocked(rip):
+        if full.is_set() and rip.id == job and rip.status in ("rendering", "failed"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(rip)
+
+    monkeypatch.setattr(jobs, "save", blocked)
+    message = page.get_by_text("The disk is full. Free some space so the waiting rips can start.", exact=True)
+    try:
+        page.goto(f"{server}#/rip/{job}")
+        page.get_by_role("button", name="Make 2 MP3s").click()
+        expect(message).to_be_visible()
+        page.goto(server + "#/rips")
+        expect(message).to_be_visible()
+    finally:
+        full.clear()
+    expect(message).to_be_hidden()
+    assert jobs.get(job).status == "failed"
+
+
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
     """Make MP3s pressed while a record plays: the "Making files" box says that the make waits for the recording
     to stop, in place of its line under the bar and above the tracks. The notice goes by itself once the recording
@@ -937,3 +967,21 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatc
     made_in.click()
     shown_in_finder(page, shown, ["TEST Artist - TEST EP, TEST Artist - TEST LP"])
     shoot(page, "f3-4-two-releases-made")
+
+
+def test_replace_asks_again_if_another_file_appears(server, page):
+    from playwright.sync_api import expect
+    job = analysed(page, server).split("/")[-2]
+    ((first,), (second,)), _ = would_write(live_jobs(server).plan_to_make(job))
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first.write_bytes(b"original")
+    page.get_by_role("button", name="Make 2 MP3s").click()
+    ask = page.get_by_role("dialog", name="Replace file", exact=True)
+    expect(ask.get_by_role("listitem")).to_have_text([first.name])
+    second.write_bytes(b"new")
+    ask.get_by_role("button", name="Replace", exact=True).click()
+    again = page.get_by_role("dialog", name="Replace files", exact=True)
+    expect(again.get_by_role("listitem")).to_have_text([first.name, second.name])
+    assert first.read_bytes() == b"original" and second.read_bytes() == b"new"
+    again.get_by_role("button", name="Replace", exact=True).click()
+    expect(files_box(page).get_by_role("listitem")).to_have_count(2, timeout=120_000)

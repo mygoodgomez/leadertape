@@ -115,3 +115,10 @@ def with_faults(jobs, job_id: str) -> None:
     for f in plan.faults:
         plan.report.warn(rig.channel_warning(f), "channels", about=f.kind)
     jobs.write_plan(plan, jobs.folder(job_id) / "plan.json")
+
+
+def approve_replacement(client, url):
+    """Answer the current replacement question, as the page does."""
+    question = client.post(url)
+    assert question.status_code == 409, question.text
+    return client.post(url, json={"confirmation": question.json()["confirmation"]})

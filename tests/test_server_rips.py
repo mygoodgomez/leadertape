@@ -370,3 +370,130 @@ def test_deleting_a_rip_leaves_a_recording_leadertape_didnt_write(client, tmp_pa
         assert client.delete(f"/api/jobs/{rip}").status_code == 200
     assert in_folder(trash) == sorted([elsewhere, by_hand])
     assert in_folder(theirs.parent) == beside and recording.is_file()
+
+
+@pytest.mark.parametrize("stage", ["analysing", "rendering"])
+def test_full_disk_on_start_does_not_strand_the_next_rip(client, monkeypatch, stage):
+    import errno
+    jobs = client.app.state.jobs
+    save, run, started = jobs.save, jobs._run, []
+    if stage == "rendering":
+        first = start(client)
+        assert wait(client, first, ("review", "failed"))["status"] == "review"
+    failed = False
+
+    def once(job):
+        nonlocal failed
+        if job.status == stage and not failed:
+            failed = True
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(job)
+
+    def record(job):
+        started.append(job.id)
+        run(job)
+
+    monkeypatch.setattr(jobs, "save", once)
+    monkeypatch.setattr(jobs, "_run", record)
+    if stage == "rendering":
+        assert client.post(f"/api/jobs/{first}/render").status_code == 200
+    else:
+        first = start(client)
+    second = start(client)
+    assert wait(client, first, ("failed", "review", "done"))["error"] == "the disk filled up"
+    assert wait(client, second, ("review", "failed"))["status"] == "review"
+    assert jobs.thread.is_alive() and jobs.running != first and started == [second]
+    assert client.post(f"/api/jobs/{first}/retry").status_code == 200
+    expected = "done" if stage == "rendering" else "review"
+    assert wait(client, first, (expected, "failed"))["status"] == expected
+    assert started == [second, first]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_queue_pauses_until_the_failure_can_be_saved(client, monkeypatch, tmp_path, restart):
+    import errno
+    import threading
+    from fastapi.testclient import TestClient
+    from conftest import offline, stop_jobs
+
+    jobs = client.app.state.jobs
+    save, run, started = jobs.save, jobs._run, []
+    full = threading.Event()
+    full.set()
+    jobs.hold = lambda: True
+    first = start(client)
+
+    def blocked(job):
+        if full.is_set() and job.id == first and job.status in ("analysing", "failed"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(job)
+
+    def record(job):
+        started.append(job.id)
+        run(job)
+
+    monkeypatch.setattr(jobs, "save", blocked)
+    monkeypatch.setattr(jobs, "_run", record)
+    jobs.hold = lambda: False
+    try:
+        deadline = time.monotonic() + 10
+        while not jobs.queue_problem and time.monotonic() < deadline:
+            time.sleep(0.02)
+        waiting = [start(client), start(client)]
+        activity = client.get("/api/activity").json()
+        assert activity["queue_problem"] == "The disk is full. Free some space so the waiting rips can start."
+        assert activity["running"] is None and not started
+        assert all(jobs.get(i).status == "queued" for i in [first, *waiting])
+        if restart:
+            jobs.stop()
+            jobs.thread.join(5)
+            assert not jobs.thread.is_alive()
+            app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                             token=TOKEN, services=lambda opts: offline())
+            try:
+                with TestClient(app, headers={"x-leadertape-token": TOKEN}) as reopened:
+                    for i in [first, *waiting]:
+                        assert app.state.jobs.get(i).status == "interrupted"
+                        assert reopened.post(f"/api/jobs/{i}/retry").status_code == 200
+                        assert wait(reopened, i, ("review", "failed"))["status"] == "review"
+            finally:
+                stop_jobs(app.state.jobs)
+            return
+        jobs.hold = lambda: True
+        full.clear()
+        assert wait(client, first, ("failed", "review"))["error"] == "the disk filled up"
+        assert client.get("/api/activity").json()["queue_problem"] is None
+        assert not started and all(jobs.get(i).status == "queued" for i in waiting)
+    finally:
+        full.clear()
+        jobs.hold = lambda: False
+    for i in waiting:
+        assert wait(client, i, ("review", "failed"))["status"] == "review"
+    assert started == waiting
+
+
+def test_a_stop_that_cannot_be_saved_still_prevents_a_waiting_make(client, monkeypatch):
+    import errno
+
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    jobs.hold = lambda: True
+    save = jobs.save
+
+    def full(job):
+        if job.id == job_id and job.status == "cancelled":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(job)
+
+    try:
+        assert client.post(f"{url}/render").json()["status"] == "queued"
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "save", full)
+            assert client.post(f"{url}/cancel").status_code == 200
+    finally:
+        jobs.hold = lambda: False
+    assert wait(client, job_id, ("cancelled", "failed", "done"))["status"] == "cancelled"
+    assert not jobs.plan_to_make(job_id).folder.exists()
+    assert wait(client, start(client), ("review", "failed"))["status"] == "review"

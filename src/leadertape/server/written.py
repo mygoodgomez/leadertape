@@ -1,17 +1,15 @@
 """What a make has written so far, kept in the rip's folder (`written.json`) while it runs and after one that stopped, so
 that trying it again doesn't make those files again, or ask about its own.
 
-A make that stopped left files of its own: the tracks it finished (and, if Leadertape was quit, the one it was on,
-part-written). Trying it again makes only the others (`finished`), replaces its own without asking (`own`), and asks
+A make that stopped owns the tracks it finished. Older versions also wrote partial files in place.
+Trying it again makes only the others (`finished`), replaces its own without asking (`own`), and asks
 about any others. Once the files are all made, they're the person's: it's forgotten (`forget`)."""
 
-import contextlib
 import json
-from collections.abc import Iterable
 from pathlib import Path
 
-from ..rip import one_file
-from ..rip.destinations import checked_tracks, would_write
+from ..rip import archive, one_file
+from ..rip.destinations import Destinations, Stamp, stamp, would_write
 from ..rip.finished import Finished, Kept
 from ..rip.finished import forget as forget_kept
 from ..rip.plan import Plan
@@ -19,23 +17,16 @@ from ..rip.plan import Plan
 WRITTEN = "written.json"
 ONE_FILE = "one-file.json"
 
-Stamp = list[int]           # a file as it was: its size and when it was written
 
-
-def stamp(path: Path) -> Stamp | None:
-    """A file as it is now, to tell whether it's changed since. None: not there."""
-    try:
-        s = path.stat()
-    except OSError:
-        return None
-    return [s.st_size, s.st_mtime_ns]
+def unchanged(now: Stamp | None, saved: Stamp | None) -> bool:
+    return bool(now and saved and (now == saved or now[:2] == saved))
 
 
 def keep_one_file(folder: Path, plan: Plan) -> None:
     """The files of the rip whose folder this is are made: the whole rip's as one file, and its cue sheets, are kept as they are
     now, for the next make."""
     files = plan.one_file.files.values() if plan.one_file else ()
-    (folder / ONE_FILE).write_text(json.dumps({str(f): stamp(f) for file in files for f in (file, one_file.cue_of(file))}))
+    archive.write_text(folder / ONE_FILE, json.dumps({str(f): stamp(f) for file in files for f in (file, one_file.cue_of(file))}))
 
 
 def own_one_file(folder: Path) -> dict[str, Stamp]:
@@ -57,6 +48,7 @@ class Written:
             d = json.loads((folder / WRITTEN).read_text())
         except (OSError, ValueError):
             d = {}
+        self.staged = d.get("staged", False)   # older makes wrote directly to the destination
         self.made: dict[str, Stamp] = d.get("made", {})      # the finished tracks' files, as they were left (one changed
                                                              # since is the person's, and asked about)
         self.tracks: list[dict[str, Stamp | None]] = d.get("tracks", [])      # what was at each track's names when the
@@ -68,8 +60,8 @@ class Written:
         self.kept = Kept(folder)                             # the finished tracks of the make under way
 
     def save(self) -> None:
-        (self.folder / WRITTEN).write_text(json.dumps(
-            {"made": self.made, "tracks": self.tracks, "figures": self.figures, "plan": self.plan}))
+        archive.write_text(self.folder / WRITTEN, json.dumps(
+            {"staged": self.staged, "made": self.made, "tracks": self.tracks, "figures": self.figures, "plan": self.plan}))
 
     def forget(self) -> None:
         """Nothing's written: a make starts from nothing, or the files are all made."""
@@ -80,11 +72,11 @@ class Written:
     def _changed(self, on: int | None) -> dict[str, Stamp]:
         """The files of the track the make was on (1 = first) that have changed since it started, as they are now."""
         before = self.tracks[on - 1] if on and on <= len(self.tracks) else {}
-        return {f: now for f, was in before.items() if (now := stamp(Path(f))) and now != was}
+        return {f: now for f, was in before.items() if (now := stamp(Path(f))) and not unchanged(now, was)}
 
     def own(self, on: int | None) -> dict[str, Stamp]:
         """The files the make that stopped wrote, as it left them. `on`: the track it was on."""
-        return self.made | self._changed(on)
+        return self.made if self.staged else self.made | self._changed(on)
 
     def finished(self, plan: Plan) -> dict[str, Finished]:
         """The tracks it had finished that trying it again doesn't make again, by id, each with what the report needs of
@@ -96,7 +88,7 @@ class Written:
         tracks = [(it.id if it.make else None) for it in plan.items]
         for i, files in zip([*tracks, one_file.ID], would_write(plan)[0]):
             figures = self.figures.get(i)
-            if figures and files and all((was := self.made.get(str(f))) and stamp(f) == was for f in files):
+            if figures and files and all((was := self.made.get(str(f))) and unchanged(stamp(f), was) for f in files):
                 if store.whole(one := Finished.from_dict(figures)):
                     out[i] = one
         return out
@@ -107,11 +99,12 @@ class Written:
         self.made, self.tracks = self.own(on), []
         self.save()
 
-    def start(self, plan: Plan, recordings: Iterable[Path] = ()) -> Kept:
+    def start(self, plan: Plan, destinations: Destinations | None = None) -> Kept:
         """A make of `plan` starts: what's at its files' names now, and the finished tracks it goes on from."""
-        tracks = checked_tracks(plan, recordings)  # a link or a new folder since the rip was queued
-        self.kept = Kept(self.folder, self.finished(plan))
-        self.tracks = [{str(f): stamp(f) for f in files} for files in tracks]
+        destinations = destinations or Destinations.read(plan)
+        self.kept = Kept(self.folder, self.finished(plan), destinations)
+        self.staged = True
+        self.tracks = [{str(f): destinations.files[f] for f in files} for files in would_write(plan)[0]]
         self.plan = plan.fingerprint()
         self._keep()
         return self.kept
@@ -125,9 +118,3 @@ class Written:
     def _keep(self) -> None:
         self.figures = {i: one.to_dict() for i, one in self.kept.tracks.items()}
         self.save()
-
-    def drop_part_written(self, on: int | None) -> None:
-        """The make stopped: the files of the track it was on go, as they're part-written, or one of several."""
-        for f in self._changed(on):
-            with contextlib.suppress(OSError):
-                Path(f).unlink()

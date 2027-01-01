@@ -172,13 +172,13 @@ export const api = {
   addRecording: (id: string, recording: string) => call<Job>("POST", `/api/jobs/${id}/recordings`, { recording }),
   /** The rip's recordings (their paths) in another order, or without one. */
   arrangeRecordings: (id: string, recordings: string[]) => call<Job>("PUT", `/api/jobs/${id}/recordings`, { recordings }),
-  /** Make the files. Files of the same names already there: refused (`filesThere` says which) unless `replace`. */
-  render: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/render`, { replace }),
+  /** Make the files. Files of the same names already there: refused (`filesThere` says which) unless confirmed. */
+  render: (id: string, confirmation?: string) => call<Job>("POST", `/api/jobs/${id}/render`, { confirmation }),
   /** The success screen has been shown: the rip opens to its review from now on. */
   seen: (id: string) => call<Job>("POST", `/api/jobs/${id}/seen`),
   cancel: (id: string) => call<Job>("POST", `/api/jobs/${id}/cancel`),
   /** Again, after it failed or was stopped. A make is refused as `render` is, but not for files it wrote itself. */
-  retry: (id: string, replace = false) => call<Job>("POST", `/api/jobs/${id}/retry`, { replace }),
+  retry: (id: string, confirmation?: string) => call<Job>("POST", `/api/jobs/${id}/retry`, { confirmation }),
   /** The tracklist (or link) a rip was given, as text; and changing it, or once its tracks are ID'd, what they're to be
    * ID'd with again (null: they aren't). */
   tracklist: (id: string) => call<RipTracklist>("GET", `/api/jobs/${id}/tracklist`),

@@ -15,7 +15,7 @@ from leadertape import LeadertapeError, events
 from leadertape.server.written import would_write
 from leadertape.sound import audio
 
-from api_client import TRACKLIST, start, wait
+from api_client import TRACKLIST, approve_replacement, start, wait
 
 
 def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeypatch):
@@ -24,20 +24,21 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     one it hadn't got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written
     anew."""
     from leadertape.rip import encoding
-    real, hold = encoding.encode_track, threading.Event()
+    real, hold = encoding._encode, threading.Event()
     hold.set()
 
-    held_at = ["First"]
+    held_at, partial = ["First"], []
 
-    def held(it, *a, **k):
-        if it.out_title == held_at[0] and hold.is_set():
-            it.files["mp3"].write_bytes(b"part-written")
+    def held(files, key, info, opts, tags, *a, **k):
+        if tags.title == held_at[0] and hold.is_set():
+            files[key].write_bytes(b"part-written")
+            partial.append(files[key])
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 events.checkpoint()
                 time.sleep(0.02)
-        return real(it, *a, **k)
-    monkeypatch.setattr(encoding, "encode_track", held)
+        return real(files, key, info, opts, tags, *a, **k)
+    monkeypatch.setattr(encoding, "_encode", held)
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
@@ -47,13 +48,15 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     def stop_at(track: int):
         on = (first, second)[track - 1]
         deadline = time.monotonic() + 60
-        while not (on.exists() and on.read_bytes() == b"part-written"
+        while not (partial and partial[-1].read_bytes() == b"part-written"
                    and jobs.get(job_id).track == track and jobs.get(job_id).step == "encode"):
             assert time.monotonic() < deadline
             time.sleep(0.02)
+        pending = partial.pop()
+        assert pending.parent == on.parent and not on.exists()
         client.post(f"/api/jobs/{job_id}/cancel")
         assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
-        assert not on.exists()                                                   # only what's finished is left
+        assert not pending.exists() and not on.exists()                                                   # only what's finished is left
 
     def retry(**body):
         return client.post(f"/api/jobs/{job_id}/retry", json=body)
@@ -78,7 +81,13 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     with first.open("ab") as f:
         f.write(b"tagged again")
     assert retry().json()["files"] == [first.name]
-    # As if Leadertape had been quit there, the second part-written: the same, and nothing about that one.
+    # A new file after Stop belongs to somebody else. An older interrupted make wrote in place.
+    second.write_bytes(b"the person's file")
+    assert retry().json()["files"] == [first.name, second.name]
+    saved = jobs.folder(job_id) / "written.json"
+    old = json.loads(saved.read_text())
+    del old["staged"]
+    saved.write_text(json.dumps(old))
     jobs.update(job_id, status="interrupted")
     second.write_bytes(b"part-written")
     assert retry().json()["files"] == [first.name]
@@ -86,7 +95,7 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     # Replace: made again, and stopped at the same place. Its own two files aren't asked about, and nor are they
     # when that one's stopped in turn while it waits, before it's written anything.
     second.unlink()
-    assert retry(replace=True).status_code == 200
+    assert approve_replacement(client, f"/api/jobs/{job_id}/retry").status_code == 200
     stop_at(2)
     jobs.hold = lambda: True
     try:
@@ -190,7 +199,7 @@ def test_a_stopped_make_goes_on_with_the_tracks_left(stopped_make):
 
     # Made in one go, the report says the same: every track's figures, the clicks counted over both, and the hiss.
     rest = made_as(client, job_id)
-    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
+    assert approve_replacement(client, f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     assert encoded == ["Second", "First", "Second"]
     assert made_as(client, job_id) == rest
@@ -358,7 +367,7 @@ def test_a_made_files_waveform_is_kept_until_its_made_again(client, monkeypatch)
 
     # Made again after an edit, the file's peaks are worked out again.
     client.patch(f"/api/jobs/{job_id}/plan", json={"trims": {"0": {"start": 5.0, "end": 20.0}}})
-    assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).status_code == 200
+    assert approve_replacement(client, f"/api/jobs/{job_id}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     again = client.get(url)
     assert [n for n in read if n == name] == [name, name]
@@ -475,10 +484,12 @@ def test_the_files_made_are_exports(client, tmp_path):
     assert client.get(f"/api/jobs/{job_id}").json()["status"] == "done"          # nothing queued
     # Asked on disk, now: a file moved away isn't asked about.
     (out / "TEST Artist - Second.mp3").rename(out.parent / "TEST moved.mp3")
-    assert client.post(f"/api/jobs/{job_id}/render").json() == {
+    current = client.post(f"/api/jobs/{job_id}/render").json()
+    assert current.pop("confirmation")
+    assert current == {
         "detail": f"1 file with this name is already in {out}.", "path": str(out), "files": ["TEST Artist - First.mp3"]}
     # Replace: made, and the success screen is to be shown again.
-    r = client.post(f"/api/jobs/{job_id}/render", json={"replace": True})
+    r = approve_replacement(client, f"/api/jobs/{job_id}/render")
     assert r.status_code == 200 and not r.json()["made_seen"]
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     assert (out / "TEST Artist - Second.mp3").exists()
@@ -654,7 +665,7 @@ def test_the_whole_rip_as_one_file(client, monkeypatch, tmp_path):
     there.parent.mkdir(parents=True)
     there.write_text("the person's own")
     assert client.post(f"{url}/render").json()["files"] == ["TEST EP.cue"]
-    assert client.post(f"{url}/render", json={"replace": True}).status_code == 200
+    assert approve_replacement(client, f"{url}/render").status_code == 200
     assert wait(client, job_id, ("done", "failed"))["status"] == "done"
     whole = client.get(f"{url}/plan").json()["one_file"]
     file = there.with_name("TEST EP.mp3")
@@ -719,7 +730,7 @@ def test_a_make_starts_its_run_in_the_log_as_its_queued(client):
     jobs = client.app.state.jobs
     jobs.hold = lambda: True
     try:
-        assert client.post(f"/api/jobs/{job_id}/render", json={"replace": True}).json()["status"] == "queued"
+        assert approve_replacement(client, f"/api/jobs/{job_id}/render").json()["status"] == "queued"
         lines = [json.loads(line) for line in jobs.events_file(job_id).read_text().splitlines()]
         assert any(e["kind"] == "made" for e in lines)                 # the first make's
         assert (lines[-1]["kind"], lines[-1]["text"]) == ("stage", "render")
@@ -955,3 +966,275 @@ def test_a_change_to_side_b_while_queued_stops_side_a_too(client, side_files, tm
     job = wait(client, job_id, ("done", "failed"))
     assert job["status"] == "failed" and b.name in job["error"]
     assert encoded == [] and not plan.out_dir.exists() and not plan.report_file.exists()
+
+
+@pytest.mark.parametrize("failure", ["encode", "tag", "tag-free", "stop", "rename", "together", "whole"])
+def test_replacement_keeps_complete_files(client, tmp_path, monkeypatch, failure):
+    import errno
+    import mutagen
+    from leadertape.rip import encoding, tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    settings = {"output": {"formats": ["flac", "mp3"], "one_file": failure == "whole"}}
+    if failure == "together":
+        settings["runs_on"] = {"0": True}
+    assert client.patch(f"{url}/plan", json=settings).status_code == 200
+    jobs = client.app.state.jobs
+    plan = jobs.plan_to_make(job_id)
+    tracks, report = would_write(plan)
+    target = tracks[-1][::2] if failure == "whole" else tracks[1] if failure == "rename" else tracks[0]
+    assert len(target) == 2
+    if failure != "tag-free":
+        for path in target:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"old file")
+    real_tag, real_replace = tagging.write, Path.replace
+    tagged = []
+
+    def fail(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def tag(path, tags):
+        tagged.append(tags.title)
+        real_tag(path, tags)
+        if len(tagged) == (6 if failure == "whole" else 2):
+            if failure == "stop":
+                jobs.cancel(job_id)
+            elif failure != "rename":
+                fail()
+
+    def rename(path, dest):
+        if dest == target[1]:
+            fail()
+        return real_replace(path, dest)
+
+    with monkeypatch.context() as patch:
+        if failure == "encode":
+            patch.setattr(encoding, "_encode", fail)
+        elif failure == "rename":
+            patch.setattr(Path, "replace", rename)
+        patch.setattr(tagging, "write", tag)
+        result = client.post(f"{url}/render") if failure == "tag-free" else approve_replacement(client, f"{url}/render")
+        assert result.status_code == 200
+        job = wait(client, job_id, ("failed", "cancelled", "done"))
+        assert job["status"] == ("cancelled" if failure == "stop" else "failed")
+        if failure != "stop":
+            assert job["error"] == "the disk filled up"
+    assert not report.exists() and not list(tmp_path.rglob(".leadertape-*"))
+    if failure == "tag-free":
+        assert not any(p.exists() for p in target)
+    elif failure == "rename":
+        assert mutagen.File(target[0])["title"] == ["Second"] and target[1].read_bytes() == b"old file"
+        assert client.get(f"{url}/plan").json()["kept"] == [0]
+        before = [p.stat().st_mtime_ns for p in tracks[0]]
+        assert approve_replacement(client, f"{url}/retry").status_code == 200
+        assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+        assert [p.stat().st_mtime_ns for p in tracks[0]] == before
+        assert str(mutagen.File(target[1])["TIT2"]) == "Second"
+        assert not list(tmp_path.rglob(".leadertape-*"))
+    else:
+        assert all(p.read_bytes() == b"old file" for p in target)
+
+
+@pytest.mark.parametrize("requeue", [False, True])
+def test_two_waiting_rips_cannot_overwrite_each_other(client, requeue):
+    import mutagen
+
+    jobs = client.app.state.jobs
+    first, second = [start(client, tracklist_text=f"Year: {year}\n{TRACKLIST}") for year in (1990, 2001)]
+    for job_id in (first, second):
+        assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs.hold = lambda: True
+    try:
+        if requeue:
+            assert client.post(f"/api/jobs/{second}/render").json()["status"] == "queued"
+        assert client.post(f"/api/jobs/{first}/render").json()["status"] == "queued"
+        if requeue:
+            # Stopping the earlier turn gives it up, even while a recording holds the queue.
+            assert client.post(f"/api/jobs/{second}/cancel").json()["status"] == "cancelled"
+        action = "retry" if requeue else "render"
+        assert client.post(f"/api/jobs/{second}/{action}").json()["status"] == "queued"
+    finally:
+        jobs.hold = lambda: False
+    assert wait(client, first, ("done", "failed"))["status"] == "done"
+    blocked = wait(client, second, ("done", "failed"))
+    tracks, _ = would_write(jobs.plan_to_make(first))
+    assert blocked["status"] == "failed" and any(files[0].name in blocked["error"] for files in tracks)
+    for path, in tracks:
+        assert str(mutagen.File(path)["TDRC"]) == "1990"
+        path.rename(path.with_suffix(".old"))
+    assert client.post(f"/api/jobs/{second}/retry").status_code == 200
+    assert wait(client, second, ("done", "failed"))["status"] == "done"
+    assert str(mutagen.File(tracks[0][0])["TDRC"]) == "2001"
+
+
+def test_a_folder_redirected_while_waiting_is_not_the_folder_chosen(client, tmp_path):
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = jobs.plan_to_make(job_id)
+    elsewhere = tmp_path / "TEST elsewhere"
+    elsewhere.mkdir()
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        plan.folder.symlink_to(elsewhere, target_is_directory=True)
+    finally:
+        jobs.hold = lambda: False
+    job = wait(client, job_id, ("failed", "done"))
+    assert job["status"] == "failed" and plan.folder.name in job["error"]
+    assert not list(elsewhere.iterdir())
+
+
+def test_file_changed_during_tagging_is_left_alone_in_every_format(client, monkeypatch):
+    from leadertape.rip import tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    assert client.patch(f"{url}/plan", json={"output": {"formats": ["flac", "mp3"]}}).status_code == 200
+    plan = client.app.state.jobs.plan_to_make(job_id)
+    (flac, mp3), _ = would_write(plan)[0]
+    for path in (flac, mp3):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(b"old")
+    write = tagging.write
+
+    def change(path, tags):
+        write(path, tags)
+        if path.suffix == ".mp3":
+            mp3.write_bytes(b"new tags")
+
+    monkeypatch.setattr(tagging, "write", change)
+    assert approve_replacement(client, f"{url}/render").status_code == 200
+    job = wait(client, job_id, ("failed", "done"))
+    assert job["status"] == "failed" and mp3.name in job["error"]
+    assert flac.read_bytes() == b"old" and mp3.read_bytes() == b"new tags"
+    assert not list(plan.folder.rglob(".leadertape-*"))
+    assert client.post(f"{url}/retry").status_code == 409
+
+
+def test_a_link_at_the_report_name_during_a_make_cannot_truncate_the_recording(client, monkeypatch):
+    from leadertape import inputs
+    from leadertape.rip import tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.app.state.jobs.plan_to_make(job_id)
+    write = tagging.write
+
+    def link(path, tags):
+        write(path, tags)
+        if tags.title == "Second":
+            plan.report_file.hardlink_to(plan.recording)
+
+    monkeypatch.setattr(tagging, "write", link)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert inputs.sha256(plan.recording) == plan.checksum
+    assert job["status"] == "failed" and plan.report_file.name in job["error"]
+    assert plan.report_file.samefile(plan.recording)
+
+
+@pytest.mark.parametrize("change", ["appeared", "replaced", "moved", "gone"])
+def test_replace_only_covers_the_files_shown(client, tmp_path, change):
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}/render"
+    ((a,), (b,)), report = would_write(jobs.plan_to_make(job_id))
+    a.parent.mkdir(parents=True, exist_ok=True)
+    a.write_bytes(b"old")
+    ask = client.post(url, json={"replace": True})
+    assert ask.status_code == 409
+    answer = {"confirmation": ask.json()["confirmation"]}
+
+    def change_files():
+        if change == "appeared":
+            b.write_bytes(b"new")
+        elif change == "replaced":
+            when = a.stat()
+            other = a.with_suffix(".other")
+            other.write_bytes(b"new")
+            os.utime(other, ns=(when.st_atime_ns, when.st_mtime_ns))
+            other.replace(a)
+        elif change == "moved":
+            jobs.files.given = tmp_path / "elsewhere"
+        else:
+            a.unlink()
+
+    change_files()
+    fresh = client.post(url, json=answer)
+    if change == "gone":
+        assert fresh.status_code == 200
+        assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+        return
+    if change == "moved":
+        assert fresh.status_code == 400 and "elsewhere" in fresh.json()["detail"]
+        jobs.files.given = tmp_path / "out"
+    else:
+        assert fresh.status_code == 409 and fresh.json()["confirmation"] != answer["confirmation"]
+        assert fresh.json()["files"] == ([a.name, b.name] if change == "appeared" else [a.name])
+    assert a.read_bytes() == (b"new" if change == "replaced" else b"old")
+    if change == "appeared":
+        assert b.read_bytes() == b"new"
+        b.unlink()
+    jobs.hold = lambda: True
+    try:
+        assert approve_replacement(client, url).json()["status"] == "queued"
+        change_files()
+    finally:
+        jobs.hold = lambda: False
+    failed = wait(client, job_id, ("failed", "done"))
+    assert failed["status"] == "failed" and not report.exists()
+    assert a.read_bytes() == (b"new" if change == "replaced" else b"old")
+    if change == "appeared":
+        assert b.read_bytes() == b"new"
+    if change == "moved":
+        assert not list(jobs.files.path.rglob("*.mp3"))
+    else:
+        assert client.post(f"/api/jobs/{job_id}/retry", json=answer).status_code == 409
+
+
+def test_a_replacement_removed_after_approval_stops_the_retry_too(client):
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    ((first,), (second,)), report = would_write(jobs.plan_to_make(job_id))
+    first.parent.mkdir(parents=True, exist_ok=True)
+    second.write_bytes(b"old")
+    jobs.hold = lambda: True
+    try:
+        assert approve_replacement(client, f"{url}/render").status_code == 200
+        assert client.post(f"{url}/cancel").json()["status"] == "cancelled"
+        ask = client.post(f"{url}/retry").json()
+        second.write_bytes(b"changed")
+        again = client.post(f"{url}/retry", json={"confirmation": ask["confirmation"]})
+        assert again.status_code == 409 and second.read_bytes() == b"changed"
+        assert client.post(f"{url}/retry", json={"confirmation": again.json()["confirmation"]}).status_code == 200
+        second.unlink()
+    finally:
+        jobs.hold = lambda: False
+    job = wait(client, job_id, ("done", "failed"))
+    assert job["status"] == "failed" and second.name in job["error"]
+    assert not any(f.exists() for f in (first, second, report))
+
+
+def test_waiting_rips_in_different_album_folders_run_in_turn(client):
+    jobs = client.app.state.jobs
+    ids = [start(client, tracklist_text=TRACKLIST.replace("TEST EP", name)) for name in ("TEST A", "TEST B")]
+    for job_id in ids:
+        assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    jobs.hold = lambda: True
+    try:
+        for job_id in ids:
+            assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+    finally:
+        jobs.hold = lambda: False
+    for job_id in ids:
+        assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+        assert all(it.file.is_file() for it in jobs.plan(job_id).items)
+    assert jobs.plan(ids[0]).folder != jobs.plan(ids[1]).folder

@@ -26,16 +26,16 @@ def add(app: FastAPI, shared: Shared) -> None:
     @app.post("/api/jobs/{job_id}/render", responses={409: {"model": schemas.FilesThere}})
     def render(job_id: str, body: schemas.Make | None = None) -> schemas.Job:
         """Make the files. With tracks' files of the same names already there, it's refused (409, with their names)
-        unless `replace`: the page asks first. The report is written anew without asking."""
+        unless confirmed: the page asks first. The report is written anew without asking."""
         job_or_404(job_id)
         return make(jobs.render, job_id, body)
 
     def make(start: Callable, job_id: str, body: schemas.Make | None):
         """Start a make (`jobs.render`, or `jobs.retry`), or refuse it with the files it would replace."""
         try:
-            return out(start(job_id, replace=bool(body and body.replace)))
+            return out(start(job_id, confirmation=body.confirmation if body else None))
         except FilesThere as e:
-            return JSONResponse({"detail": str(e), "path": str(e.folder),
+            return JSONResponse({"detail": str(e), "path": str(e.folder), "confirmation": e.confirmation,
                                  "files": [name_in(e.folder, f) for f in e.files]}, status_code=409)
 
     def name_in(folder: Path, f: Path) -> str:

@@ -6,6 +6,9 @@ next, and the two play on."""
 
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterable
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,11 +16,12 @@ from typing import TYPE_CHECKING
 from .. import LeadertapeError, events
 from ..sound import audio, track_edges, wow
 from ..sound.cleanup import clean
-from . import arranging, output, tagging
+from . import arranging, one_file, output, tagging
 from .plan import Item, Options, Report
 
 if TYPE_CHECKING:
     import numpy as np
+    from .destinations import Destinations
 
 MP3_PEAK = -0.1         # an MP3's true peak is under this (dBTP): encoding makes new peaks...
 MP3_ROOM = 0.2          # ...so one that's over is encoded again this much (dB) quieter than it need be
@@ -131,9 +135,49 @@ def fades(it: Item, stretch: float = 1.0, *, cut_in: bool = False, cut_out: bool
             max(out, track_edges.PAD) if it.last.trim_out is not None or cut_out else out)
 
 
+class Staged:
+    """Audio being prepared beside its destination. Cleaning several tracks together can leave
+    removed sound waiting for each track's formats. Commit only those of the track that's ready."""
+
+    def __init__(self, destinations: Destinations):
+        self.destinations = destinations
+        self.pending: dict[Path, Path] = {}
+        self.removed: dict[str, Path] = {}
+
+    def _temporary(self, dest: Path) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".leadertape-", suffix=dest.suffix, delete=False) as f:
+            self.pending[dest] = Path(f.name)
+        return self.pending[dest]
+
+    def keep_removed(self, it: Item, dest: Path) -> Path:
+        self.removed[it.id] = dest
+        return self._temporary(dest)
+
+    @contextmanager
+    def track(self, it: Item):
+        """Stop is honoured up to the first rename. If a later rename fails, earlier files are complete."""
+        yield {key: self._temporary(dest) for key, dest in it.files.items()}
+        paths = list(it.files.values())
+        if it.id in self.removed:
+            paths.append(self.removed[it.id])
+        self.destinations.check_files(paths)
+        if it.id == one_file.ID:
+            self.destinations.check_files(one_file.cue_of(path) for path in paths)
+        events.checkpoint()
+        for dest in paths:
+            self.pending[dest].replace(dest)
+            del self.pending[dest]
+
+    def close(self) -> None:
+        for path in self.pending.values():
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
+
+
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
                  report: Report, tags: tagging.Tags, how: Corrected | None = None, source_at: float = 0.0,
-                 fading: tuple[float, float] | None = None) -> np.ndarray | None:
+                 fading: tuple[float, float] | None = None, *, staged: Staged) -> np.ndarray | None:
     """Make one track's files (`it.files`, a path per format), tagged. With a time map (`how`: the turntable's
     speed, its side's wow or both, being corrected), the track is first resampled through it, `source` starting
     `source_at` s into the recording. Its gain is worked out once, after the EQ (if set): see `Level`, which renders a
@@ -142,9 +186,9 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     needed: a lossless file's peaks are what was rendered. Says how far it's got (events.progress), counting the correction,
     the EQ, measuring, limiting and each format as a part. Returns the corrected track as the analysis copy has it (mono,
     ANALYSIS_SR), to measure what's left of the wow, when it was corrected."""
-    spec, how = opts.output, how or Corrected()
+    how = how or Corrected()
     warp = how.warp
-    parts = events.Parts(bool(warp) + bool(opts.eq) + 1 + bool(opts.loud) + len(spec.formats))
+    parts = events.Parts(bool(warp) + bool(opts.eq) + 1 + bool(opts.loud) + len(it.files))
     eq_file = warped = heard = None
     if warp:
         # Before the EQ, so everything after sees the track as it's made, once. The cleanup was done in the
@@ -168,37 +212,38 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     def make(key: str) -> None:
         """Encode one format: from the limited render (its gain is in it), or from the track with its gain."""
         where = dict(src=scratch) if level.limited else dict(src=source, start=start, end=end)
-        _encode(it, key, info, opts, tags, level, duration=end - start, fade_in=fade_in, fade_out=fade_out, **where)
+        _encode(files, key, info, opts, tags, level, duration=end - start, fade_in=fade_in, fade_out=fade_out, **where)
 
-    try:
-        if level.limited:
-            with parts.next():
-                level.limit()
-        elif opts.loud:
-            parts.skip()                # loud enough without the limiter
-        for f in _lossless(spec):
-            with parts.next():
-                make(f)
-        if "mp3" in it.files:
-            with parts.next():
-                for attempt in range(TRIES):
-                    make("mp3")
-                    if _measured(it).out_peak < MP3_PEAK:
-                        break
-                    if attempt < TRIES - 1:
-                        level.quieter(it.out_peak)
-        _measured(it, known="mp3" in it.files)
-        level.give(it)
-    finally:
-        for f in (scratch, eq_file, warped):
-            if f:
-                f.unlink(missing_ok=True)
-    _finish(it, tags, opts, report)
+    with staged.track(it) as files:
+        try:
+            if level.limited:
+                with parts.next():
+                    level.limit()
+            elif opts.loud:
+                parts.skip()                # loud enough without the limiter
+            for f in _lossless(files):     # a format that fits the tracks may not fit the whole rip
+                with parts.next():
+                    make(f)
+            if "mp3" in it.files:
+                with parts.next():
+                    for attempt in range(TRIES):
+                        make("mp3")
+                        if _measured(it, files).out_peak < MP3_PEAK:
+                            break
+                        if attempt < TRIES - 1:
+                            level.quieter(it.out_peak)
+            _measured(it, files, known="mp3" in it.files)
+            level.give(it)
+        finally:
+            for f in (scratch, eq_file, warped):
+                if f:
+                    f.unlink(missing_ok=True)
+        _finish(it, files, tags, opts, report)
     return heard
 
 
-def _lossless(spec: output.OutputSpec) -> list[str]:
-    return [f for f in spec.formats if output.FORMATS[f].lossless]
+def _lossless(formats: Iterable[str]) -> list[str]:
+    return [f for f in formats if output.FORMATS[f].lossless]
 
 
 def _rate(key: str, opts: Options, info: dict) -> int:
@@ -207,22 +252,22 @@ def _rate(key: str, opts: Options, info: dict) -> int:
     return rate if output.FORMATS[key].lossless else audio.mp3_rate(rate)
 
 
-def _encode(it: Item, key: str, info: dict, opts: Options, tags: tagging.Tags, level: Level, **how) -> None:
+def _encode(files: dict[str, Path], key: str, info: dict, opts: Options, tags: tagging.Tags, level: Level, **how) -> None:
     fmt, spec = output.FORMATS[key], opts.output
-    audio.encode(dest=it.files[key], fmt=fmt, sample_rate=_rate(key, opts, info), bits=spec.bits, mp3=spec.mp3,
+    audio.encode(dest=files[key], fmt=fmt, sample_rate=_rate(key, opts, info), bits=spec.bits, mp3=spec.mp3,
                  gain_db=level.db(fmt), metadata=tagging.ffmpeg_metadata(tags), **how)
 
 
-def _measured(it: Item, known: bool = False) -> Item:
+def _measured(it: Item, files: dict[str, Path], known: bool = False) -> Item:
     """Measure its file's loudness and true peak: the MP3's, if there is one, or the first lossless one's."""
     if not known:
-        it.out_lufs, it.out_peak = audio.loudness(it.files.get("mp3") or it.file)
+        it.out_lufs, it.out_peak = audio.loudness(files.get("mp3") or next(iter(files.values())))
     return it
 
 
-def _finish(it: Item, tags: tagging.Tags, opts: Options, report: Report) -> None:
+def _finish(it: Item, files: dict[str, Path], tags: tagging.Tags, opts: Options, report: Report) -> None:
     """What's left once its files are encoded: their tags, and what there is to say of how they came out."""
-    for path in it.files.values():
+    for path in files.values():
         tagging.write(path, tags)
     if "mp3" in it.files and it.out_peak >= MP3_PEAK:
         report.warn(f"{it.files['mp3'].name} still peaks at {it.out_peak:+.2f} dBTP.", "loudness", it.id, about="peaks")
@@ -293,7 +338,7 @@ class Together:
             # lossless files as they are.)
             self.cut: dict[str, tuple[Path, list[int]]] = {}
             both = "mp3" in spec.formats and len(spec.formats) > 1
-            for key in _lossless(spec):
+            for key in _lossless(spec.formats):
                 self.cut[key] = self._at(_rate(key, opts, info), sound, cuts, "lossless", keep=both and self.level.limited)
             if "mp3" in spec.formats:
                 with parts.next():
@@ -331,20 +376,21 @@ class Together:
             audio.resample(source, dest, rate)
         return dest, [round(c * rate / sr) for c in cuts]
 
-    def make(self, k: int, tags: tagging.Tags) -> None:
+    def make(self, k: int, tags: tagging.Tags, staged: Staged) -> None:
         """Make the files of the `k`th of them, tagged."""
         it, last = self.pieces[k].it, len(self.pieces) - 1
-        parts = events.Parts(len(self.opts.output.formats))
-        for key in (*_lossless(self.opts.output), *(["mp3"] if "mp3" in it.files else [])):
-            source, cuts = self.cut[key]
-            rate = _rate(key, self.opts, self.info)
-            with parts.next():
-                _encode(it, key, self.info, self.opts, tags, self.level, src=source, samples=(cuts[k], cuts[k + 1], rate),
-                        fade_in=self.fading[0] if k == 0 else 0.0, fade_out=self.fading[1] if k == last else 0.0,
-                        duration=(cuts[k + 1] - cuts[k]) / rate)
-        _measured(it)
-        self.level.give(it)
-        _finish(it, tags, self.opts, self.report)
+        with staged.track(it) as files:
+            parts = events.Parts(len(self.opts.output.formats))
+            for key in (*_lossless(files), *(["mp3"] if "mp3" in it.files else [])):
+                source, cuts = self.cut[key]
+                rate = _rate(key, self.opts, self.info)
+                with parts.next():
+                    _encode(files, key, self.info, self.opts, tags, self.level, src=source, samples=(cuts[k], cuts[k + 1], rate),
+                            fade_in=self.fading[0] if k == 0 else 0.0, fade_out=self.fading[1] if k == last else 0.0,
+                            duration=(cuts[k + 1] - cuts[k]) / rate)
+            _measured(it, files)
+            self.level.give(it)
+            _finish(it, files, tags, self.opts, self.report)
 
     def _new(self, name: str = "", ext: str = ".wav") -> Path:
         path = self.scratch.with_name("-".join(filter(None, (self.scratch.stem, name))) + ext)

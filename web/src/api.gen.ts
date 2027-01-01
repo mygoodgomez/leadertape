@@ -26,6 +26,7 @@ export interface Activity {
   to_review: number;
   recent: RipSummary[];
   open: Job | null;
+  queue_problem: string | null;
   ahead: number;
   notices: Notices;
   busy: string | null;
@@ -179,6 +180,7 @@ export interface FilesThere {
   detail: string;
   path: string;
   files: string[];
+  confirmation: string;
 }
 
 /** The release picked (a link on its own), checked against the recording. */
@@ -359,7 +361,7 @@ export interface LoudSettings {
 }
 
 export interface Make {
-  replace?: boolean;
+  confirmation?: string | null;
 }
 
 /** A click marked on Review: where (s, recording), and the stretch to look for it in (s, recording), which the page works out from how it was marked. */

@@ -293,7 +293,7 @@ class NameExampleResult(Out):
 
 
 class Make(BaseModel):
-    replace: bool = False            # replace files of the same names already there (the page asks first)
+    confirmation: str | None = None  # from the FilesThere question being answered
 
 
 class Reveal(BaseModel):
@@ -308,6 +308,7 @@ class FilesThere(Out):
     detail: str
     path: str                        # the folder
     files: list[str]                 # their names, from that folder
+    confirmation: str                # valid only for this question
 
 
 class TracklistEdit(BaseModel):
@@ -780,6 +781,7 @@ class Activity(Out):
     to_review: int                   # rips waiting on you: recorded (release info, a look) or ready to review
     recent: list[RipSummary]         # the newest rips, as Rips lists them (newest first)
     open: Job | None                 # the rip asked after (the one on screen); null if there's none by that id
+    queue_problem: str | None        # the worker cannot save the last failure yet
     ahead: int                       # the rips waiting that start before that one does, if it's waiting too (0: it's next)
     notices: Notices                 # whether a notification will say it, when the rip running is done
     # For the Mac app; a browser has no use for them:

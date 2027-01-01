@@ -116,15 +116,15 @@ export function JobPage({ id }: { id: string }) {
 
   // Make files, or a make that stopped tried again: files of the same names already there are replaced only once
   // the person says so (asked now, on disk; not about those the stopped make wrote itself).
-  const start = (name: string, request: typeof api.render, replace = false) =>
+  const start = (name: string, request: typeof api.render, confirmation?: string) =>
     act(name, async () => {
       if (!await editor.saves.flush()) return null;
       try {
-        return await request(id, replace);
+        return await request(id, confirmation);
       } catch (e) {
         const there = filesThere(e);
         if (!there) throw e;
-        setReplacing({ there, go: () => start(name, request, true) });
+        setReplacing({ there, go: () => start(name, request, there.confirmation) });
         return null;
       }
     }, (started) => { if (started) reconnect(); });
@@ -181,6 +181,8 @@ export function JobPage({ id }: { id: string }) {
   return (
     <div key={found} data-review={reviewing ? "" : undefined} className="[&>:first-child]:mt-0">
       <RipBar job={job} fact={fact || null} reviewing={reviewing} />
+      {job.status === "queued" && activity?.queue_problem &&
+        <div className="mt-5"><Callout kind="failed" title={activity.queue_problem} /></div>}
       {actionError && <div className={reviewing ? "mb-4" : "mt-5"}><Callout kind="failed" title={actionError} /></div>}
       {job.recordings.filter((r) => r.missing).map((r) => (
         <div key={r.path} className={reviewing ? "mb-4" : "mt-5"}>

@@ -201,6 +201,16 @@ def test_a_format_that_cant_hold_it_is_left_out_and_said(plan):
     assert set(one_file.files(plan)) == {"aiff", "flac"}
 
 
+def test_only_the_formats_that_fit_are_made_for_the_whole_rip(plan, monkeypatch):
+    plan.options.output = OutputSpec(formats=["aiff", "flac"], one_file=True)
+    monkeypatch.setattr(one_file, "MOST", 20_000_000)   # room for a track but not the album
+    make(plan)
+    assert all(it.files["aiff"].is_file() for it in plan.items)
+    assert list(plan.one_file.files) == ["flac"]
+    assert plan.one_file.file.is_file() and one_file.cue_of(plan.one_file.file).is_file()
+    assert not list(plan.folder.rglob(".leadertape-*"))
+
+
 # --- kept, made again, replaced ------------------------------------------------------------------------------------
 
 def test_stopped_after_the_tracks_only_it_is_made(saved, plan, tmp_path):
@@ -220,7 +230,6 @@ def test_stopped_after_the_tracks_only_it_is_made(saved, plan, tmp_path):
     with pytest.raises(events.Cancelled):
         make(plan, written.start(plan), cancel, sink)
     assert made == [1, 2, 3, 4]
-    written.drop_part_written(5)
     assert not one_file.files(plan)["flac"].exists() and not list(plan.cache.glob("render-whole*"))
     again = opened(saved, tmp_path / "out")
     assert list(Written(folder).finished(again)) == [it.id for it in again.items]
