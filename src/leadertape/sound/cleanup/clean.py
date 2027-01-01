@@ -848,8 +848,12 @@ def track_stats(original: Path, cleaned: Path, start: float, end: float, info: d
             t = t1
     finally:
         if writer:
-            writer.stdin.close()
-            writer.wait()
+            try:
+                writer.stdin.close()
+            finally:
+                writer.wait()
+    if writer and writer.returncode:
+        raise LeadertapeError("ffmpeg couldn't write the removed audio")
 
     def band(psd, lo, hi):
         sel = (f >= lo) & (f < min(hi, sr / 2 - 1))

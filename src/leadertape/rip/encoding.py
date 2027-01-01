@@ -7,6 +7,7 @@ next, and the two play on."""
 from __future__ import annotations
 
 import tempfile
+from collections.abc import Iterable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,11 +16,12 @@ from typing import TYPE_CHECKING
 from .. import LeadertapeError, events
 from ..sound import audio, track_edges, wow
 from ..sound.cleanup import clean
-from . import arranging, output, tagging
+from . import arranging, one_file, output, tagging
 from .plan import Item, Options, Report
 
 if TYPE_CHECKING:
     import numpy as np
+    from .destinations import Destinations
 
 MP3_PEAK = -0.1         # an MP3's true peak is under this (dBTP): encoding makes new peaks...
 MP3_ROOM = 0.2          # ...so one that's over is encoded again this much (dB) quieter than it need be
@@ -133,29 +135,49 @@ def fades(it: Item, stretch: float = 1.0, *, cut_in: bool = False, cut_out: bool
             max(out, track_edges.PAD) if it.last.trim_out is not None or cut_out else out)
 
 
-@contextmanager
-def _staged(it: Item):
-    """Prepare every format beside its destination. Stop is honoured up to the first rename.
-    A later rename failing leaves each earlier file complete and the others untouched."""
-    files: dict[str, Path] = {}
-    try:
-        for key, dest in it.files.items():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".leadertape-", suffix=dest.suffix, delete=False) as f:
-                files[key] = Path(f.name)
-        yield files
+class Staged:
+    """Audio being prepared beside its destination. Cleaning several tracks together can leave
+    removed sound waiting for each track's formats. Commit only those of the track that's ready."""
+
+    def __init__(self, destinations: Destinations):
+        self.destinations = destinations
+        self.pending: dict[Path, Path] = {}
+        self.removed: dict[str, Path] = {}
+
+    def _temporary(self, dest: Path) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, prefix=".leadertape-", suffix=dest.suffix, delete=False) as f:
+            self.pending[dest] = Path(f.name)
+        return self.pending[dest]
+
+    def keep_removed(self, it: Item, dest: Path) -> Path:
+        self.removed[it.id] = dest
+        return self._temporary(dest)
+
+    @contextmanager
+    def track(self, it: Item):
+        """Stop is honoured up to the first rename. If a later rename fails, earlier files are complete."""
+        yield {key: self._temporary(dest) for key, dest in it.files.items()}
+        paths = list(it.files.values())
+        if it.id in self.removed:
+            paths.append(self.removed[it.id])
+        self.destinations.check_files(paths)
+        if it.id == one_file.ID:
+            self.destinations.check_files(one_file.cue_of(path) for path in paths)
         events.checkpoint()
-        for key, path in files.items():
-            path.replace(it.files[key])
-    finally:
-        for path in files.values():
+        for dest in paths:
+            self.pending[dest].replace(dest)
+            del self.pending[dest]
+
+    def close(self) -> None:
+        for path in self.pending.values():
             with suppress(OSError):
                 path.unlink(missing_ok=True)
 
 
 def encode_track(it: Item, source: Path, start: float, end: float, info: dict, opts: Options, scratch: Path,
                  report: Report, tags: tagging.Tags, how: Corrected | None = None, source_at: float = 0.0,
-                 fading: tuple[float, float] | None = None) -> np.ndarray | None:
+                 fading: tuple[float, float] | None = None, *, staged: Staged) -> np.ndarray | None:
     """Make one track's files (`it.files`, a path per format), tagged. With a time map (`how`: the turntable's
     speed, its side's wow or both, being corrected), the track is first resampled through it, `source` starting
     `source_at` s into the recording. Its gain is worked out once, after the EQ (if set): see `Level`, which renders a
@@ -164,9 +186,9 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     needed: a lossless file's peaks are what was rendered. Says how far it's got (events.progress), counting the correction,
     the EQ, measuring, limiting and each format as a part. Returns the corrected track as the analysis copy has it (mono,
     ANALYSIS_SR), to measure what's left of the wow, when it was corrected."""
-    spec, how = opts.output, how or Corrected()
+    how = how or Corrected()
     warp = how.warp
-    parts = events.Parts(bool(warp) + bool(opts.eq) + 1 + bool(opts.loud) + len(spec.formats))
+    parts = events.Parts(bool(warp) + bool(opts.eq) + 1 + bool(opts.loud) + len(it.files))
     eq_file = warped = heard = None
     if warp:
         # Before the EQ, so everything after sees the track as it's made, once. The cleanup was done in the
@@ -192,14 +214,14 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
         where = dict(src=scratch) if level.limited else dict(src=source, start=start, end=end)
         _encode(files, key, info, opts, tags, level, duration=end - start, fade_in=fade_in, fade_out=fade_out, **where)
 
-    with _staged(it) as files:
+    with staged.track(it) as files:
         try:
             if level.limited:
                 with parts.next():
                     level.limit()
             elif opts.loud:
                 parts.skip()                # loud enough without the limiter
-            for f in _lossless(spec):
+            for f in _lossless(files):     # a format that fits the tracks may not fit the whole rip
                 with parts.next():
                     make(f)
             if "mp3" in it.files:
@@ -220,8 +242,8 @@ def encode_track(it: Item, source: Path, start: float, end: float, info: dict, o
     return heard
 
 
-def _lossless(spec: output.OutputSpec) -> list[str]:
-    return [f for f in spec.formats if output.FORMATS[f].lossless]
+def _lossless(formats: Iterable[str]) -> list[str]:
+    return [f for f in formats if output.FORMATS[f].lossless]
 
 
 def _rate(key: str, opts: Options, info: dict) -> int:
@@ -316,7 +338,7 @@ class Together:
             # lossless files as they are.)
             self.cut: dict[str, tuple[Path, list[int]]] = {}
             both = "mp3" in spec.formats and len(spec.formats) > 1
-            for key in _lossless(spec):
+            for key in _lossless(spec.formats):
                 self.cut[key] = self._at(_rate(key, opts, info), sound, cuts, "lossless", keep=both and self.level.limited)
             if "mp3" in spec.formats:
                 with parts.next():
@@ -354,12 +376,12 @@ class Together:
             audio.resample(source, dest, rate)
         return dest, [round(c * rate / sr) for c in cuts]
 
-    def make(self, k: int, tags: tagging.Tags) -> None:
+    def make(self, k: int, tags: tagging.Tags, staged: Staged) -> None:
         """Make the files of the `k`th of them, tagged."""
         it, last = self.pieces[k].it, len(self.pieces) - 1
-        with _staged(it) as files:
+        with staged.track(it) as files:
             parts = events.Parts(len(self.opts.output.formats))
-            for key in (*_lossless(self.opts.output), *(["mp3"] if "mp3" in it.files else [])):
+            for key in (*_lossless(files), *(["mp3"] if "mp3" in it.files else [])):
                 source, cuts = self.cut[key]
                 rate = _rate(key, self.opts, self.info)
                 with parts.next():

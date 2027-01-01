@@ -6,13 +6,10 @@ Trying it again makes only the others (`finished`), replaces its own without ask
 about any others. Once the files are all made, they're the person's: it's forgotten (`forget`)."""
 
 import json
-from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 
-from .. import LeadertapeError
-from ..rip import one_file
-from ..rip.destinations import checked_tracks, would_write
+from ..rip import archive, one_file
+from ..rip.destinations import Destinations, Stamp, stamp, would_write
 from ..rip.finished import Finished, Kept
 from ..rip.finished import forget as forget_kept
 from ..rip.plan import Plan
@@ -20,54 +17,16 @@ from ..rip.plan import Plan
 WRITTEN = "written.json"
 ONE_FILE = "one-file.json"
 
-Stamp = list[int]           # JSON, with size and mtime first as in older saved makes
-
-
-def stamp(path: Path, *, strict: bool = False) -> Stamp | None:
-    """A file as it is now. At approval and worker start, only a genuinely free name counts as absent."""
-    try:
-        s = path.stat()
-    except FileNotFoundError:
-        if strict and path.is_symlink():
-            raise LeadertapeError(f"“{path}” is a link to a missing file. Move the link and try again.")
-        return None
-    except OSError as e:
-        if strict:
-            raise LeadertapeError(f"Couldn't check “{path}”: {e.strerror}.") from e
-        return None
-    return [s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino, s.st_ctime_ns]
-
 
 def unchanged(now: Stamp | None, saved: Stamp | None) -> bool:
     return bool(now and saved and (now == saved or now[:2] == saved))
-
-
-@dataclass
-class Destinations:
-    """One make's names, including the free ones. The report is always written anew."""
-    root: Path
-    folders: tuple[Path, ...]
-    files: dict[Path, Stamp | None]
-
-    @classmethod
-    def read(cls, plan: Plan, recordings: Iterable[Path]) -> "Destinations":
-        tracks = checked_tracks(plan, recordings)
-        return cls(plan.options.out_root, tuple(plan.folders),
-                   {f: stamp(f, strict=True) for track in tracks for f in track})
-
-    def check_wait(self, current: "Destinations") -> None:
-        if self.root != current.root:
-            raise LeadertapeError(f"The folder for processed files changed to “{current.root}”. Try again for that folder.")
-        for path in dict.fromkeys([*self.files, *current.files]):
-            if path not in self.files or path not in current.files or self.files[path] != current.files[path]:
-                raise LeadertapeError(f"“{path}” changed while this rip was waiting. Check the files and try again.")
 
 
 def keep_one_file(folder: Path, plan: Plan) -> None:
     """The files of the rip whose folder this is are made: the whole rip's as one file, and its cue sheets, are kept as they are
     now, for the next make."""
     files = plan.one_file.files.values() if plan.one_file else ()
-    (folder / ONE_FILE).write_text(json.dumps({str(f): stamp(f) for file in files for f in (file, one_file.cue_of(file))}))
+    archive.write_text(folder / ONE_FILE, json.dumps({str(f): stamp(f) for file in files for f in (file, one_file.cue_of(file))}))
 
 
 def own_one_file(folder: Path) -> dict[str, Stamp]:
@@ -101,7 +60,7 @@ class Written:
         self.kept = Kept(folder)                             # the finished tracks of the make under way
 
     def save(self) -> None:
-        (self.folder / WRITTEN).write_text(json.dumps(
+        archive.write_text(self.folder / WRITTEN, json.dumps(
             {"staged": self.staged, "made": self.made, "tracks": self.tracks, "figures": self.figures, "plan": self.plan}))
 
     def forget(self) -> None:
@@ -140,12 +99,12 @@ class Written:
         self.made, self.tracks = self.own(on), []
         self.save()
 
-    def start(self, plan: Plan, recordings: Iterable[Path] = ()) -> Kept:
+    def start(self, plan: Plan, destinations: Destinations | None = None) -> Kept:
         """A make of `plan` starts: what's at its files' names now, and the finished tracks it goes on from."""
-        tracks = checked_tracks(plan, recordings)  # a link or a new folder since the rip was queued
-        self.kept = Kept(self.folder, self.finished(plan))
+        destinations = destinations or Destinations.read(plan)
+        self.kept = Kept(self.folder, self.finished(plan), destinations)
         self.staged = True
-        self.tracks = [{str(f): stamp(f) for f in files} for files in tracks]
+        self.tracks = [{str(f): destinations.files[f] for f in files} for files in would_write(plan)[0]]
         self.plan = plan.fingerprint()
         self._keep()
         return self.kept

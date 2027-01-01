@@ -1,6 +1,7 @@
 """All the names a make will write, checked together before the first track is made."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from .. import LeadertapeError
@@ -33,7 +34,12 @@ def checked_tracks(plan: Plan, recordings: Iterable[Path] = ()) -> list[list[Pat
             if plan.tracks_on(on):
                 destinations.extend(archive.names(on.path))
 
-    # stat follows symbolic links. Device and inode also catch hard links and case-insensitive names.
+    protect(destinations, [*(r.path for r in plan.recordings), *recordings])
+    return tracks
+
+
+def protect(destinations: Iterable[Path], recordings: Iterable[Path]) -> None:
+    """Refuse to write at any name for a recording, including symbolic and hard links."""
     def identity(path: Path) -> tuple[int, int] | None:
         try:
             info = path.stat()
@@ -43,10 +49,61 @@ def checked_tracks(plan: Plan, recordings: Iterable[Path] = ()) -> list[list[Pat
             raise LeadertapeError(f"Couldn't check “{path}”: {e.strerror}.") from e
         return info.st_dev, info.st_ino
 
-    originals = {r.path for r in plan.recordings}.union(recordings)
-    known = {key: path for path in originals if (key := identity(path)) is not None}
+    known = {key: path for path in set(recordings) if (key := identity(path)) is not None}
     for path in destinations:
         if recording := known.get(identity(path)):
             raise LeadertapeError(f"“{path}” would replace the recording “{recording.name}”. "
                                   "Change the file name or choose another folder for the processed files.")
-    return tracks
+
+
+Stamp = list[int]           # JSON, with size and mtime first as in older saved makes
+
+
+def stamp(path: Path, *, strict: bool = False) -> Stamp | None:
+    """A file as it is now. At approval and worker start, only a genuinely free name counts as absent."""
+    try:
+        s = path.stat()
+    except FileNotFoundError:
+        if strict and path.is_symlink():
+            raise LeadertapeError(f"“{path}” is a link to a missing file. Move the link and try again.")
+        return None
+    except OSError as e:
+        if strict:
+            raise LeadertapeError(f"Couldn't check “{path}”: {e.strerror}.") from e
+        return None
+    return [s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino, s.st_ctime_ns]
+
+
+@dataclass
+class Destinations:
+    """One make's names, including the free ones. The report is always written anew."""
+    root: Path
+    folders: tuple[Path, ...]
+    parents: dict[Path, Path]   # where the folders lead, including any links and per-format folders
+    files: dict[Path, Stamp | None]
+
+    @classmethod
+    def read(cls, plan: Plan, recordings: Iterable[Path] = ()) -> "Destinations":
+        tracks = checked_tracks(plan, recordings)
+        files = {f: stamp(f, strict=True) for track in tracks for f in track}
+        parents = {p: p.resolve() for p in {f.parent for f in files}}
+        return cls(plan.options.out_root, tuple(plan.folders), parents, files)
+
+    def moved(self, current: "Destinations") -> bool:
+        return (self.root != current.root or self.folders != current.folders
+                or any(self.parents[p] != current.parents[p] for p in self.parents.keys() & current.parents.keys()))
+
+    def check_wait(self, current: "Destinations") -> None:
+        if self.moved(current):
+            raise LeadertapeError(f"The folder for processed files changed while this rip was waiting. "
+                                  f"Check “{current.folders[0]}” and try again.")
+        for path in dict.fromkeys([*self.files, *current.files]):
+            if path not in self.files or path not in current.files or self.files[path] != current.files[path]:
+                raise LeadertapeError(f"“{path}” changed while this rip was waiting. Check the files and try again.")
+
+    def check_files(self, paths: Iterable[Path]) -> None:
+        """A make can take minutes. Check the whole track again before its first rename."""
+        for path in paths:
+            if (path not in self.files or self.parents[path.parent] != path.parent.resolve()
+                    or self.files[path] != stamp(path, strict=True)):
+                raise LeadertapeError(f"“{path}” changed while the files were being made. Check the files and try again.")

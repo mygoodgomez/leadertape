@@ -304,6 +304,27 @@ def test_previews(job, tmp_path):
         preview.preview(long_plan, 0, 90, "original", tmp_path / "long.wav")
 
 
+def test_removed_is_replaced_only_once_the_track_is_ready(job, monkeypatch):
+    """The command line's --keep-removed writes audio during cleanup, before the track is encoded."""
+    from leadertape.rip import tagging
+    from leadertape.rip.destinations import would_write
+
+    job.clean, job.keep_removed = CleanSpec(mono_bass=100), True
+    plan, _ = quiet(pipeline.analyse, job, offline())
+    track, removed = would_write(plan)[0][0]
+    removed.parent.mkdir(parents=True)
+    removed.write_bytes(b"previous file")
+
+    def fail(path, tags):
+        raise OSError("tagging failed")
+
+    monkeypatch.setattr(tagging, "write", fail)
+    with pytest.raises(OSError, match="tagging failed"):
+        quiet(pipeline.render, plan)
+    assert removed.read_bytes() == b"previous file" and not track.exists()
+    assert not list(plan.folder.rglob(".leadertape-*"))
+
+
 def test_removed_with_mono_bass_is_only_the_sides_bass(job, tmp_path):
     """With mono bass alone, what's removed (heard as Removed, and saved in removed/) is the side's low end and
     nothing else: no mid at all, and next to nothing of the side well above the cutoff, which mono bass leaves in

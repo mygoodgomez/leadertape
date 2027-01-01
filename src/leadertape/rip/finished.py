@@ -16,6 +16,7 @@ from .plan import MADE, Check, Item
 
 if TYPE_CHECKING:
     import numpy as np
+    from .destinations import Destinations
 
 HEARD = "heard-*.npy"       # the audio kept with them, in the rip's folder
 
@@ -52,8 +53,9 @@ class Kept:
     """The finished tracks of one make, by id: those it goes on from, and those it adds. `folder`: where their audio
     goes."""
 
-    def __init__(self, folder: Path, tracks: dict[str, Finished] | None = None):
+    def __init__(self, folder: Path, tracks: dict[str, Finished] | None = None, destinations: Destinations | None = None):
         self.folder, self.tracks = folder, dict(tracks or {})
+        self.destinations = destinations
 
     def add(self, it: Item, pos: int, one: Finished, heard: tuple[float, np.ndarray] | None = None) -> None:
         if heard is not None:

@@ -20,7 +20,7 @@ from ..sound import audio, speed, wow
 from ..sound.cleanup import clean
 from ..sound.sound_types import SIDES, Stage
 from . import archive, arranging, art, encoding, one_file, output, tagging
-from .destinations import checked_tracks
+from .destinations import Destinations, protect
 from .finished import Finished, Kept
 from .plan import ALL_LEFT_OUT, MADE, NO_WOW_TO_FIX, Check, Item, Plan, Report, fault_key
 from .reporting import render_report
@@ -96,9 +96,13 @@ class Make:
         self.corrected: dict[int, Corrected] = {}        # by side (its reading's id)
 
     def run(self) -> Path:
+        # The server already checked the names before deciding which tracks to keep.
+        destinations = (self.kept and self.kept.destinations) or Destinations.read(self.plan)
+        with contextlib.closing(encoding.Staged(destinations)) as self.staged:
+            return self._run()
+
+    def _run(self) -> Path:
         plan, out_dir = self.plan, self.plan.out_dir
-        if self.kept is None:     # the server checks before deciding which tracks to keep
-            checked_tracks(plan)
         plan.cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
         log(f"Making {self.opts.output.describe()} in {plan.folder}…", step="encode")
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -185,7 +189,8 @@ class Make:
             heard = encoding.encode_track(it, ready.source, ready.start - ready.at, ready.end - ready.at,
                                           plan.source_of(it).info, opts,
                                           plan.cache / f"render-{pos:02d}.wav", self.report, self._tags(it),
-                                          self._how(pos, ready), source_at=ready.at, fading=self._fading(pos, pos))
+                                          self._how(pos, ready), source_at=ready.at, fading=self._fading(pos, pos),
+                                          staged=self.staged)
         self._made(pos, it, ready, heard, raised)
 
     def _make_together(self, those: list[int], left: list[int]) -> None:
@@ -205,14 +210,14 @@ class Make:
                                             plan.cache / f"render-{first:02d}.wav", self.report, self._how(first, ready[first]),
                                             self._fading(those[0], those[-1]), said=left != those)
                 with events.portion(0.8, 1.0):
-                    cut.make(those.index(first), self._tags(items[first - 1]))
+                    cut.make(those.index(first), self._tags(items[first - 1]), self.staged)
             for pos in left:
                 it, k = items[pos - 1], those.index(pos)
                 if pos != first:
                     raised = len(self.report.checks)
                     log(f"Making “{it.out_title}”…", step="encode", track=pos)
                     with self.progress.part("encode", pos):
-                        cut.make(k, self._tags(it))
+                        cut.make(k, self._tags(it), self.staged)
                 self._made(pos, it, ready[pos], cut.heard[k] if cut.heard else None, raised)
         finally:
             if cut:
@@ -244,7 +249,8 @@ class Make:
                 with events.portion(0.5, 1.0):
                     encoding.encode_track(it, source, 0.0, sum(s.length for s in made), info, self.opts, scratch,
                                           self.report, self._whole_tags(), encoding.Corrected(fixed=bool(self.fixers)),
-                                          fading=(made[0].fade_in, made[-1].fade_out))
+                                          fading=(made[0].fade_in, made[-1].fade_out), staged=self.staged)
+                self.staged.destinations.check_files(one_file.cue_of(file) for file in it.files.values())
                 one_file.write_cues(plan, it.files)
         finally:
             for f in plan.cache.glob("render-whole-side*.wav"):
@@ -387,7 +393,9 @@ class Make:
                     continue
                 it, r, raised = plan.items[pos - 1], ready[pos], len(report.checks)
                 it.cleaned = True
-                removed = plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav" if opts.keep_removed else None
+                removed = None
+                if opts.keep_removed:
+                    removed = self.staged.keep_removed(it, plan.folder_of(it) / "removed" / f"{it.file.stem} (removed).wav")
                 it.clean_stats = clean.track_stats(on.path, source, r.start, r.end, on.info, removed, at, fixed)
                 said = {**clean.stat_warnings(it.clean_stats), "hiss": clean.hiss_warning(cleaner.hiss)}
                 for about, w in said.items():
@@ -427,7 +435,9 @@ class Make:
                 plan.report.settled.discard(c.id)
         plan.result = report
         text = render_report(plan, dry_run=False, report=report)
-        plan.report_file.write_text(text)
+        # A link to the recording could have appeared since the make started. Never write through it.
+        protect([plan.report_file], (r.path for r in plan.recordings))
+        archive.write_text(plan.report_file, text)
         log("\n" + text)
         log(f"Done in {time.time() - plan.started:.0f}s.")
         if self.opts.notify:

@@ -43,13 +43,14 @@ from ..catalogs import tracklist as leadertape_tracklist
 from ..catalogs.services import Services
 from ..folders import Folder, NotAllowed, NotConnected, allowed, refused, shown
 from ..rip import archive, art, migrate
+from ..rip.destinations import Destinations, Stamp
 from ..rip.finished import Finished
 from ..rip.plan import ALL_LEFT_OUT, Options, Plan, Recording
 from ..sound import audio
 from .job import ACTIVE, BEFORE_TAKE, BEFORE_TRACKS, SAVING, STOPPED, Again, Fit, Job, JobRecording, Settings, cant_find, now
 from .left_alone import NOT_ONE, Scan, Unreadable, recordings_of, unreadable_rip, unreadable_tracks
 from .notices import Notifier, rip_name
-from .written import Destinations, Stamp, Written, keep_one_file, own_one_file, unchanged
+from .written import Written, keep_one_file, own_one_file, unchanged
 
 MADE = "plan-made.json"     # the plan as it was when the files were made
 BEFORE = "plan-before.json"  # the plan as it was before its tracks were ID'd again (JobManager.find)
@@ -115,6 +116,14 @@ class FilesThere(LeadertapeError):
                          else f"1 file with this name is already in {folder}.")
 
 
+@dataclasses.dataclass
+class Turn:
+    """One place in the queue. A retry has its own place, cancellation and replacement permission."""
+    job_id: str
+    files: Destinations | None
+    cancel: threading.Event = dataclasses.field(default_factory=threading.Event)
+
+
 class JobManager:
     def __init__(self, root: Path, files: Folder, notify: Notifier | None = None,
                  services: Callable[[Options], Services] | None = None):
@@ -125,9 +134,8 @@ class JobManager:
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
         self.questions: dict[str, tuple[str, str, Destinations]] = {}   # rip → confirmation, action, files shown
-        self.queued_files: dict[str, Destinations] = {}
-        self.cancels: dict[str, threading.Event] = {}
-        self.todo: "queue.Queue[str | None]" = queue.Queue()
+        self.turns: dict[str, Turn] = {}
+        self.todo: queue.Queue[Turn | None] = queue.Queue()
         self.running: str | None = None
         self.queue_problem: str | None = None
         self.stopping = threading.Event()
@@ -343,7 +351,6 @@ class JobManager:
             self._trash_recording(job)
             inputs.trash(self.folder(job_id))
             self.questions.pop(job_id, None)
-            self.queued_files.pop(job_id, None)
             shutil.rmtree(paths.previews() / job_id, ignore_errors=True)
 
     def _trash_recording(self, job: Job) -> None:
@@ -941,13 +948,13 @@ class JobManager:
                 raise LeadertapeError(ALL_LEFT_OUT)
             self.recording_there(job, self._made_from(job))
             self.files.ready()                    # says why they can't go there, if they can't, before it starts
-            self._check_files(job, {}, "render", confirmation)
+            files = self._check_files(job, {}, "render", confirmation)
             Written(self.folder(job_id)).forget()
             self.update(job_id, **self._changed(job_id))
-            self._queue(job_id, "render")
+            self._queue(job_id, "render", files)
             return self.get(job_id)
 
-    def _check_files(self, job: Job, own: dict[str, Stamp], action: str, confirmation: str | None) -> None:
+    def _check_files(self, job: Job, own: dict[str, Stamp], action: str, confirmation: str | None) -> Destinations:
         """A fresh question invalidates the previous one. A reply can approve only the files shown
         for this rip and action, exactly as they were then."""
         plan = self.plan_to_make(job.id)
@@ -958,7 +965,7 @@ class JobManager:
         approved = False
         if confirmation and previous and previous[:2] == (confirmation, action):
             shown = previous[2]
-            if shown.root != current.root or shown.folders != current.folders:
+            if shown.moved(current):
                 again = "Try again" if action == "retry" else "Make"
                 raise LeadertapeError(f"The output folder changed to “{plan.folder}”. Press {again} for that folder.")
             approved = shown == current
@@ -968,7 +975,7 @@ class JobManager:
             token = uuid.uuid4().hex
             self.questions[job.id] = (token, action, current)
             raise FilesThere(plan.folder, there, token)
-        self.queued_files[job.id] = current
+        return current
 
     def finished_tracks(self, job_id: str) -> dict[str, Finished]:
         """The tracks the rip's make had finished when it stopped that trying it again doesn't make again, by id, each
@@ -984,13 +991,14 @@ class JobManager:
             if job.status not in STOPPED:
                 raise LeadertapeError("Only a rip that failed or was stopped can be retried.")
             self.recording_there(job, self._made_from(job) if job.stage == "render" else None)
+            files = None
             if job.stage == "render":
                 self.update(job_id, **self._changed(job_id))
                 self.files.ready()
                 written = Written(self.folder(job_id))
-                self._check_files(job, written.own(job.track), "retry", confirmation)
+                files = self._check_files(job, written.own(job.track), "retry", confirmation)
                 written.again(job.track)
-            self._queue(job_id, job.stage)
+            self._queue(job_id, job.stage, files)
             return self.get(job_id)
 
     def cancel(self, job_id: str) -> Job:
@@ -998,11 +1006,20 @@ class JobManager:
         and release info as they were, for “ID tracks” again; a make stopped is `cancelled`."""
         with self.lock:
             job = self.get(job_id)
+            turn = self.turns.get(job_id)
             if job.status == "queued":              # (the worker takes it up only from queued, with the lock)
-                self.queued_files.pop(job_id, None)
-                return self._ended(job_id, self._stopped(job))
-            if job.status in ACTIVE and job_id in self.cancels:
-                self.cancels[job_id].set()
+                try:
+                    stopped = self._ended(job_id, self._stopped(job))
+                except OSError as e:
+                    if not turn or not folders.filled_up(e):
+                        raise
+                    # The worker must honour Stop even if only memory can hold it for now.
+                    turn.cancel.set()
+                    return job
+                self.turns.pop(job_id, None)
+                return stopped
+            if job.status in ACTIVE and turn:
+                turn.cancel.set()
             return job
 
     @staticmethod
@@ -1033,7 +1050,7 @@ class JobManager:
         with self.lock:
             return self.update(job_id, made_seen=True) if self.get(job_id).status == "done" else self.get(job_id)
 
-    def _queue(self, job_id: str, stage: str) -> None:
+    def _queue(self, job_id: str, stage: str, files: Destinations | None = None) -> None:
         with self.lock:
             self.update(job_id, status="queued", stage=stage, step=None, fraction=None, track=None, overall=None,
                         error=None, **({"made_seen": False} if stage == "render" else {}))
@@ -1042,22 +1059,16 @@ class JobManager:
             # Once queued on disk, always give it a turn even if this extra log entry won't fit.
             with contextlib.suppress(OSError), self.events_file(job_id).open("a") as f:
                 f.write(json.dumps(dataclasses.asdict(events.Event("stage", stage)), ensure_ascii=False) + "\n")
-            self.cancels[job_id] = threading.Event()
-        self.todo.put(job_id)
+            turn = Turn(job_id, files)
+            self.turns.pop(job_id, None)   # a previous run may still be sending its notification
+            self.turns[job_id] = turn
+            self.todo.put(turn)
 
     def ahead(self, job_id: str) -> int:
         """How many of the rips waiting their turn start before this one does (0: it's next, or isn't waiting)."""
-        with self.todo.mutex:
-            line = [j for j in self.todo.queue if j is not None]
-        if job_id not in line:
-            return 0
-        waiting = 0
-        for other in dict.fromkeys(line[:line.index(job_id)]):
-            try:
-                waiting += self.get(other).status == "queued"       # (one cancelled or deleted is passed over)
-            except (KeyError, Unreadable, migrate.OtherVersion):
-                pass
-        return waiting
+        with self.lock:
+            line = [i for i in self.turns if i != self.running]
+            return line.index(job_id) if job_id in line else 0
 
     def stop(self) -> None:
         self.stopping.set()
@@ -1067,31 +1078,37 @@ class JobManager:
 
     def _work(self) -> None:
         while not self.stopping.is_set():
-            job_id = self.todo.get()
-            if job_id is None:
+            turn = self.todo.get()
+            if turn is None:
                 return
-            attempt = self.cancels.get(job_id)
             try:
-                job = self._next(job_id)
+                job = self._next(turn)
                 if job is not None:
                     self._run(job)
             except BaseException as e:  # noqa: BLE001  (the worker must survive a failed transition too)
                 self.running = None
-                self._save_failure(job_id, attempt, e)
+                self._save_failure(turn, e)
             finally:
-                self.running = None
+                with self.lock:
+                    self.running = None
+                    if self.turns.get(turn.job_id) is turn:
+                        del self.turns[turn.job_id]
 
-    def _save_failure(self, job_id: str, attempt: threading.Event | None, error: BaseException) -> None:
+    def _save_failure(self, turn: Turn, error: BaseException) -> None:
         """Keep this turn until its failure is saved. A cancelled, deleted or retried rip has moved on.
         The notice lives in memory because there may be no space to save anything."""
+        job_id = turn.job_id
         why = "the disk filled up" if folders.filled_up(error) else f"Unexpected error: {error!r}"
         try:
             while not self.stopping.is_set():
                 try:
                     with self.lock:
-                        if self.cancels.get(job_id) is not attempt or self.get(job_id).status not in ACTIVE:
+                        if self.turns.get(job_id) is not turn or (job := self.get(job_id)).status not in ACTIVE:
                             return
-                        self._ended(job_id, "failed", why)
+                        if turn.cancel.is_set():
+                            self._ended(job_id, self._stopped(job))
+                        else:
+                            self._ended(job_id, "failed", why)
                         return
                 except (KeyError, Unreadable, migrate.OtherVersion):
                     return
@@ -1103,18 +1120,24 @@ class JobManager:
         finally:
             self.queue_problem = None
 
-    def _next(self, job_id: str) -> Job | None:
+    def _next(self, turn: Turn) -> Job | None:
         """The job to run, once no take is recording, and marked as running, its status too (with the lock, so a
         take can't start in between, see Recorder.start, and a cancel sees it either queued or running), or None
         if it isn't waiting to run any more."""
+        job_id = turn.job_id
         while not self.stopping.is_set():
             with self.lock:
+                if self.turns.get(job_id) is not turn:
+                    return None
                 if not self.hold():
                     try:
                         job = self.get(job_id)
                     except (KeyError, Unreadable, migrate.OtherVersion):     # (it's left as it is)
                         return None
                     if job.status != "queued":
+                        return None
+                    if turn.cancel.is_set():
+                        self._ended(job_id, self._stopped(job))
                         return None
                     self.running = job_id
                     return self.update(job_id, status="analysing" if job.stage == "analyse" else "rendering")
@@ -1123,7 +1146,7 @@ class JobManager:
 
     def _run(self, job: Job) -> None:
         """ID the rip's tracks, or make its files, and say how it went: on the rip, and in its log."""
-        cancel = self.cancels.setdefault(job.id, threading.Event())
+        cancel = self.turns[job.id].cancel
         log = self.events_file(job.id)
         written = Written(self.folder(job.id)) if job.stage == "render" else None
         said = 0.0              # when progress was last saved
@@ -1195,8 +1218,7 @@ class JobManager:
 
     def _make_files(self, job: Job, written: Written) -> None:
         from ..rip.sound_code import pipeline
-        with self.lock:
-            queued = self.queued_files.pop(job.id)
+        queued = self.turns[job.id].files
         self.files.ready()               # (it may have waited its turn for a while)
         plan, folder = self.plan_to_make(job.id), self.folder(job.id)
         # A cached checksum can miss a change of the same size and date. Check every side before
@@ -1207,7 +1229,7 @@ class JobManager:
                 raise LeadertapeError(f"“{recording.path.name}” has changed since its tracks were ID'd. "
                                       "Restore the original recording and try again, or ID tracks again with the new recording.")
         queued.check_wait(Destinations.read(plan, job.files))
-        out = pipeline.render(plan, written.start(plan, job.files))
+        out = pipeline.render(plan, written.start(plan, queued))
         plan.save(folder / "plan.json")
         self.write_plan(plan, folder / MADE)     # (the same, also all at once)
         if plan.report_file.exists():

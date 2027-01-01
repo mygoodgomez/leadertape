@@ -470,3 +470,30 @@ def test_queue_pauses_until_the_failure_can_be_saved(client, monkeypatch, tmp_pa
     for i in waiting:
         assert wait(client, i, ("review", "failed"))["status"] == "review"
     assert started == waiting
+
+
+def test_a_stop_that_cannot_be_saved_still_prevents_a_waiting_make(client, monkeypatch):
+    import errno
+
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    jobs.hold = lambda: True
+    save = jobs.save
+
+    def full(job):
+        if job.id == job_id and job.status == "cancelled":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(job)
+
+    try:
+        assert client.post(f"{url}/render").json()["status"] == "queued"
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "save", full)
+            assert client.post(f"{url}/cancel").status_code == 200
+    finally:
+        jobs.hold = lambda: False
+    assert wait(client, job_id, ("cancelled", "failed", "done"))["status"] == "cancelled"
+    assert not jobs.plan_to_make(job_id).folder.exists()
+    assert wait(client, start(client), ("review", "failed"))["status"] == "review"

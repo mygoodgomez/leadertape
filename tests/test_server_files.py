@@ -1038,7 +1038,8 @@ def test_replacement_keeps_complete_files(client, tmp_path, monkeypatch, failure
         assert all(p.read_bytes() == b"old file" for p in target)
 
 
-def test_two_waiting_rips_cannot_overwrite_each_other(client):
+@pytest.mark.parametrize("requeue", [False, True])
+def test_two_waiting_rips_cannot_overwrite_each_other(client, requeue):
     import mutagen
 
     jobs = client.app.state.jobs
@@ -1047,8 +1048,14 @@ def test_two_waiting_rips_cannot_overwrite_each_other(client):
         assert wait(client, job_id, ("review", "failed"))["status"] == "review"
     jobs.hold = lambda: True
     try:
-        for job_id in (first, second):
-            assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        if requeue:
+            assert client.post(f"/api/jobs/{second}/render").json()["status"] == "queued"
+        assert client.post(f"/api/jobs/{first}/render").json()["status"] == "queued"
+        if requeue:
+            # Stopping the earlier turn gives it up, even while a recording holds the queue.
+            assert client.post(f"/api/jobs/{second}/cancel").json()["status"] == "cancelled"
+        action = "retry" if requeue else "render"
+        assert client.post(f"/api/jobs/{second}/{action}").json()["status"] == "queued"
     finally:
         jobs.hold = lambda: False
     assert wait(client, first, ("done", "failed"))["status"] == "done"
@@ -1061,6 +1068,74 @@ def test_two_waiting_rips_cannot_overwrite_each_other(client):
     assert client.post(f"/api/jobs/{second}/retry").status_code == 200
     assert wait(client, second, ("done", "failed"))["status"] == "done"
     assert str(mutagen.File(tracks[0][0])["TDRC"]) == "2001"
+
+
+def test_a_folder_redirected_while_waiting_is_not_the_folder_chosen(client, tmp_path):
+    jobs = client.app.state.jobs
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = jobs.plan_to_make(job_id)
+    elsewhere = tmp_path / "TEST elsewhere"
+    elsewhere.mkdir()
+    jobs.hold = lambda: True
+    try:
+        assert client.post(f"/api/jobs/{job_id}/render").json()["status"] == "queued"
+        plan.folder.symlink_to(elsewhere, target_is_directory=True)
+    finally:
+        jobs.hold = lambda: False
+    job = wait(client, job_id, ("failed", "done"))
+    assert job["status"] == "failed" and plan.folder.name in job["error"]
+    assert not list(elsewhere.iterdir())
+
+
+def test_file_changed_during_tagging_is_left_alone_in_every_format(client, monkeypatch):
+    from leadertape.rip import tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    assert client.patch(f"{url}/plan", json={"output": {"formats": ["flac", "mp3"]}}).status_code == 200
+    plan = client.app.state.jobs.plan_to_make(job_id)
+    (flac, mp3), _ = would_write(plan)[0]
+    for path in (flac, mp3):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(b"old")
+    write = tagging.write
+
+    def change(path, tags):
+        write(path, tags)
+        if path.suffix == ".mp3":
+            mp3.write_bytes(b"new tags")
+
+    monkeypatch.setattr(tagging, "write", change)
+    assert approve_replacement(client, f"{url}/render").status_code == 200
+    job = wait(client, job_id, ("failed", "done"))
+    assert job["status"] == "failed" and mp3.name in job["error"]
+    assert flac.read_bytes() == b"old" and mp3.read_bytes() == b"new tags"
+    assert not list(plan.folder.rglob(".leadertape-*"))
+    assert client.post(f"{url}/retry").status_code == 409
+
+
+def test_a_link_at_the_report_name_during_a_make_cannot_truncate_the_recording(client, monkeypatch):
+    from leadertape import inputs
+    from leadertape.rip import tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    plan = client.app.state.jobs.plan_to_make(job_id)
+    write = tagging.write
+
+    def link(path, tags):
+        write(path, tags)
+        if tags.title == "Second":
+            plan.report_file.hardlink_to(plan.recording)
+
+    monkeypatch.setattr(tagging, "write", link)
+    assert client.post(f"/api/jobs/{job_id}/render").status_code == 200
+    job = wait(client, job_id, ("done", "failed"))
+    assert inputs.sha256(plan.recording) == plan.checksum
+    assert job["status"] == "failed" and plan.report_file.name in job["error"]
+    assert plan.report_file.samefile(plan.recording)
 
 
 @pytest.mark.parametrize("change", ["appeared", "replaced", "moved", "gone"])
