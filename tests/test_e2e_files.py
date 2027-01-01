@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from e2e import (ASKED, AWAY, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box, found,
-                 in_review, live_jobs, made, made_seen, notice_look, resize, shoot, shown_in_finder, until,
+from e2e import (ASKED, AWAY, FLOURISHES, FLOURISHES_ASKED, FRAMES_BY_TIMER, RECORDING, TAB, WAITING_FOR_RIP, analysed, files_box,
+                 found, in_review, live_jobs, made, made_seen, notice_look, resize, shoot, shown_in_finder, until,
                  until_idle)
 from leadertape.server.written import would_write
 
@@ -902,7 +902,7 @@ def test_what_is_next_once_the_files_are_made_in_the_browser(server, page):
 def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatch):
     """A recording with two releases on it: Done lists both folders, and plays two files of one name. Its review's
     "Made" line has the folder they share, which shows them in the Finder with both selected. (And the success
-    screen's flourish, not fixed here, is one of the five.)"""
+    screen's flourish, not fixed here, is one of the known kinds.)"""
     from playwright.sync_api import expect
     shown = []
     monkeypatch.setattr("leadertape.inputs.reveal", lambda *p: shown.append(", ".join(Path(f).name for f in p)))
@@ -929,7 +929,7 @@ def test_two_releases_have_a_folder_each_in_the_browser(server, page, monkeypatc
         play.click()
     assert got.value.ok
     page.wait_for_function(f"() => ({ASKED})().length > 0")
-    assert page.evaluate(ASKED)[0]["kind"] in ("ripple", "burst", "groove", "pinwheel", "sparks")
+    assert page.evaluate(ASKED)[0]["kind"] in FLOURISHES
     shoot(page, "f3-4-two-releases")
     page.get_by_role("button", name="Back to review").click()
     made_in = page.get_by_role("button", name=re.compile(r"› out$"))

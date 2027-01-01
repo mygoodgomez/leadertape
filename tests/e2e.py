@@ -783,6 +783,9 @@ def their_recording(offline_rip, tmp_path, name="TEST side A.aif") -> Path:
     return Path(shutil.copy(rec, folder / name))
 
 
+FLOURISHES = ("ripple", "burst", "groove", "pinwheel", "sparks",
+              "shutter", "rosette", "patch-bay", "encore", "bloom", "stereo")
+
 # Each flourish asked for (Paper.tsx's `flourish` events), with when.
 FLOURISHES_ASKED = """window.flourishes = [];
 window.addEventListener("flourish", (e) => window.flourishes.push({ ...e.detail, at: performance.now() }));"""

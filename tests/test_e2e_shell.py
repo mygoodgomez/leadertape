@@ -8,8 +8,8 @@ import pytest
 from leadertape.server.app import create_app
 
 from conftest import offline
-from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box, live_jobs,
-                 made, made_seen, resize, serve, shoot, tail_at, until, until_listening)
+from e2e import (ASKED, AWAY, BACK_TAB, FLOURISHES, FLOURISHES_ASKED, PAGE, RECORDING, TAB, analysed, cursor, files_box,
+                 live_jobs, made, made_seen, resize, serve, shoot, tail_at, until, until_listening)
 
 
 @pytest.mark.looks("ui.tsx", "index.css", "Review.tsx", "ReviewTracks.tsx", "ReviewChecks.tsx", "Record.tsx", "RecordParts.tsx",
@@ -883,13 +883,13 @@ CHECK_CENTRE = """(h) => { const r = h.parentElement.previousElementSibling.getB
 
 @pytest.mark.looks("Paper.tsx", "moving-paper.js")
 def test_each_flourish_runs_and_ends_in_the_browser(server, page):
-    """Each of the five flourishes runs out across the dots as characters, and ends, leaving the dots as they were
+    """Each flourish runs out across the dots as characters, and ends, leaving the dots as they were
     (New rip has no characters of its own); none throws (a page error fails the test)."""
     from playwright.sync_api import expect
     page.goto(server)
     expect(page.get_by_role("heading", name="Record it now")).to_be_visible()
     page.wait_for_function(f"({PAPER})().moving")
-    for kind in ("ripple", "burst", "groove", "pinwheel", "sparks"):
+    for kind in FLOURISHES:
         page.evaluate("(kind) => window.dispatchEvent(new CustomEvent('flourish', { detail: { kind, x: 400, y: 300 } }))", kind)
         page.wait_for_function(f"({STATIC})() > 0")
         page.wait_for_function(f"({STATIC})() === 0")

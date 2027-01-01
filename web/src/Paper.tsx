@@ -21,13 +21,13 @@ import { useReducedMotion } from "./Ticker";
 /** The moving dots, behind everything (`.paper` and `.paper-static`, moving-paper.css's); none under Reduce
  * motion. `characters`: the static too, not the haze alone. */
 declare global {
-  // The flourish to pick, for a test (not for people: nothing shows or sets it); none, one of the five at random.
+  // The flourish to pick, for a test (not for people: nothing shows or sets it); none, one at random.
   interface Window { leadertapeFlourish?: Flourish }
 }
 
 export type { Flourish };
 
-/** One of the five flourishes, each as likely: the success screen's, picked when it appears. */
+/** One of the flourishes, each as likely: the success screen's, picked when it appears. */
 export function pickFlourish(): Flourish {
   const fixed = window.leadertapeFlourish;
   return fixed && FLOURISHES.includes(fixed) ? fixed : FLOURISHES[Math.floor(Math.random() * FLOURISHES.length)];
