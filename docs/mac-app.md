@@ -297,7 +297,7 @@ Page → shell:
 | `openNotificationSettings` | System Settings, at Leadertape's notifications | |
 | `openFilesAndFoldersSettings` | System Settings, at Privacy & Security › Files and Folders | |
 | `dropped` | Where the files just dropped on the window came from | the paths, or `null` |
-| `microphone` | Whether macOS lets Leadertape record | `allowed`, `denied`, `unasked` or `restricted` |
+| `microphone` | Whether macOS lets Leadertape record | `allowed`, `denied`, `unasked`, `restricted` or `reopen` |
 | `askForMicrophone` | "Ask for permission again" ([what macOS has to allow](#what-macos-has-to-allow)) | (the `microphone` event) |
 
 Shell → page:
@@ -310,7 +310,7 @@ Shell → page:
 | `window`, with `fullscreen` | closes the 78px gap in full screen, reopens it after |
 | `showInFinder` | what the success screen's “Show files” does |
 | `shortcuts` | what `?` does |
-| `microphone`, with `allowed` | New rip's line about the microphone comes or goes |
+| `microphone`, with `allowed` | Updates the meter, the notice and whether Record is available |
 | `appSwitch`, with `switch` and `on` | a switch the shell set itself (Sparkle's question answered): Settings shows it at once |
 
 **The pretend app.** `leadertape serve --fake-host` (hidden) serves the page with `window.leadertapeHost` set to a
@@ -467,12 +467,14 @@ audio-input entitlement; the record worker, two processes down, gets the audio a
 (`monitor_worker`, beside it: playing to the Mac's output needs nothing more). With the entitlement on `python3` alone,
 the recording is silent (−180 dBFS) and nothing says why. The page listens all the time New rip, Settings › Recording
 or a rip waiting for its recording is open, so macOS shows its orange microphone dot then. Decision: that's accepted.
-- **Refused:** New rip says "Leadertape isn't allowed to record from your interface." where Record is, with “Ask for
-  permission again” (`MicrophoneRefused` in `Record.tsx`). The shell only says what macOS allows: in
-  `window.leadertapeHost.microphone`, in answer to `microphone`, and as the `microphone` event whenever it changes
-  (checked each time the window becomes key or the app active), so the line goes by itself once it's allowed in System
-  Settings. `restricted` has the line without the button; `unasked` has nothing. On the pretend interface the shell
-  says `allowed` and asks nothing.
+- **Refused:** On New rip and on a rip waiting for a recording, Record is greyed out. A notice replaces the meter
+  there and in Settings › Recording. It explains why and offers “Ask for permission again” (`MicrophoneRefused` in
+  `RecordParts.tsx`). With `restricted` the administrator decides, so there's no button. With `unasked` the first
+  question can still come up.
+- **When it changes:** The shell gives the page `window.leadertapeHost.microphone` at load and checks each time the
+  window becomes key or the app active. A `microphone` event stops or restarts the level check and updates Record.
+  The page also asks when the meter opens and just before starting a recording (`listening.ts`). On the pretend
+  interface the shell says `allowed` and asks nothing.
 - **“Ask for permission again”:** macOS doesn't ask a second time, but a process can forget its own answer:
   `/usr/bin/tccutil reset Microphone app.leadertape` (an ordinary user can, for a bundle id Launch Services knows). Then
   `AVCaptureDevice.requestAccess` puts the question on the screen again. On macOS 14 the reset works, but a running

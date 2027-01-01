@@ -5,11 +5,42 @@
 import { useState } from "react";
 import { api, problem, type InputDevice, type RecordStatus } from "./api";
 import { num } from "./format";
+import { host } from "./host";
 import { findDevice, khz, type InputChoice } from "./interfaces";
-import type { Listening } from "./listening";
+import type { Listening, MicrophoneRefusal } from "./listening";
 import { Select } from "./Select";
+import { useSystemSettings } from "./systemSettings";
 import { FLOOR_DB, pos, TARGET, type Channel } from "./take";
-import { cx, help, Icon, Spinner, Tip, Warn } from "./ui";
+import { Button, Callout, cx, help, Icon, Spinner, Tip, Warn } from "./ui";
+
+/** macOS counts recording from an interface as using the microphone. Without permission the input is silent. */
+export function MicrophoneRefused({ reason }: { reason: MicrophoneRefusal }) {
+  const microphone = useSystemSettings()?.microphone;
+  const otherwise = !microphone ? "System Settings opens."
+    : microphone.opens ? `System Settings opens at ${microphone.pane}.`
+    : `System Settings opens: go to ${microphone.pane}.`;
+  return (
+    <div role="alert">
+      <Callout title="Leadertape isn't allowed to record from your interface." actions={
+        reason === "denied" ? (
+          <Button onClick={host.askForMicrophone}
+            {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
+            Ask for permission again
+          </Button>
+        ) : reason === "reopen" ? (
+          <Button onClick={host.openAgain}
+            {...help("Leadertape quits and opens again. If something's running, it asks first, as quitting does.")}>
+            Open Leadertape again
+          </Button>
+        ) : null
+      }>
+        {reason === "denied" ? "When macOS asks for microphone access, choose “Allow”."
+          : reason === "reopen" ? "macOS will ask when Leadertape opens again."
+          : "This Mac's administrator decides that."}
+      </Callout>
+    </div>
+  );
+}
 
 /** The interface, which pair of its inputs, and the sample rate it's set to (Leadertape doesn't change it), side by side. `fallback`: the interface shown is
  * only the one "Record" falls back on (none kept, or the kept one unplugged), so choosing it keeps it. */

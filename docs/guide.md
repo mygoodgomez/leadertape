@@ -12,7 +12,7 @@ Everything Leadertape does, in detail. The short version is the [README](../READ
 
 ## What it asks for
 
-- **The microphone**, the first time it opens. macOS counts recording from an audio interface as using the microphone, so Leadertape can't record without it. Refused, every recording comes in silent and the window says where to allow it: System Settings › Privacy & Security › Microphone.
+- **The microphone**, the first time it opens. macOS counts recording from an audio interface as using the microphone. Without permission, **Record** is greyed out. Press **Ask for permission again** on New rip. You can still use a file.
 - **Notifications**, the first time one would be shown, or when you switch them on in **Settings › Notifications**. They say when a rip is ready to review, when its files are made, and when something fails or a recording stops by itself (see [Notifications](#notifications)). None are shown while Leadertape is in front.
 - **A folder macOS guards** (Desktop, Documents, or a disk you plug in), if you choose one for recordings or files, the first time Leadertape records or makes files there. Refused, Settings says so, with where to allow it.
 - **To be moved into Applications**, if it's opened straight from the disk image or from Downloads: from there it can't be updated. **Quit and open Applications** shows you both; **Not now** carries on.
@@ -196,7 +196,9 @@ When something goes wrong, what's recorded is kept:
 
 The recording runs in its own process, through PortAudio, with a large buffer, so a busy page or server doesn't make it miss audio. The file's header is rewritten every 5 seconds, and it becomes RF64 past 4 GB (about 2 hours of stereo at 96 kHz, 4 at 48 kHz). If Leadertape or the Mac stops while recording, the recording goes to its rip when Leadertape starts again. What was measured while recording is kept, so **ID tracks** doesn't read the file again.
 
-The first time, macOS asks whether Leadertape may use the microphone (from source, the app that started `leadertape serve`, such as Terminal). If it was refused, every sample comes in silent and the page says where to allow it: System Settings › Privacy & Security › Microphone.
+If you refused microphone access, press **Ask for permission again**. If macOS needs Leadertape to reopen before it asks, press **Open Leadertape again**. On a Mac where the administrator decides, ask them to allow access. The meter and **Record** come back once access is allowed.
+
+You can also allow access in **System Settings › Privacy & Security › Microphone**. When running from source in a browser, allow the app that started `leadertape serve`, such as Terminal. The browser can't tell whether it has permission, so it can still record silence.
 
 **Settings** sets what new rips start with (cleanup, volume, what they make, and what the files are called; each rip's review can change them for that rip), where recordings and files go, the interface to record from and auto-stop, which notifications are sent, and, if Discogs needs one, a Discogs token. If Leadertape's engine stops, the window says so, with **Try again**.
 
