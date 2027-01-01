@@ -220,7 +220,6 @@ def test_stopped_after_the_tracks_only_it_is_made(saved, plan, tmp_path):
     with pytest.raises(events.Cancelled):
         make(plan, written.start(plan), cancel, sink)
     assert made == [1, 2, 3, 4]
-    written.drop_part_written(5)
     assert not one_file.files(plan)["flac"].exists() and not list(plan.cache.glob("render-whole*"))
     again = opened(saved, tmp_path / "out")
     assert list(Written(folder).finished(again)) == [it.id for it in again.items]

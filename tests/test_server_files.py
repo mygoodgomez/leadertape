@@ -24,20 +24,21 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     one it hadn't got to, and one of its own that's been changed since. Never the report: that's Leadertape's, written
     anew."""
     from leadertape.rip import encoding
-    real, hold = encoding.encode_track, threading.Event()
+    real, hold = encoding._encode, threading.Event()
     hold.set()
 
-    held_at = ["First"]
+    held_at, partial = ["First"], []
 
-    def held(it, *a, **k):
-        if it.out_title == held_at[0] and hold.is_set():
-            it.files["mp3"].write_bytes(b"part-written")
+    def held(files, key, info, opts, tags, *a, **k):
+        if tags.title == held_at[0] and hold.is_set():
+            files[key].write_bytes(b"part-written")
+            partial.append(files[key])
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 events.checkpoint()
                 time.sleep(0.02)
-        return real(it, *a, **k)
-    monkeypatch.setattr(encoding, "encode_track", held)
+        return real(files, key, info, opts, tags, *a, **k)
+    monkeypatch.setattr(encoding, "_encode", held)
     jobs = client.app.state.jobs
     job_id = start(client, tracklist_text=TRACKLIST)
     assert wait(client, job_id, ("review", "failed"))["status"] == "review"
@@ -47,13 +48,15 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     def stop_at(track: int):
         on = (first, second)[track - 1]
         deadline = time.monotonic() + 60
-        while not (on.exists() and on.read_bytes() == b"part-written"
+        while not (partial and partial[-1].read_bytes() == b"part-written"
                    and jobs.get(job_id).track == track and jobs.get(job_id).step == "encode"):
             assert time.monotonic() < deadline
             time.sleep(0.02)
+        pending = partial.pop()
+        assert pending.parent == on.parent and not on.exists()
         client.post(f"/api/jobs/{job_id}/cancel")
         assert wait(client, job_id, ("cancelled", "done", "failed"))["status"] == "cancelled"
-        assert not on.exists()                                                   # only what's finished is left
+        assert not pending.exists() and not on.exists()                                                   # only what's finished is left
 
     def retry(**body):
         return client.post(f"/api/jobs/{job_id}/retry", json=body)
@@ -78,7 +81,13 @@ def test_a_stopped_make_tried_again_asks_about_files_not_its_own(client, monkeyp
     with first.open("ab") as f:
         f.write(b"tagged again")
     assert retry().json()["files"] == [first.name]
-    # As if Leadertape had been quit there, the second part-written: the same, and nothing about that one.
+    # A new file after Stop belongs to somebody else. An older interrupted make wrote in place.
+    second.write_bytes(b"the person's file")
+    assert retry().json()["files"] == [first.name, second.name]
+    saved = jobs.folder(job_id) / "written.json"
+    old = json.loads(saved.read_text())
+    del old["staged"]
+    saved.write_text(json.dumps(old))
     jobs.update(job_id, status="interrupted")
     second.write_bytes(b"part-written")
     assert retry().json()["files"] == [first.name]
@@ -955,3 +964,72 @@ def test_a_change_to_side_b_while_queued_stops_side_a_too(client, side_files, tm
     job = wait(client, job_id, ("done", "failed"))
     assert job["status"] == "failed" and b.name in job["error"]
     assert encoded == [] and not plan.out_dir.exists() and not plan.report_file.exists()
+
+
+@pytest.mark.parametrize("failure", ["encode", "tag", "tag-free", "stop", "rename", "together", "whole"])
+def test_replacement_keeps_complete_files(client, tmp_path, monkeypatch, failure):
+    import errno
+    import mutagen
+    from leadertape.rip import encoding, tagging
+
+    job_id = start(client)
+    assert wait(client, job_id, ("review", "failed"))["status"] == "review"
+    url = f"/api/jobs/{job_id}"
+    settings = {"output": {"formats": ["flac", "mp3"], "one_file": failure == "whole"}}
+    if failure == "together":
+        settings["runs_on"] = {"0": True}
+    assert client.patch(f"{url}/plan", json=settings).status_code == 200
+    jobs = client.app.state.jobs
+    plan = jobs.plan_to_make(job_id)
+    tracks, report = would_write(plan)
+    target = tracks[-1][::2] if failure == "whole" else tracks[1] if failure == "rename" else tracks[0]
+    assert len(target) == 2
+    if failure != "tag-free":
+        for path in target:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(b"old file")
+    real_tag, real_replace = tagging.write, Path.replace
+    tagged = []
+
+    def fail(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def tag(path, tags):
+        tagged.append(tags.title)
+        real_tag(path, tags)
+        if len(tagged) == (6 if failure == "whole" else 2):
+            if failure == "stop":
+                jobs.cancel(job_id)
+            elif failure != "rename":
+                fail()
+
+    def rename(path, dest):
+        if dest == target[1]:
+            fail()
+        return real_replace(path, dest)
+
+    with monkeypatch.context() as patch:
+        if failure == "encode":
+            patch.setattr(encoding, "_encode", fail)
+        elif failure == "rename":
+            patch.setattr(Path, "replace", rename)
+        patch.setattr(tagging, "write", tag)
+        assert client.post(f"{url}/render", json={"replace": True}).status_code == 200
+        job = wait(client, job_id, ("failed", "cancelled", "done"))
+        assert job["status"] == ("cancelled" if failure == "stop" else "failed")
+        if failure != "stop":
+            assert job["error"] == "the disk filled up"
+    assert not report.exists() and not list(tmp_path.rglob(".leadertape-*"))
+    if failure == "tag-free":
+        assert not any(p.exists() for p in target)
+    elif failure == "rename":
+        assert mutagen.File(target[0])["title"] == ["Second"] and target[1].read_bytes() == b"old file"
+        assert client.get(f"{url}/plan").json()["kept"] == [0]
+        before = [p.stat().st_mtime_ns for p in tracks[0]]
+        assert client.post(f"{url}/retry", json={"replace": True}).status_code == 200
+        assert wait(client, job_id, ("done", "failed"))["status"] == "done"
+        assert [p.stat().st_mtime_ns for p in tracks[0]] == before
+        assert str(mutagen.File(target[1])["TIT2"]) == "Second"
+        assert not list(tmp_path.rglob(".leadertape-*"))
+    else:
+        assert all(p.read_bytes() == b"old file" for p in target)

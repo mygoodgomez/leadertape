@@ -1,11 +1,10 @@
 """What a make has written so far, kept in the rip's folder (`written.json`) while it runs and after one that stopped, so
 that trying it again doesn't make those files again, or ask about its own.
 
-A make that stopped left files of its own: the tracks it finished (and, if Leadertape was quit, the one it was on,
-part-written). Trying it again makes only the others (`finished`), replaces its own without asking (`own`), and asks
+A make that stopped owns the tracks it finished. Older versions also wrote partial files in place.
+Trying it again makes only the others (`finished`), replaces its own without asking (`own`), and asks
 about any others. Once the files are all made, they're the person's: it's forgotten (`forget`)."""
 
-import contextlib
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -57,6 +56,7 @@ class Written:
             d = json.loads((folder / WRITTEN).read_text())
         except (OSError, ValueError):
             d = {}
+        self.staged = d.get("staged", False)   # older makes wrote directly to the destination
         self.made: dict[str, Stamp] = d.get("made", {})      # the finished tracks' files, as they were left (one changed
                                                              # since is the person's, and asked about)
         self.tracks: list[dict[str, Stamp | None]] = d.get("tracks", [])      # what was at each track's names when the
@@ -69,7 +69,7 @@ class Written:
 
     def save(self) -> None:
         (self.folder / WRITTEN).write_text(json.dumps(
-            {"made": self.made, "tracks": self.tracks, "figures": self.figures, "plan": self.plan}))
+            {"staged": self.staged, "made": self.made, "tracks": self.tracks, "figures": self.figures, "plan": self.plan}))
 
     def forget(self) -> None:
         """Nothing's written: a make starts from nothing, or the files are all made."""
@@ -84,7 +84,7 @@ class Written:
 
     def own(self, on: int | None) -> dict[str, Stamp]:
         """The files the make that stopped wrote, as it left them. `on`: the track it was on."""
-        return self.made | self._changed(on)
+        return self.made if self.staged else self.made | self._changed(on)
 
     def finished(self, plan: Plan) -> dict[str, Finished]:
         """The tracks it had finished that trying it again doesn't make again, by id, each with what the report needs of
@@ -111,6 +111,7 @@ class Written:
         """A make of `plan` starts: what's at its files' names now, and the finished tracks it goes on from."""
         tracks = checked_tracks(plan, recordings)  # a link or a new folder since the rip was queued
         self.kept = Kept(self.folder, self.finished(plan))
+        self.staged = True
         self.tracks = [{str(f): stamp(f) for f in files} for files in tracks]
         self.plan = plan.fingerprint()
         self._keep()
@@ -125,9 +126,3 @@ class Written:
     def _keep(self) -> None:
         self.figures = {i: one.to_dict() for i, one in self.kept.tracks.items()}
         self.save()
-
-    def drop_part_written(self, on: int | None) -> None:
-        """The make stopped: the files of the track it was on go, as they're part-written, or one of several."""
-        for f in self._changed(on):
-            with contextlib.suppress(OSError):
-                Path(f).unlink()

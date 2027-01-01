@@ -1118,14 +1118,10 @@ class JobManager:
                 else:
                     self._make_files(job, written)
         except events.Cancelled:
-            if written:
-                written.drop_part_written(self.get(job.id).track)
             cleared = {"step": None, "fraction": None} if job.stage == "analyse" else {}   # a make keeps its place
             sink(events.Event("log", "Stopped."))         # (in the log first: once it's stopped, or failed, its log is whole)
             self._ended(job.id, self._stopped(job), **cleared)
         except Exception as e:  # noqa: BLE001  (a bug: keep the server up and show it)
-            if written:
-                written.drop_part_written(self.get(job.id).track)
             why = self.disk_gone(e, job) or (e if isinstance(e, LeadertapeError) else self.refusal(e, job))
             if folders.filled_up(e):                          # (what it was writing is in the log)
                 sink(events.Event("error", str(e)))
