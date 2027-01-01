@@ -394,3 +394,29 @@ def test_cli_options():
         cli.output_options(cli.build_parser().parse_args(["--level", "as-recorded"]), object())
     assert [output.lossless_rate("max48", r) for r in (44100, 48000, 88200, 96000, 176400, 192000)] == \
         [44100, 48000, 44100, 48000, 44100, 48000]
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_cli_never_writes_over_the_recording(job, whole):
+    from leadertape import inputs
+    from leadertape.sound.sound_types import EqSpec
+
+    folder = job.out_root / "TEST Artist - TEST EP"
+    folder.mkdir(parents=True)
+    job.audio = Path(shutil.copy(job.audio, folder / ("TEST EP.aiff" if whole else "TEST Artist - Second.aiff")))
+    before = inputs.sha256(job.audio)
+    job.eq = EqSpec(high_shelf_db=-3)
+    job.output = OutputSpec(formats=["aiff"], one_file=whole)
+    with pytest.raises(LeadertapeError, match=job.audio.name):
+        pipeline.run(job, offline())
+    assert list(folder.iterdir()) == [job.audio] and inputs.sha256(job.audio) == before
+
+
+def test_a_cue_sheet_cannot_write_through_a_link_at_its_temporary_name(tmp_path):
+    recording = tmp_path / "TEST recording.aif"
+    recording.write_bytes(b"TEST audio")
+    cue, _ = archive.names(recording)
+    link = cue.with_name(f".{cue.name}.tmp")
+    link.hardlink_to(recording)
+    archive.write_text(cue, "TEST cue")
+    assert cue.read_text() == "TEST cue" and link.samefile(recording) and recording.read_bytes() == b"TEST audio"

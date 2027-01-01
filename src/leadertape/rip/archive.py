@@ -10,6 +10,7 @@ takes them with the recording; a file of the same name that Leadertape didn't wr
 import contextlib
 import functools
 import json
+import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -79,9 +80,12 @@ def write_for(plan: Plan, on: Source, report: Report) -> list[Path]:
 
 def write_text(path: Path, text: str) -> None:
     """Write a file all at once, over what's there."""
-    tmp = path.with_name(f".{path.name}.tmp")
+    # A predictable scratch name could itself be a link to a recording.
+    f = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+    tmp = Path(f.name)
     try:
-        tmp.write_text(text)
+        with f:
+            f.write(text)
         tmp.replace(path)
     finally:
         with contextlib.suppress(OSError):

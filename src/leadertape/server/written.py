@@ -7,9 +7,11 @@ about any others. Once the files are all made, they're the person's: it's forgot
 
 import contextlib
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 from ..rip import one_file
+from ..rip.destinations import checked_tracks, would_write
 from ..rip.finished import Finished, Kept
 from ..rip.finished import forget as forget_kept
 from ..rip.plan import Plan
@@ -27,23 +29,6 @@ def stamp(path: Path) -> Stamp | None:
     except OSError:
         return None
     return [s.st_size, s.st_mtime_ns]
-
-
-def would_write(plan: Plan) -> tuple[list[list[Path]], Path]:
-    """Every file a make of `plan` writes where the files go: each track's, in each format (and its removed noise, when
-    that's kept), and after them, when it's made too, the whole rip's as one file, each with its cue sheet; and the report. Only the tracks' are asked about before they're replaced. Any file at the report's
-    name is Leadertape's, whoever wrote it (nobody else names a file "<release> - Leadertape report.md"), and is written
-    over without asking, as the cue sheet beside the recording is (see archive.py)."""
-    tracks = []
-    clean, keep = plan.options.clean, plan.options.keep_removed and plan.stages
-    for pos, (it, made) in enumerate(zip(plan.items, plan.plan_files()), 1):
-        files = [*made.values()]
-        if keep and clean and (not clean.tracks or pos in clean.tracks) and made:
-            files.append(plan.folder_of(it) / "removed" / f"{files[0].stem} (removed).wav")
-        tracks.append(files)
-    if whole := one_file.files(plan):
-        tracks.append([f for file in whole.values() for f in (file, one_file.cue_of(file))])
-    return tracks, plan.report_file
 
 
 def keep_one_file(folder: Path, plan: Plan) -> None:
@@ -122,10 +107,11 @@ class Written:
         self.made, self.tracks = self.own(on), []
         self.save()
 
-    def start(self, plan: Plan) -> Kept:
+    def start(self, plan: Plan, recordings: Iterable[Path] = ()) -> Kept:
         """A make of `plan` starts: what's at its files' names now, and the finished tracks it goes on from."""
+        tracks = checked_tracks(plan, recordings)  # a link or a new folder since the rip was queued
         self.kept = Kept(self.folder, self.finished(plan))
-        self.tracks = [{str(f): stamp(f) for f in files} for files in would_write(plan)[0]]
+        self.tracks = [{str(f): stamp(f) for f in files} for files in tracks]
         self.plan = plan.fingerprint()
         self._keep()
         return self.kept

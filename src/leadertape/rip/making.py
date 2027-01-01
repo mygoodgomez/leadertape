@@ -20,6 +20,7 @@ from ..sound import audio, speed, wow
 from ..sound.cleanup import clean
 from ..sound.sound_types import SIDES, Stage
 from . import archive, arranging, art, encoding, one_file, output, tagging
+from .destinations import checked_tracks
 from .finished import Finished, Kept
 from .plan import ALL_LEFT_OUT, MADE, NO_WOW_TO_FIX, Check, Item, Plan, Report, fault_key
 from .reporting import render_report
@@ -96,6 +97,8 @@ class Make:
 
     def run(self) -> Path:
         plan, out_dir = self.plan, self.plan.out_dir
+        if self.kept is None:     # the server checks before deciding which tracks to keep
+            checked_tracks(plan)
         plan.cache.mkdir(parents=True, exist_ok=True)       # (if the cache was emptied since the tracks were ID'd)
         log(f"Making {self.opts.output.describe()} in {plan.folder}…", step="encode")
         out_dir.mkdir(parents=True, exist_ok=True)
