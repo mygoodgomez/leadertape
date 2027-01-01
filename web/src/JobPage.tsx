@@ -181,6 +181,8 @@ export function JobPage({ id }: { id: string }) {
   return (
     <div key={found} data-review={reviewing ? "" : undefined} className="[&>:first-child]:mt-0">
       <RipBar job={job} fact={fact || null} reviewing={reviewing} />
+      {job.status === "queued" && activity?.queue_problem &&
+        <div className="mt-5"><Callout kind="failed" title={activity.queue_problem} /></div>}
       {actionError && <div className={reviewing ? "mb-4" : "mt-5"}><Callout kind="failed" title={actionError} /></div>}
       {job.recordings.filter((r) => r.missing).map((r) => (
         <div key={r.path} className={reviewing ? "mb-4" : "mt-5"}>

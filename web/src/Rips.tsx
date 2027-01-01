@@ -4,7 +4,7 @@
 // (Which rips a tab has, what a search finds, and what each says: ripList.ts.)
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { everyWhileShown, refreshActivity, useTurning } from "./activity";
+import { everyWhileShown, refreshActivity, useActivity, useTurning } from "./activity";
 import { ACTIVE, api, problem, type Job } from "./api";
 import { Cover } from "./Cover";
 import { useConfirmDelete, whatGoes } from "./DeleteRip";
@@ -23,6 +23,7 @@ const TABS: { tab: RipsTab; name: string; path: string; none: string }[] = [
 ];
 
 export function RipsPage({ tab }: { tab: RipsTab }) {
+  const queueProblem = useActivity()?.queue_problem;
   const [all, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");                    // what's looked for: kept from tab to tab, gone with the page
@@ -82,6 +83,7 @@ export function RipsPage({ tab }: { tab: RipsTab }) {
         </label>
         <p className="ml-auto text-sm text-mute">Newest first</p>
       </div>
+      {queueProblem && <div className="mt-5"><Callout kind="failed" title={queueProblem} /></div>}
       {error && <div className="mt-5"><Callout kind="failed" title={error} onDismiss={() => setError(null)} /></div>}
       {shown.length ? (
         <ul aria-label={tab === "all" ? "Rips" : here.name} className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(165px,1fr))] gap-6">

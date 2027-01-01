@@ -13,6 +13,36 @@ from e2e import (ASKED, AWAY, FLOURISHES, FLOURISHES_ASKED, FRAMES_BY_TIMER, REC
 from leadertape.server.written import would_write
 
 
+def test_waiting_rips_show_the_full_disk_until_the_queue_recovers(server, page, monkeypatch):
+    import errno
+    import threading
+    from playwright.sync_api import expect
+
+    job, _ = found(page, server)
+    jobs = live_jobs(server)
+    save = jobs.save
+    full = threading.Event()
+    full.set()
+
+    def blocked(rip):
+        if full.is_set() and rip.id == job and rip.status in ("rendering", "failed"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        save(rip)
+
+    monkeypatch.setattr(jobs, "save", blocked)
+    message = page.get_by_text("The disk is full. Free some space so the waiting rips can start.", exact=True)
+    try:
+        page.goto(f"{server}#/rip/{job}")
+        page.get_by_role("button", name="Make 2 MP3s").click()
+        expect(message).to_be_visible()
+        page.goto(server + "#/rips")
+        expect(message).to_be_visible()
+    finally:
+        full.clear()
+    expect(message).to_be_hidden()
+    assert jobs.get(job).status == "failed"
+
+
 def test_a_make_waiting_for_the_recording_in_the_browser(server, page, monkeypatch):
     """Make MP3s pressed while a record plays: the "Making files" box says that the make waits for the recording
     to stop, in place of its line under the bar and above the tracks. The notice goes by itself once the recording

@@ -129,6 +129,8 @@ class JobManager:
         self.cancels: dict[str, threading.Event] = {}
         self.todo: "queue.Queue[str | None]" = queue.Queue()
         self.running: str | None = None
+        self.queue_problem: str | None = None
+        self.stopping = threading.Event()
         self.hold: Callable[[], bool] = lambda: False     # true: nothing starts (a take is recording)
         self.plans_read: dict[Path, tuple[tuple[int, int, int], tuple[bool, str, list[Path]]]] = {}  # (see `_look_at`)
         for job in self.list():                       # the server stopped while these were running
@@ -1037,7 +1039,8 @@ class JobManager:
                         error=None, **({"made_seen": False} if stage == "render" else {}))
             # A new run starts here in the log, so the page doesn't read the last one's tracks as made while this
             # one waits its turn, or if it's stopped (or Leadertape quit) before it starts. (`_run` marks it again.)
-            with self.events_file(job_id).open("a") as f:
+            # Once queued on disk, always give it a turn even if this extra log entry won't fit.
+            with contextlib.suppress(OSError), self.events_file(job_id).open("a") as f:
                 f.write(json.dumps(dataclasses.asdict(events.Event("stage", stage)), ensure_ascii=False) + "\n")
             self.cancels[job_id] = threading.Event()
         self.todo.put(job_id)
@@ -1057,33 +1060,54 @@ class JobManager:
         return waiting
 
     def stop(self) -> None:
+        self.stopping.set()
         self.todo.put(None)
 
     # --- the worker --------------------------------------------------------------------------------
 
     def _work(self) -> None:
-        while True:
+        while not self.stopping.is_set():
             job_id = self.todo.get()
             if job_id is None:
                 return
-            job = self._next(job_id)
-            if job is None:                            # cancelled or deleted while waiting
-                continue
+            attempt = self.cancels.get(job_id)
             try:
-                self._run(job)
-            except BaseException as e:  # noqa: BLE001  (whatever happens, the worker keeps going)
-                try:
-                    self._ended(job_id, "failed", f"Unexpected error: {e!r}")
-                except Exception:  # noqa: BLE001
-                    pass
+                job = self._next(job_id)
+                if job is not None:
+                    self._run(job)
+            except BaseException as e:  # noqa: BLE001  (the worker must survive a failed transition too)
+                self.running = None
+                self._save_failure(job_id, attempt, e)
             finally:
                 self.running = None
+
+    def _save_failure(self, job_id: str, attempt: threading.Event | None, error: BaseException) -> None:
+        """Keep this turn until its failure is saved. A cancelled, deleted or retried rip has moved on.
+        The notice lives in memory because there may be no space to save anything."""
+        why = "the disk filled up" if folders.filled_up(error) else f"Unexpected error: {error!r}"
+        try:
+            while not self.stopping.is_set():
+                try:
+                    with self.lock:
+                        if self.cancels.get(job_id) is not attempt or self.get(job_id).status not in ACTIVE:
+                            return
+                        self._ended(job_id, "failed", why)
+                        return
+                except (KeyError, Unreadable, migrate.OtherVersion):
+                    return
+                except Exception as e:  # noqa: BLE001
+                    self.queue_problem = ("The disk is full. Free some space so the waiting rips can start."
+                                          if folders.filled_up(e) else
+                                          "The queue is paused. Leadertape can't save the rip. It will try again.")
+                self.stopping.wait(1)
+        finally:
+            self.queue_problem = None
 
     def _next(self, job_id: str) -> Job | None:
         """The job to run, once no take is recording, and marked as running, its status too (with the lock, so a
         take can't start in between, see Recorder.start, and a cancel sees it either queued or running), or None
         if it isn't waiting to run any more."""
-        while True:
+        while not self.stopping.is_set():
             with self.lock:
                 if not self.hold():
                     try:
@@ -1094,7 +1118,8 @@ class JobManager:
                         return None
                     self.running = job_id
                     return self.update(job_id, status="analysing" if job.stage == "analyse" else "rendering")
-            time.sleep(0.25)
+            self.stopping.wait(0.25)
+        return None
 
     def _run(self, job: Job) -> None:
         """ID the rip's tracks, or make its files, and say how it went: on the rip, and in its log."""

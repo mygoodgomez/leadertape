@@ -65,6 +65,7 @@ def add(app: FastAPI, shared: Shared) -> None:
         stage = run and run.stage
         return {"take": take, "running": job(running), "rips": len(every),
                 "to_review": sum(j.status in YOUR_TURN for j in every), "recent": recent, "open": job(rip),
+                "queue_problem": jobs.queue_problem,
                 "ahead": jobs.ahead(rip) if rip else 0,
                 "notices": {k: shared.notifier.on and shared.notifier.wants(k) for k in ("review", "made")},
                 "busy": busy_words(phase, stage),

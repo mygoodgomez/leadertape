@@ -26,6 +26,7 @@ export interface Activity {
   to_review: number;
   recent: RipSummary[];
   open: Job | null;
+  queue_problem: string | null;
   ahead: number;
   notices: Notices;
   busy: string | null;
