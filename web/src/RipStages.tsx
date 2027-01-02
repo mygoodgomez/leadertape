@@ -1,7 +1,7 @@
 // A rip before its tracks are ID'd: waiting for its recording (Record), recording, then the recording, its release
 // info and “ID tracks”. And the bar across the top of every page of a rip: whose it is, and how far it's got.
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { STOPPED, api, problem, type Job } from "./api";
 import { refreshActivity } from "./activity";
 import { useConfirmDelete, whatGoes } from "./DeleteRip";
@@ -20,22 +20,36 @@ import { Button, Callout, cx, help, Icon, Note, Section, Warn } from "./ui";
  * all of that, a step that's done keeps its tick and leaves its words to a screen reader, so the name has room. */
 export function RipBar({ job, fact, reviewing = false }: { job: Job; fact?: ReactNode; reviewing?: boolean }) {
   const name = ripName(job);
+  const steps = ripSteps(job, reviewing);
+  const fit = useCallback((bar: HTMLDivElement | null) => {
+    if (!bar) return;
+    const title = bar.querySelector("h1")!;
+    const measure = () => {
+      // Try all the words first, even when widening a bar that's already showing just ticks.
+      bar.removeAttribute("data-compact");
+      if (title.scrollWidth > title.clientWidth) bar.setAttribute("data-compact", "");
+    };
+    const resized = new ResizeObserver(measure);
+    resized.observe(bar);
+    document.fonts.ready.then(measure);
+    return () => resized.disconnect();
+  }, [name, fact, job.status, job.stage, job.recorded_here, job.files_word, !!job.tracklist, reviewing]);
   return (
     <TopBar>
-      <div className="flex h-record items-center gap-4 px-5" data-testid="rip-bar">
+      <div ref={fit} className="group/bar flex h-record items-center gap-4 px-5" data-testid="rip-bar">
         <div className="flex min-w-0 flex-1 items-baseline gap-3">
           <h1 className="min-w-0 truncate text-sm font-bold" {...help(name)}>{name}</h1>
           {fact && <span className="shrink-0 text-xs whitespace-nowrap text-mute">{fact}</span>}
         </div>
         <ol aria-label="Stages" className="flex shrink-0 items-center gap-2 text-xs whitespace-nowrap">
-          {ripSteps(job, reviewing).map((s, i) => (
+          {steps.map((s, i) => (
             <li key={s.key} data-step={s.state} className="flex items-center gap-2">
               {i > 0 && <span aria-hidden className="text-faint">→</span>}
               <span aria-current={s.state === "now" ? "step" : undefined}
                 className={cx("inline-flex items-center gap-1.5", s.state === "now" ? "font-bold text-ink" : "text-mute")}>
                 {s.state === "done" && <Icon name="check" className="size-3" />}
                 {s.state === "now" && <span aria-hidden className="size-2 bg-accent" />}
-                <span className={cx(s.state === "done" && "@max-[760px]:sr-only")}>{s.label}</span>
+                <span className={cx(s.state === "done" && "group-data-compact/bar:sr-only")}>{s.label}</span>
               </span>
             </li>
           ))}

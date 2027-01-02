@@ -62,7 +62,7 @@ export function CloseUps({ peaks, duration, tracks, joins, selected, draft, prob
     <div className={cx("relative border-t border-ink bg-hover", !peaks && "invisible")} inert={!peaks}>
       <Key k="J" className="-top-2.5 left-1" />
       <Key k="K" className="-top-2.5 right-1" />
-      <div ref={row} role="group" aria-label="Close-ups of each track's start and end" className="flex gap-2 overflow-x-auto px-3 py-2">
+      <div ref={row} role="group" aria-label="In / Outs for each track's start and end" className="flex gap-2 overflow-x-auto px-3 py-2">
         {runs(tracks).map((run) => (
           <div key={run[0].index} className="flex border border-ink bg-panel"
             style={{ flex: `${run.length + 1} 0 ${run.length * (START_W + INTO_W) + START_W - INTO_W}px` }}>

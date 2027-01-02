@@ -379,7 +379,8 @@ def test_what_recordings_are_kept_as_in_the_browser(own_folders, page):
     keep = page.get_by_role("main").get_by_role("radiogroup", name="Keep recordings as")
     flac, wav = keep.get_by_role("radio", name="FLAC"), keep.get_by_role("radio", name="WAV")
     expect(flac).to_be_checked()
-    expect(page.get_by_text("The same sound either way. FLAC takes about 40% less space. WAV opens in more audio editors.")).to_be_visible()
+    expect(page.get_by_text("Where new recordings go. Files you drop on New rip are copied here.")).to_be_visible()
+    expect(page.get_by_text("The same audio quality either way. FLAC takes about 40% less space. WAV opens in more audio editors.")).to_be_visible()
     wav.click()
     expect(wav).to_be_checked()
     until_true(lambda: page.request.get(server + "api/settings").json()["keep_as"] == "wav")
@@ -654,6 +655,7 @@ def test_settings_asks_the_app_in_the_browser(fake_host_folders_server, page, tm
 
     # A folder, chosen: the panel opens at the folder that's set.
     page.goto(server + "#/settings/files-and-output")
+    expect(page.get_by_text("Where new recordings go. Files you drop on New rip stay where they are.")).to_be_visible()
     shown = page.get_by_role("group", name="Recordings folder").get_by_role("button").first
     expect(shown).to_be_visible()
     before = page.request.get(server + "api/settings").json()["recordings_folder"]

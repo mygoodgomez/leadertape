@@ -125,11 +125,10 @@ function Bands({ eq }: { eq: EqSettings }) {
   );
 }
 
-export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
+export function EqPanel({ jobId, eq, live, onChange, onListen }: {
   jobId: string;                    // whose bands to keep while it's off
   eq: EqSettings | null;            // as saved (null: off)
   live: boolean;                    // whether what's playing is heard with the EQ (Cleaned only)
-  playing: boolean;                 // whether anything is, for its spectrum
   onChange: (eq: EqSettings | null) => void;
   onListen: () => void;             // starting to change it: switch to hearing it
 }) {
@@ -280,11 +279,14 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
         for (let y = 0; y < plot; y += 2) ctx.fillRect(Math.round(at.x), y, 1, 1);
         const hz = f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 1 : 2)} kHz` : `${Math.round(f)} Hz`;
         const text = `${hz} · ${db >= 0.05 ? "+" : db <= -0.05 ? "−" : ""}${Math.abs(db).toFixed(1)} dB`;
-        const tw = ctx.measureText(text).width, ty = plot - 18;
-        ctx.fillStyle = c.ink;
-        ctx.fillRect(4, ty - 3, tw + 10, 15);
+        // Centre the visible letters, allowing for the font's space above and below them.
+        ctx.textBaseline = "alphabetic";
+        const m = ctx.measureText(text);
+        const left = 4, top = plot - 21, w = Math.ceil(m.width) + 10, h = 16;
+        ctx.fillRect(left, top, w, h);
         ctx.fillStyle = c.paper;
-        ctx.fillText(text, 9, ty);
+        ctx.fillText(text, left + (w + m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
+          top + (h + m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
       }
       raf = requestAnimationFrame(draw);
     };
@@ -389,17 +391,18 @@ export function EqPanel({ jobId, eq, live, playing, onChange, onListen }: {
           }} />
       </div>
       {/* What it does, under the curve: the band under the pointer, or all three. Reset goes back to where it starts. */}
-      <p className={"tabular mt-2 min-h-10 text-xs leading-5 text-mute"}
-        {...help(on && !active ? fullSummary(draft) : undefined, true)}>
-        {!on ? (playing ? "Off. What's playing, as it is." : "Off. Play to see the spectrum.") : active ? describe(active, draft) : <Bands eq={draft} />}
-        {eq && changed && !active && (
-          <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} {...help("Back to where it starts: a 4 dB cut above 11 kHz")}
-            onClick={() => {
-              setDraft(START);
-              save(START);
-            }}><Brackets>Reset</Brackets></button>
-        )}
-      </p>
+      {on && (
+        <p className="tabular mt-2 min-h-10 text-xs leading-5 text-mute" {...help(!active ? fullSummary(draft) : undefined, true)}>
+          {active ? describe(active, draft) : <Bands eq={draft} />}
+          {eq && changed && !active && (
+            <button type="button" className={cx(BRACKETED, "ml-2 align-baseline")} {...help("Back to where it starts: a 4 dB cut above 11 kHz")}
+              onClick={() => {
+                setDraft(START);
+                save(START);
+              }}><Brackets>Reset</Brackets></button>
+          )}
+        </p>
+      )}
     </Group>
   );
 }

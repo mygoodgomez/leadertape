@@ -242,14 +242,14 @@ function RecentRip({ rip, saving, current }: { rip: RipSummary; saving: boolean;
       <a href={`#/rip/${rip.id}`} {...(reduced ? help(ripName(rip)) : {})} aria-current={current ? "page" : undefined}
         onPointerEnter={() => setPointed(true)} onPointerLeave={() => setPointed(false)}
         onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))} onBlur={() => setFocused(false)}
-        className={cx("flex items-center gap-3 border-b border-line px-3 py-2 transition-colors",
+        className={cx("flex items-center gap-2 border-b border-line px-3 py-2 transition-colors",
           current ? "bg-chosen" : "hover:bg-hover")}>
-        <Cover url={rip.art_url} className="size-9" turning={turning} />
+        <Cover url={rip.art_url} className="size-12" turning={turning} />
         {/* (A finished rip has no label: most are, and the ones that need something stand out for it.) */}
         <span className="flex min-w-0 flex-1 flex-col items-start">
           <Ticker text={name} running={pointed || focused} className="w-full text-sm font-bold" />
           {under && <Ticker text={under} running={pointed || focused} className="w-full text-xs text-mute" />}
-          {rip.status !== "done" && <span className="mt-2 flex"><StatusChip job={rip} saving={saving} /></span>}
+          {rip.status !== "done" && rip.status !== "new" && <span className="mt-1 flex"><StatusChip job={rip} saving={saving} /></span>}
         </span>
       </a>
     </li>

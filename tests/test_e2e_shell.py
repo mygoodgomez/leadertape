@@ -405,7 +405,7 @@ def test_a_rip_s_bar_in_a_narrow_window_in_the_browser(server, page):
     words to a screen reader, so there's room for the rip's name, and nothing in the bar is over anything else."""
     from playwright.sync_api import expect
     analysed(page, server)
-    page.set_viewport_size({"width": 1100, "height": 700})
+    resize(page, 1100, 700)
     stages = page.get_by_role("list", name="Stages")
     expect(page.get_by_role("complementary", name="Inspector")).to_be_visible()
     assert page.get_by_role("heading", level=1).evaluate("""(h) => h.parentElement.getBoundingClientRect().width""") >= 120
@@ -417,6 +417,26 @@ def test_a_rip_s_bar_in_a_narrow_window_in_the_browser(server, page):
     done = stages.get_by_text("ID tracks", exact=True)
     assert done.bounding_box()["width"] <= 1                                         # there, for a screen reader
     assert stages.get_by_text("Make MP3s", exact=True).bounding_box()["width"] > 40
+
+    # Below the old fixed cutoff, a short title and all the step names fit together.
+    resize(page, 1200, 700)
+    assert done.bounding_box()["width"] > 40
+    title = page.get_by_role("heading", level=1)
+    assert title.evaluate("h => h.scrollWidth <= h.clientWidth")
+    shoot(page, "rip-bar-short")
+
+    # At the same width a longer title needs the space. Widening the bar restores the words.
+    album = "TEST Album With a Longer Name"
+    page.get_by_role("button", name="Edit release info").click()
+    page.get_by_role("textbox", name="Album", exact=True).fill(album)
+    page.keyboard.press("Enter")
+    expect(title).to_have_text(f"TEST Artist – {album}")
+    assert done.bounding_box()["width"] <= 1
+    assert title.evaluate("h => h.scrollWidth <= h.clientWidth")
+    resize(page, 1440, 840)
+    assert done.bounding_box()["width"] > 40
+    assert title.evaluate("h => h.scrollWidth <= h.clientWidth")
+    shoot(page, "rip-bar-long")
 
 
 def test_the_sidebar_and_the_rips_page_in_the_browser(server, page):

@@ -509,7 +509,7 @@ def test_the_close_ups_in_the_browser(server, page):
     from playwright.sync_api import expect
     analysed(page, server)
     page.set_viewport_size({"width": 1320, "height": 840})
-    ups = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    ups = page.get_by_role("group", name="In / Outs for each track's start and end").get_by_role("button")
     expect(ups).to_have_text(["1 start", "1 end", "2 start", "2 end"])
     tracks = page.request.get(page.url.split("#")[0] + "api/jobs/" + page.url.split("/")[-1] + "/plan").json()["tracks"]
     at = [t[k] for t in tracks for k in ("starts_at", "ends_at")]
@@ -531,7 +531,7 @@ def test_the_close_ups_in_the_browser(server, page):
         heard(n, lambda: page.keyboard.press("k"))
     page.keyboard.press("Space")
 
-    fold = page.get_by_role("button", name="Close-ups", exact=True)
+    fold = page.get_by_role("button", name="In / Outs", exact=True)
     expect(fold).to_have_attribute("aria-expanded", "true")
     fold.click()
     expect(ups).to_have_count(0)
@@ -923,7 +923,7 @@ def test_a_track_is_split_and_joined_in_the_browser(server, page):
     page.get_by_role("button", name="Show the start of 1").click()
     page.keyboard.press("k")
     expect(page.get_by_label("Start", exact=True)).to_be_visible()
-    shown = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    shown = page.get_by_role("group", name="In / Outs for each track's start and end").get_by_role("button")
     expect(shown).to_have_count(2)
     expect(shown.nth(1)).to_have_attribute("aria-pressed", "true")
     with page.expect_response(is_edit, timeout=10_000):
@@ -1176,7 +1176,7 @@ def test_a_track_that_runs_straight_into_the_next_in_the_browser(white_label_ser
     tracks = lambda: page.request.get(plan_url).json()["tracks"]
     is_edit = lambda r: r.request.method == "PATCH" and r.url == plan_url
     before = tracks()
-    ups = page.get_by_role("group", name="Close-ups of each track's start and end").get_by_role("button")
+    ups = page.get_by_role("group", name="In / Outs for each track's start and end").get_by_role("button")
     apart = [f"{t} {edge}" for t in ("A1", "A2", "B1", "B2") for edge in ("start", "end")]
     expect(ups).to_have_text(apart)
 

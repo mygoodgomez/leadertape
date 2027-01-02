@@ -222,12 +222,14 @@ The slim bar across the top of every page of a rip. It says which rip you’re i
 
 `size-record` tall. A tick on each step that’s done, and an `accent` square beside the one you’re on. It’s in the same place from the recording to the finished files.
 
+Keep all the step names while they fit beside the rip’s name and details. When space runs out, completed steps keep their ticks and leave their names to screen readers. Shorten the rip’s name only if it still won’t fit.
+
 ## Sidebar
 
 The list at the left of every page: where you can go, then your latest rips.
 
 - The page you’re on is solid `ink`. The rip that’s open is `chosen`, because solid `ink` on a rip already means it’s your turn.
-- A rip has two lines, the album and then the artist, so neither is cut off.
+- A recent rip has a 48px cover, centred beside the album and artist on separate lines. Leave `space-2` between the cover and the words, and `space-1` above the status if there is one.
 - A finished rip has no label.
 - A rip with no release info yet goes by its time: “Today, 6:40 PM”.
 

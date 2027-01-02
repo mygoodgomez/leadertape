@@ -347,11 +347,13 @@ function FilesAndOutput({ s, save, onSaved }: { s: AppSettings; save: Save; onSa
       </Pane>
       <Pane title="Folders">
         <div className="space-y-5">
-          <Row label="Recordings" hint="What “Record” records, and copies of the files you drop on New rip.">
+          <Row label="Recordings" hint={host.native
+            ? "Where new recordings go. Files you drop on New rip stay where they are."
+            : "Where new recordings go. Files you drop on New rip are copied here."}>
             <FolderField label="Recordings folder" name="recordings_folder" path={s.recordings_folder}
               flag={s.recordings_folder_by_flag} now={now?.recordings_folder ?? null} onSaved={saved} onAsk={askNow} />
           </Row>
-          <Row label="Keep as" hint="The same sound either way. FLAC takes about 40% less space. WAV opens in more audio editors.">
+          <Row label="Keep as" hint="The same audio quality either way. FLAC takes about 40% less space. WAV opens in more audio editors.">
             <Segmented label="Keep recordings as" value={s.keep_as} options={KEEP_AS} onChange={(keep_as) => save({ keep_as })} />
           </Row>
           <Row label="Processed files" hint="The files made, in a folder for each release. Changing a folder moves nothing: what's there stays.">

@@ -14,7 +14,7 @@ from api_client import BOTH_SIDES, SIDE_A
 from conftest import offline
 from e2e import STARTS, host_calls, in_review, preview_loaded, resize, serve, shoot, until
 
-ROW = "Recorded one side at a time? Add the next side to this rip: the release is fitted across the recordings, in order. Or drop a file here."
+ROW = "Recorded one side at a time? Record the next side or add an existing file."
 
 
 @pytest.fixture
