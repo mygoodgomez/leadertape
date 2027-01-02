@@ -2,7 +2,7 @@
 // level check that does it, started and stopped with the page. Nothing is saved by a check, and it runs at the
 // interface's own rate (the server sees to both).
 //
-// It listens all the time the page is open and shown, to whatever input is selected (the Mac's own microphone too).
+// It listens while the page is shown and macOS permits it, to whatever input is selected (the Mac's own microphone too).
 // It stops when the page is left, hidden or closed, and when Record is pressed (which carries straight on from it);
 // the server stops a check no page is watching (Recorder.watched), so a tab that crashed can't leave the interface
 // listening. A check that stops by itself (the interface unplugged, the recorder failing) starts again by itself;
@@ -11,7 +11,41 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api, problem, type InputDevice, type RecordStatus } from "./api";
+import { host, onHost, type MicrophoneAllowed } from "./host";
 import type { InputChoice } from "./interfaces";
+
+/** Only a refusal prevents listening. The first macOS question must still be able to come up. A browser has no host. */
+export function microphoneRefusal(allowed: MicrophoneAllowed | null) {
+  return allowed === "denied" || allowed === "restricted" || allowed === "reopen" ? allowed : null;
+}
+
+export type MicrophoneRefusal = NonNullable<ReturnType<typeof microphoneRefusal>>;
+
+/** The app checks as its window comes to the front. Ask on opening the meter too, and just before recording:
+ * permission may have changed in System Settings before the page hears of it. */
+function useMicrophone() {
+  const [refused, setRefused] = useState(() => microphoneRefusal(host.microphoneAtLoad));
+  const revision = useRef(0);
+  const check = async () => {
+    const request = ++revision.current;
+    const answer = await host.microphone();
+    if (request !== revision.current) return false;   // a newer answer, or this box has gone
+    if (answer === null) return false;                // no answer from the app can't clear a refusal
+    const refusal = microphoneRefusal(answer);
+    setRefused(refusal);
+    return !refusal;
+  };
+  useEffect(() => {
+    if (!host.native) return;
+    const stop = onHost("microphone", ({ allowed }) => {
+      revision.current++;
+      setRefused(microphoneRefusal(allowed));
+    });
+    void check();
+    return () => { revision.current++; stop(); };
+  }, []);
+  return { refused, check };
+}
 
 /** Keeping the default interface by name leaves the same check running on the same pair of inputs. */
 export function checkKey(dev: Pick<InputDevice, "name" | "hostapi">, choice: InputChoice): string {
@@ -32,6 +66,7 @@ export function stoppedAtOnce(status: Pick<RecordStatus, "error" | "seconds">): 
 }
 
 export interface Listening {
+  microphone: ReturnType<typeof useMicrophone>;
   /** Whether the check running is this page's, on its interface: its meter and advice are to be shown. */
   ours: boolean;
   /** The interface another window is listening to, which this page leaves alone; null if none. */
@@ -49,6 +84,7 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
   status: RecordStatus | null; setStatus: (s: RecordStatus) => void; devices: InputDevice[] | null;
   choice: InputChoice | null; dev: InputDevice | undefined; recordPressed: RefObject<boolean>;
 }): Listening {
+  const microphone = useMicrophone();
   const [shown, setShown] = useState(() => document.visibilityState === "visible");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -70,7 +106,7 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
     if (e) startedFor.current = null;
     return null;
   });
-  useEffect(again, [key, devices]);                  // another interface chosen, or the list of them changed
+  useEffect(again, [key, devices, microphone.refused]);
 
   useEffect(() => {
     const on = () => setShown(document.visibilityState === "visible");
@@ -100,7 +136,7 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
     if (phase !== "checking") stopping.current = false;
     if (!status || !phase || !key || !dev || !choice || recordPressed.current || starting.current || stopping.current) return;
     const checking = mode === "check" && phase !== "idle";
-    if (!shown) {
+    if (!shown || microphone.refused) {
       if (checking && mine.current && phase !== "stopping") stopIt();
       startedFor.current = null;                       // shown again: it starts afresh
       return;
@@ -163,6 +199,6 @@ export function useLiveCheck({ status, setStatus, devices, choice, dev, recordPr
   // A check due to start (by the effect above, once this is drawn) is pending already: otherwise Record could be
   // pressed for a moment as the page opens, or another interface is chosen, before it greys out until the check
   // listens.
-  const due = !!status && phase === "idle" && !!key && shown && !error && !recordPressed.current;
-  return { ours, elsewhere, pending: pending || due, error };
+  const due = !!status && phase === "idle" && !!key && shown && !microphone.refused && !error && !recordPressed.current;
+  return { microphone, ours, elsewhere, pending: pending || due, error };
 }

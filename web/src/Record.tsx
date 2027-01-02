@@ -4,17 +4,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { refreshActivity, useActivity } from "./activity";
-import { host, useHostEvent, type MicrophoneAllowed } from "./host";
+import { host } from "./host";
 import { useLiveCheck } from "./listening";
 import {
   choiceKept, findDevice, keptIsHere, savedChoice, useInterfaces, willRecordFrom, type InputChoice,
 } from "./interfaces";
 import { api, problem } from "./api";
-import { DiskLeft, InputPicker, LINK, LiveLevel } from "./RecordParts";
-import { useSystemSettings } from "./systemSettings";
+import { DiskLeft, InputPicker, LINK, LiveLevel, MicrophoneRefused } from "./RecordParts";
 import type { RipChoices } from "./choices";
 import { BYTES_PER_SAMPLE, useTake } from "./take";
-import { Button, Callout, cx, help, Icon, LoadingInterfaces, Section, Warn } from "./ui";
+import { Button, Callout, cx, help, Icon, LoadingInterfaces, Section } from "./ui";
 
 /** The input to record from: the one last recorded from (kept in Settings), or the Mac's default input if that
  * isn't plugged in now. */
@@ -61,10 +60,11 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
   const [error, setError] = useState<string | null>(null);
 
   const record = async () => {
-    recordPressed.current = true;
     setBusy(true);
     setError(null);
     try {
+      if (host.native && !(await live.microphone.check())) return;
+      recordPressed.current = true;
       const s = await api.record({
         mode: "record", device: choice?.device ?? null, hostapi: choice?.hostapi ?? null, first: choice?.first ?? 1,
         job, tracklist_text: tracklistText, ...makes,             // auto-stop: as Settings says
@@ -87,7 +87,8 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
   // (Not its own, in the moment before its page shows.)
   const elsewhere = status?.mode === "record" && phase !== "idle" && !recordPressed.current ? status.job : undefined;
   const making = activity?.running?.status === "rendering" ? activity.running : null;
-  const waitFor = elsewhere !== undefined ? "Another rip is recording."
+  const waitFor = live.microphone.refused ? "Leadertape needs microphone access to record."
+    : elsewhere !== undefined ? "Another rip is recording."
     : making ? "Recording waits while the files are made."
     : !dev ? "Choose the audio interface first."
     : tracklistProblem ? "The release info can't be read: fix it, or empty the box." : null;
@@ -106,7 +107,7 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
       )}
       {/* (While the interfaces are asked for, everything's in its place but the interface, so the box doesn't jump
           as the app opens.) */}
-      {devices?.length === 0 ? (
+      {live.microphone.refused ? <MicrophoneRefused reason={live.microphone.refused} /> : devices?.length === 0 ? (
           <Callout title="No audio interface found" actions={
             <Button variant="quiet" small className="-mr-1.5" onClick={reload} aria-label="Refresh the list" {...help("List the interfaces again")}>
               <Icon name="reset" className="size-3.5" />
@@ -139,11 +140,12 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
         )}
       <div className="@container mt-4">
         <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line pt-4 @max-[510px]:min-h-[64px]">
-          <MicrophoneRefused />
-          <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
-            {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
-              : waitFor ?? "Press “Record”, then drop the needle."}
-          </p>
+          {!live.microphone.refused && (
+            <p className={cx("min-w-0 flex-[1_1_12rem]", waitFor ? "text-sm text-ink-2" : "text-lg")}>
+              {elsewhere ? <>Another rip is recording: <a href={`#/rip/${elsewhere}`} className={LINK}>open it</a>.</>
+                : waitFor ?? "Press “Record”, then drop the needle."}
+            </p>
+          )}
           {onCancel && <Button variant="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>}
           <span {...help(waitFor ?? "The first seconds, with the needle up, are how Leadertape tells the needle up from the groove and the music.")}>
             <Button variant="record" onClick={record} busy={busy}
@@ -155,52 +157,4 @@ export function RecordBox({ title, job = null, tracklistText = null, tracklistPr
       </div>
     </Section>
   );
-}
-
-/** In the Mac app, when macOS doesn't let Leadertape record: its Microphone permission covers the interface too, and
- * refused, a recording is silent with nothing else to say why. Refused, macOS doesn't ask again by itself, so a
- * button has it asked again (or opens System Settings where it can't be). Where macOS asks only once Leadertape opens
- * again (`reopen`: macOS 14), a button for that. Nothing in a browser. */
-function MicrophoneRefused() {
-  const allowed = useMicrophoneAllowed();
-  const microphone = useSystemSettings()?.microphone;
-  if (allowed !== "denied" && allowed !== "restricted" && allowed !== "reopen") return null;
-  // Where macOS can't be made to ask again: System Settings, at Microphone in this macOS's words (systemSettings.ts).
-  const otherwise = !microphone ? "System Settings opens."
-    : microphone.opens ? `System Settings opens at ${microphone.pane}.`
-    : `System Settings opens: go to ${microphone.pane}.`;
-  return (
-    <Warn className="basis-full"><span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      Leadertape isn't allowed to record from your interface.
-      {allowed === "denied" ? (
-        <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.askForMicrophone}
-          {...help(`macOS asks again whether Leadertape may record. Where it can't, ${otherwise}`)}>
-          Ask for permission again
-        </Button>
-      ) : allowed === "reopen" ? (
-        <>
-          <span>macOS will ask when Leadertape opens again.</span>
-          <Button variant="quiet" className="-mx-1.5 -my-1" onClick={host.openAgain}
-            {...help("Leadertape quits and opens again. If something's running, it asks first, as quitting does.")}>
-            Open Leadertape again
-          </Button>
-        </>
-      ) : <span>This Mac's administrator decides that.</span>}
-    </span></Warn>
-  );
-}
-
-/** In the Mac app, whether macOS lets Leadertape record: as the app said when the page loaded, asked again as this
- * opens, and then as the app tells it (it checks each time it comes to the front, so a change in System Settings is
- * seen). Null in a browser. */
-function useMicrophoneAllowed(): MicrophoneAllowed | null {
-  const [allowed, setAllowed] = useState<MicrophoneAllowed | null>(host.microphoneAtLoad);
-  useEffect(() => {
-    if (!host.native) return;
-    let live = true;
-    host.microphone().then((a) => live && a && setAllowed(a));
-    return () => { live = false; };
-  }, []);
-  useHostEvent("microphone", (d) => setAllowed(d.allowed));
-  return allowed;
 }

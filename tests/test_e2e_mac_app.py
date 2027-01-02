@@ -13,7 +13,7 @@ from leadertape.server.app import create_app
 
 from conftest import offline
 from e2e import (AUDIO, PAGE, RECORDING, STARTS, files_box, host_calls, host_send, host_told, in_review, made, preview_loaded, serve,
-                 shoot, shown_in_finder, their_recording)
+                 shoot, shown_in_finder, their_recording, until_idle, until_listening)
 
 SHELL_TOKEN = "TEST-token-the-shell-made"
 
@@ -303,16 +303,29 @@ def test_the_page_tells_the_app_in_the_browser(fake_host_server, page):
     assert page.locator("#sidebar-toggle").bounding_box()["x"] == 78
 
 
-def test_the_microphone_refused_in_the_browser(fake_host_server, page):
-    """In the app, when macOS doesn't let Leadertape record (its Microphone permission covers the interface too, and
-    refused, a recording is silent), New rip says so where Record is, with “Ask for permission again”, as macOS won't
-    ask by itself. The line goes by itself once it's allowed. The app says what macOS allows as the page loads, when New
-    rip asks as it opens, and whenever it changes (the app checks as it comes to the front)."""
+@pytest.fixture
+def microphone_app(offline_rip, tmp_path, monkeypatch):
+    """A working interface, so only the app's microphone permission can keep Record greyed out."""
+    monkeypatch.setattr("leadertape.inputs.trash", lambda p: p.unlink())
+    rec, _ = offline_rip
+    app = create_app(tmp_path / "inbox", tmp_path / "out", home=tmp_path / "home", notify=False,
+                     services=lambda opts: offline(), fake_input={"file": str(rec), "speed": 1}, fake_host=True)
+    yield from serve(app)
+
+
+def test_the_microphone_refused_in_the_browser(microphone_app, page):
+    """Refusing the microphone stops the meter and prevents silent recordings. Only the applicable remedy is
+    offered. The meter and Record come back by themselves once macOS allows it."""
     from playwright.sync_api import expect
-    page.goto(fake_host_server + "#/")
-    expect(page.get_by_role("button", name="Record", exact=True)).to_be_visible()
+    page.goto(microphone_app + "#/")
+    record = page.get_by_role("button", name="Record", exact=True)
+    expect(record).to_be_visible()
+    until_listening(page, microphone_app)
+    expect(record).to_be_enabled()
     host_told(page, "microphone")
     refused = page.get_by_text("Leadertape isn't allowed to record from your interface.")
+    prompt = page.get_by_text("Press “Record”, then drop the needle.")
+    expect(prompt).to_be_visible()
     again = page.get_by_role("button", name="Ask for permission again")
     expect(refused).to_have_count(0)                                  # allowed: nothing to say
     page.evaluate("""() => { window.heard = [];
@@ -321,6 +334,11 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     # Refused in System Settings meanwhile: said as the app comes back to the front.
     page.evaluate("window.leadertapeHost.refuseMicrophone()")
     expect(refused).to_be_visible()
+    expect(record).to_be_disabled()
+    expect(prompt).to_have_count(0)
+    expect(page.get_by_role("alert").filter(has_text="isn't allowed to record")).to_be_visible()
+    expect(page.get_by_role("button", name="Choose a file")).to_be_enabled()
+    until_idle(page, microphone_app, 5)
     expect(again).to_be_visible()
     shoot(page, "b2-microphone-refused")
     # “Ask for permission again”, and refused again: still said.
@@ -330,38 +348,94 @@ def test_the_microphone_refused_in_the_browser(fake_host_server, page):
     page.wait_for_function("window.heard.length === 2")
     assert page.evaluate("window.heard") == ["denied", "denied"]
     expect(refused).to_be_visible()
-    # Allowed this time: the line goes by itself.
+    expect(record).to_be_disabled()
+    # Allowed this time: the notice goes by itself.
     page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'allowed'")
     again.click()
     expect(refused).to_have_count(0)
     assert page.evaluate("window.heard")[-1] == "allowed"
     assert len(host_calls(page, "askForMicrophone")) == 2
+    until_listening(page, microphone_app)
+    expect(record).to_be_enabled()
+    expect(prompt).to_be_visible()
+    shoot(page, "b2-microphone-allowed")
 
     # Refused while New rip wasn't showing: it asks as it opens.
     page.evaluate("window.leadertapeHost.answers.microphone = 'denied'")
-    page.goto(fake_host_server + "#/rips")
+    page.goto(microphone_app + "#/rips")
     expect(page.get_by_role("heading", name="Rips")).to_be_visible()
     asked = len(host_calls(page, "microphone"))
-    page.goto(fake_host_server + "#/")
+    page.goto(microphone_app + "#/")
     expect(refused).to_be_visible()
+    expect(record).to_be_disabled()
     assert len(host_calls(page, "microphone")) == asked + 1
     # Not the person's to allow (`restricted`): said, without a button. Being asked (`unasked`): nothing.
     page.evaluate("window.leadertapeHost.refuseMicrophone('restricted')")
     expect(page.get_by_text("This Mac's administrator decides that.")).to_be_visible()
     expect(refused).to_be_visible()
+    expect(record).to_be_disabled()
     expect(again).to_have_count(0)
-    host_send(page, "microphone", allowed="unasked")
+    shoot(page, "b2-microphone-restricted")
+    page.evaluate("window.leadertapeHost.refuseMicrophone('unasked')")
     expect(refused).to_have_count(0)
+    until_listening(page, microphone_app)
+    expect(record).to_be_enabled()
     # Where macOS asks again only once Leadertape opens again (macOS 14, issue #52): “Ask for permission again”
-    # forgets the refusal, and the line says so, with “Open Leadertape again” in place of the button.
+    # forgets the refusal, and the notice offers “Open Leadertape again” in its place.
     page.evaluate("window.leadertapeHost.answers.microphoneAgain = 'reopen'")
     page.evaluate("window.leadertapeHost.refuseMicrophone()")
     again.click()
     expect(page.get_by_text("macOS will ask when Leadertape opens again.")).to_be_visible()
     expect(refused).to_be_visible()
+    expect(record).to_be_disabled()
     expect(again).to_have_count(0)
+    shoot(page, "b2-microphone-reopen")
     page.get_by_role("button", name="Open Leadertape again").click()
     host_told(page, "openAgain")
+    until_idle(page, microphone_app, 5)
+
+
+def test_record_checks_the_microphone_again_before_starting_in_the_browser(microphone_app, page):
+    """If the permission changed before the window heard about it, even pressing Record starts no recording."""
+    from playwright.sync_api import expect
+    starts = []
+
+    def started(request):
+        if request.url == microphone_app + "api/record" and request.method == "POST":
+            starts.append(request.post_data_json["mode"])
+
+    page.on("request", started)
+    page.goto(microphone_app)
+    record = page.get_by_role("button", name="Record", exact=True)
+    until_listening(page, microphone_app)
+    expect(record).to_be_enabled()
+    page.evaluate("window.leadertapeHost.answers.microphone = 'denied'")
+    record.click()
+    expect(page.get_by_role("button", name="Ask for permission again")).to_be_visible()
+    until_idle(page, microphone_app, 5)
+    assert "record" not in starts
+    page.get_by_role("button", name="Ask for permission again").click()
+    until_listening(page, microphone_app)
+    record.click()
+    expect(page).to_have_url(re.compile(r"#/rip/"), timeout=STARTS)
+    assert starts.count("record") == 1
+
+    # The rip's own Record box checks permission too, even if the refusal came while it wasn't showing.
+    page.evaluate("window.leadertapeHost.refuseMicrophone('restricted')")
+    page.get_by_role("button", name="Start again").click()
+    expect(page.get_by_text("This Mac's administrator decides that.")).to_be_visible()
+    expect(record).to_be_disabled()
+    until_idle(page, microphone_app, 5)
+
+    page.goto(microphone_app + "#/settings/recording")
+    expect(page.get_by_text("This Mac's administrator decides that.")).to_be_visible()
+    expect(page.get_by_role("button", name="Measure again")).to_have_count(0)
+    shoot(page, "b2-microphone-settings")
+    page.evaluate("window.leadertapeHost.refuseMicrophone('allowed')")
+    until_listening(page, microphone_app)
+    expect(page.get_by_role("button", name="Measure again")).to_be_visible()
+    page.goto(microphone_app + "#/rips")
+    until_idle(page, microphone_app, 5)
 
 
 def test_a_menu_leaves_the_field_first_in_the_browser(fake_host_folders_server, page):

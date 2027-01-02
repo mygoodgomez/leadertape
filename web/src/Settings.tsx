@@ -13,7 +13,7 @@ import { useLiveCheck } from "./listening";
 import { Names } from "./NameFields";
 import { allOn, isOn, NOTICES, switchAll, switchOne } from "./notifications";
 import { LEVEL_OPTIONS, levelOf, OutputFields, type LevelChoice } from "./Output";
-import { InputPicker, LiveLevel } from "./RecordParts";
+import { InputPicker, LiveLevel, MicrophoneRefused } from "./RecordParts";
 import { Select } from "./Select";
 import { useSystemSettings } from "./systemSettings";
 import { discogsUsable } from "./discogs";
@@ -225,9 +225,10 @@ function Recording({ s, save }: { s: AppSettings; save: Save }) {
                   </Warn>
                 )}
               </Row>
-              <Row label="Level" hint="Leadertape can't change the interface's gain: turn its knob.">
+              <Row label="Level" hint={live.microphone.refused ? undefined : "Leadertape can't change the interface's gain: turn its knob."}>
                 <div className={WIDE}>
-                  <LiveLevel status={status} setStatus={setStatus} meters={meters} resetClips={resetClips} live={live} dev={dev} />
+                  {live.microphone.refused ? <MicrophoneRefused reason={live.microphone.refused} />
+                    : <LiveLevel status={status} setStatus={setStatus} meters={meters} resetClips={resetClips} live={live} dev={dev} />}
                 </div>
               </Row>
             </div>
