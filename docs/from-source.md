@@ -226,17 +226,20 @@ The pipeline runs in two halves. `pipeline.analyse` reads the tracklist, finds t
 
 ## Tests
 
-```
-.venv/bin/pytest
-```
+Start with the tests nearest the change in the table below. For a bug, reproduce it with a focused test
+where possible, then check the fix. See [Choosing local tests](checks.md#choosing-local-tests) for what
+to run before opening a PR, which tests to repeat and when to check a failure on the unchanged base.
+Every PR needs **Checks on a Mac** on its latest commit.
 
-While you work, run the quick tests, the ones that don't rip, serve or record:
+For a quick check of the tests that don't rip, serve or record, run
 
 ```
 .venv/bin/pytest -m "not slow"
 ```
 
-That's 434 of the 739 tests, in about 20 seconds on a Mac, where the whole suite takes under 2 minutes. Run the whole suite before a pull request. A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+A test is marked `slow` by the fixtures it uses (`offline_rip`, `job`, `client`, `server` and the like), plus a few named in `tests/conftest.py` that are slow without them (they make minutes of audio of their own) or quick despite them. `.venv/bin/pytest -m "not slow" --durations=20` shows whether a quick test has grown slow.
+
+For the whole suite, run `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest`. The [release checks](releasing.md#making-a-release) require it on the release commit.
 
 To run the tests nearest what you changed (the engine's modules are in `src/leadertape/`, the tests in `tests/`, those of the audio itself in `tests/sound/`):
 

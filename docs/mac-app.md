@@ -116,13 +116,10 @@ Decisions that shape the rest:
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change may have to change some: only to follow a change asked for, and the pull
   request says which and why.
-- **Run the whole suite before and after** (`LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest`) and write down the counts.
-  After changing a test that waits on something, run this three times too:
-
-  ```
-  .venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/sound/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py
-  ```
-
+- **Choose [local tests](checks.md#choosing-local-tests) by what could break.** Run focused regressions while
+  working and the relevant unit tests and type checks before opening a PR. Run the affected tests three times
+  for changes to concurrency, playback or the timing of recording, and for fixes to flaky tests. Every PR needs
+  **Checks on a Mac** on its latest commit. Run the full suite [before releasing](releasing.md#making-a-release).
 - **After changing `server/schemas.py`**, run `.venv/bin/python -m leadertape.server.openapi` and commit
   `web/src/api.gen.ts`.
 
