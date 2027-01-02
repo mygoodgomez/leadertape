@@ -47,21 +47,34 @@ This file is the rest: setting up, checking a change, how work reaches `main`, a
 
 ## Checking a change
 
-Run the whole suite before and after a change, and write the counts in the pull request. Then what the parts touched
-need:
+Choose local tests by what could break. See [docs/checks.md](docs/checks.md#choosing-local-tests) for examples.
 
-| A change to | Run | Takes about |
-|---|---|---|
-| anything | `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest` (the browser tests, in Safari's engine, can't be skipped) | 2 minutes; 1¼ with `--ignore=tests/test_release.py`, for what no release is made from |
-| the page (`web/`) | `npm run typecheck` and `npm test` in `web/` (its types, and its own tests, in Vitest) | seconds |
-| `server/schemas.py` | `.venv/bin/python -m leadertape.server.openapi`, and commit `web/src/api.gen.ts` | |
-| the Mac app (`mac/`), or what it shows of the engine | `swift test` in `mac/` (run `mac/sparkle.sh` once first), then `mac/check.sh`, which builds the app for checks and runs it on a pretend interface | seconds, then 3 minutes |
-| `site/` | `site/check.sh` (the Worker on this Mac, nothing online) | 10 seconds |
+- **While working**, run focused regression tests. For a bug, reproduce it first where possible, then verify the fix.
+  Use `LEADERTAPE_REQUIRE_E2E=1` for browser tests so WebKit can't be skipped. If a failure may predate the change,
+  compare it on the unchanged base. Reserve a full baseline for cases where that comparison needs the whole suite.
+- **Before opening a pull request**, run the relevant unit tests and type checks. Count tests already run on the
+  finished change. For documentation alone, check the instructions, links and examples.
+- **Run the affected tests three times** when changing concurrency, playback or the timing of recording, or when
+  fixing a flaky test. A wait for a button or a page doesn't by itself call for repeats. Report all three results,
+  including intermittent failures.
+- **Before merging**, get a passing "Checks on a Mac" status on the current PR head. The script selects the checks
+  for the changed files. There's no routine full local run before or after a change.
+- **Before releasing**, run the whole suite on the release commit on `main`, including all visual, audio and
+  release tests, and run the full GitHub checks. See [docs/releasing.md](docs/releasing.md#making-a-release).
 
-- **For a local run**, `./checks.sh --local` checks the current checkout without publishing. `./checks.sh --plan <number>`
+| A change to | Local checks and preparation |
+|---|---|
+| the engine or its tests | Run the [nearest tests](docs/from-source.md#tests) with `.venv/bin/pytest` |
+| the page (`web/`) | Run `npm run typecheck` and `npm test` in `web/`, plus the affected WebKit tests |
+| `server/schemas.py` | Run `.venv/bin/python -m leadertape.server.openapi`, commit `web/src/api.gen.ts` and check the page's types |
+| the Mac app (`mac/`), or what it shows of the engine | Run `swift test` in `mac/` (run `mac/sparkle.sh` once first). Use `mac/check.sh` on the pretend interface for app behaviour the PR check won't cover |
+| `site/` | Run `site/check.sh` (the Worker on this Mac, nothing online) |
+
+- **For a local run**, `./checks.sh --local origin/main` selects checks against the local copy of `origin/main`,
+  including uncommitted changes. Omit the base to run everything locally. `./checks.sh --plan <number>`
   shows what the pull request needs here. On Linux, `./checks.sh <number>` posts the advisory "Checks on Linux"
   status. Include skipped native coverage and unresolved failures in the pull request.
-- **Before a pull request merges, it needs "Checks on a Mac" on its head commit.** Run `./checks.sh <number>` on a
+- **For "Checks on a Mac"**, run `./checks.sh <number>` on a
   Mac, or manually run **Check a PR on a Mac** from `main` for an open branch here targeting `main`. The hosted run
   uses the script from `main` and links to the run log. The local PR command checks out that commit in a temporary
   worktree with its own venv, runs what the pull request's changes need, side by side, and puts the counts in the
@@ -93,8 +106,6 @@ need:
 - **Never delete or skip a test, weaken an assertion, or raise a timeout to get a pass.** The browser tests find things
   by their words and roles, so a change of words may have to change some: only to follow the change asked for, and the
   pull request says which and why.
-- **After changing a test that waits on something**, run this three times:
-  `.venv/bin/pytest -q -n 12 tests/test_e2e_*.py tests/test_record.py tests/test_notifications.py tests/sound/test_live.py tests/test_server_*.py tests/test_serve.py tests/test_plan.py`
 - **A new rule on the page is a function with a test beside it, where it can be:** what a value reads as, what may go
   where, what follows from an edit. A plain function in `web/src`, tested in the `.test.ts` file beside its own
   (`ticks.ts`, `ticks.test.ts`) in milliseconds, so the browser tests are for what needs a browser.

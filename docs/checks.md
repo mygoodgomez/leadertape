@@ -21,6 +21,38 @@ locally and exits with code 2 when it cannot publish the final status. Use the l
 share those counts. For a local check, Git needs a checkout with a commit but no remote or GitHub credentials. The first setup
 may download packages. Local runs always rerun the selected checks.
 
+## Choosing local tests
+
+Start with the [tests nearest the change](from-source.md#tests). For a bug, try to reproduce it with a
+focused test before fixing it. Run that test again with the fix. For example, to check the permission
+notice in the pretend Mac app, run `LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest tests/test_e2e_mac_app.py -k microphone`.
+Keep WebKit required whenever you select browser tests.
+
+Before opening a PR, run the relevant unit tests and type checks listed in
+[AGENTS.md](../AGENTS.md#checking-a-change). Include the commands and counts in the PR, along with what
+you checked by eye and what remains untested. A passing run on the finished change counts once, even
+if you ran it during development. For a docs-only change, check the instructions, links and examples.
+
+**When to repeat.** Run the affected tests three times for changes to concurrency, playback or the
+timing of recording, and for fixes to flaky tests. Reproduce the conditions that exposed the problem,
+including parallel load if relevant. For example, if you change when Record can take over from a
+level check, run the following command three times.
+
+```sh
+LEADERTAPE_REQUIRE_E2E=1 .venv/bin/pytest -q tests/test_e2e_record.py tests/test_record.py \
+  -k 'level_check or check_level or record_waits'
+```
+
+Investigate any failure and report it even if a later run passes. Editing a label in a test that waits
+for a control doesn't by itself need three runs. The PR script leaves these repeats to you.
+
+**When to go wider.** If a failure might already be present, run the failing case on the unchanged
+base under the same conditions. Run a full baseline only if diagnosing that failure needs it. For a
+routine change, let the required **Checks on a Mac** run the selected groups on the PR head after each
+push. Even a docs-only PR needs that status. Before a release, run the
+[full checks on the release commit](releasing.md#making-a-release), including all visual, audio and
+release tests.
+
 ## Setup
 
 Use Python 3.13 by name, Node.js with npm (the hosted workflow uses Node 22), Git, ffmpeg, ffprobe and
@@ -87,8 +119,7 @@ Linux puts pytest's scratch files inside the run directory and frees passing tes
 
 Linux limits numerical libraries to one thread per worker. The suite uses the smaller of the process
 CPU allowance and the container quota, rounded down to at least one worker. Set
-`LEADERTAPE_CHECK_WORKERS=2` to request two, or `0` for serial pytest. The three waiting-test runs
-in [AGENTS.md](../AGENTS.md) remain separate from PR checks.
+`LEADERTAPE_CHECK_WORKERS=2` to request two, or `0` for serial pytest.
 
 ## A hosted Mac
 
