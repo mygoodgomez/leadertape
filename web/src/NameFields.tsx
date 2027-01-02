@@ -215,7 +215,12 @@ function NameBox({ label, name, folder = false, onType, onChange }: {
 }
 
 function Add({ what, onClick }: { what: string; onClick: () => void }) {
-  return <button type="button" onClick={onClick} aria-label={`Add ${what}`} className="h-small px-1 text-mute transition-colors hover:text-ink">+ {what}</button>;
+  return (
+    <button type="button" onClick={onClick} aria-label={`Add ${what}`}
+      className="inline-flex h-small items-center gap-0.5 px-1 text-mute transition-colors hover:text-ink">
+      <span aria-hidden>+</span>{what}
+    </button>
+  );
 }
 
 /** The mark between two blocks: a menu of the ones there are. */

@@ -130,24 +130,58 @@ def test_a_band_dragged_is_set_where_it_was_let_go_in_the_browser(server, page):
     assert gain > 3, gain
 
 
+@pytest.mark.looks("Eq.tsx")
+def test_the_eq_readout_is_centred_in_the_browser(server, page):
+    """The letters under the crosshair have the same space on either side, and above and below."""
+    analysed(page, server)
+    graph = page.locator("#eq canvas")
+    graph.hover(position={"x": 180, "y": 28})
+    # Find the readout by its solid background. The axis runs the whole width and
+    # the dotted crosshair is to its right. Count the space around the light letters.
+    margins = page.wait_for_function("""() => {
+        const c = document.querySelector('#eq canvas'), scale = c.width / c.clientWidth;
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const ink = (x, y) => {
+            const i = 4 * (y * c.width + x);
+            return d[i + 3] === 255 && d[i] < 100;
+        };
+        const rows = Array.from({length: c.height}, (_, i) => i)
+            .filter(y => ink(6 * scale, y) && ink(7 * scale, y) && !ink(0, y));
+        if (rows.length < 10 * scale) return false;
+        const top = rows[0], bottom = rows.at(-1);
+        let left = 6 * scale, right = left;
+        while (ink(left - 1, top)) left--;
+        while (ink(right + 1, top)) right++;
+        const xs = [], ys = [];
+        for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++)
+            if (!ink(x, y)) { xs.push(x); ys.push(y); }
+        return [Math.min(...xs) - left, right - Math.max(...xs), Math.min(...ys) - top, bottom - Math.max(...ys)]
+            .map(n => n / scale);
+    }""").json_value()
+    left, right, top, bottom = margins
+    assert min(margins) > 0 and abs(left - right) <= 1 and abs(top - bottom) <= 1, margins
+
+
 def test_the_spectrum_with_the_eq_off_in_the_browser(server, page):
-    """The EQ's graph has the spectrum of what's playing with the EQ off too, and is still until something plays. The
-    line under it says so."""
+    """The spectrum works with EQ off, without a caption. Only the enabled EQ describes its bands."""
     from playwright.sync_api import expect
     analysed(page, server)
     eq = page.locator("#eq")
     expect(eq.get_by_role("switch", name="EQ")).to_have_attribute("aria-checked", "false")
-    expect(eq.get_by_text("Off. Play to see the spectrum.")).to_be_visible()
+    expect(eq).to_have_text("EQ")
     graph = lambda: eq.locator("canvas").evaluate("(c) => c.toDataURL()")
     still = graph()
     page.wait_for_timeout(300)
     assert graph() == still
     page.get_by_role("button", name="Play", exact=True).click()
-    expect(eq.get_by_text("Off. What's playing, as it is.")).to_be_visible(timeout=15_000)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=15_000)
+    expect(eq).to_have_text("EQ")
     page.wait_for_function("(was) => document.querySelector('#eq canvas').toDataURL() !== was", arg=still, timeout=10_000)
     first = graph()
     page.wait_for_function("(was) => document.querySelector('#eq canvas').toDataURL() !== was", arg=first, timeout=10_000)
     page.keyboard.press("Space")
+    eq.get_by_role("switch", name="EQ").click()
+    expect(eq.get_by_text("High shelf 11.0 kHz, −4.0 dB")).to_be_visible()
 
 
 @pytest.mark.looks("Review.tsx", "Output.tsx", "Shell.tsx", "frame.tsx")

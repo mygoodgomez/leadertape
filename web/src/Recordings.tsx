@@ -51,8 +51,7 @@ export function AddRecording({ job, actions }: { job: Job; actions: RecordingAct
       onDrop={(e) => { e.preventDefault(); setOver(false); void take(Array.from(e.dataTransfer.files)); }}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <p className="min-w-0 flex-[1_1_20rem] text-mute">
-          <strong className="text-ink">Recorded one side at a time?</strong> Add the next side to this rip: the release is fitted
-          across the recordings, in order. Or drop a file here.
+          <strong className="text-ink">Recorded one side at a time?</strong> Record the next side or add an existing file.
         </p>
         <div className="flex shrink-0 items-center gap-2">
           {adding !== null

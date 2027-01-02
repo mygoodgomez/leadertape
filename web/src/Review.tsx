@@ -536,7 +536,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
               </div>
               <Button className="px-2.5!" aria-expanded={closeUps} onClick={() => setCloseUps(!closeUps)}
                 {...help("Every track's start and end, close up")}>
-                <span aria-hidden>{closeUps ? "−" : "+"}</span> Close-ups
+                <span aria-hidden>{closeUps ? "−" : "+"}</span> In / Outs
               </Button>
             </div>
           )}
@@ -581,7 +581,7 @@ export function Review({ job, plan, editor, bar, again, recordings, recordNext }
           <CleanupPanel plan={plan} onEdit={(body) => edit(body, asItWas(plan, body))} marking={marking.length > 0}
             onShowMark={(m) => setView(around(m.found ?? m.at, view ? Math.min(view.t1 - view.t0, 20) : 4, plan.duration))}
             onListenMark={listenTo} onRemoveMark={unmarkClick} />
-          <EqPanel jobId={job.id} eq={eq} live={variant === "cleaned"} playing={playerState.playing} onChange={(next) => edit({ eq: next }, { eq })}
+          <EqPanel jobId={job.id} eq={eq} live={variant === "cleaned"} onChange={(next) => edit({ eq: next }, { eq })}
             onListen={() => setVariant("cleaned")} />
         </div>
       </Inspector>
